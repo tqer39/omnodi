@@ -1,4 +1,5 @@
 export * from './model.js';
+export * from './agreement.js';
 export * from './parser.js';
 export * from './serialize.js';
 export * from './display.js';

@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { LocalModel, localModels, type GenerationStats } from '../assistant/local-model';
-import { retainSourceEvidence } from '../assistant/model-context';
+import {
+  agreementChatError,
+  assertChatRepository,
+  retainSourceEvidence,
+} from '../assistant/model-context';
 import { RemoteModel } from '../assistant/remote-model';
 import type { ProviderStatus, RemoteProvider } from '../assistant/remote-contract';
 import { LLMSettings } from './LLMSettings';
@@ -13,7 +17,7 @@ import {
   type RepositorySnapshot,
 } from '../assistant/contract';
 import { loadRepository } from '../assistant/repository';
-import { parseDSL } from '../core/parser';
+import { containsAgreementDeclaration, parseDSL } from '../core/parser';
 import { serializeDSL } from '../core/serialize';
 import { repositoryScaffold } from '../assistant/scaffold';
 import type { Diagram } from '../core/model';
@@ -127,6 +131,10 @@ export function ChatPanel({
     setStatus('生成を中止しました。');
   };
   async function generate(request = prompt, fromRepository = false) {
+    if (containsAgreementDeclaration(source)) {
+      setError(agreementChatError);
+      return;
+    }
     if (!canGenerate || loading || generating || reading || configuring) return;
     const generator =
       provider === 'local' ? model.current : (remoteModel.current ??= new RemoteModel(provider));
@@ -222,6 +230,10 @@ export function ChatPanel({
     }
   }
   async function readRepository() {
+    if (containsAgreementDeclaration(source)) {
+      setError(agreementChatError);
+      return;
+    }
     if (reading || generating || loading) return;
     const controller = new AbortController();
     readController.current = controller;
@@ -243,6 +255,7 @@ export function ChatPanel({
         if (!response.ok) throw new Error(value.error ?? 'リポジトリの読み込みに失敗しました。');
         snapshot = value as RepositorySnapshot;
       } else snapshot = await loadRepository(url, ref, root, controller.signal, fetch, token);
+      assertChatRepository(snapshot.files);
       setRepository(snapshot);
       setProposal(undefined);
       setToken('');

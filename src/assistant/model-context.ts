@@ -1,4 +1,4 @@
-import { parseDSL } from '../core/parser.js';
+import { containsAgreementDeclaration, parseDSL } from '../core/parser.js';
 import { serializeDSL } from '../core/serialize.js';
 import type { Diagram, Resource } from '../core/model.js';
 
@@ -12,6 +12,14 @@ const retainedKeys = new Set([
   'line',
   'meta.sources',
 ]);
+export const agreementChatError =
+  '合意用の図はチャットでは編集できないため、DSL の編集を使ってください。';
+export function assertChatSource(source: string): void {
+  if (containsAgreementDeclaration(source)) throw new Error(agreementChatError);
+}
+export function assertChatRepository(files: { path: string; content: string }[]): void {
+  for (const file of files) if (file.path.endsWith('.infra')) assertChatSource(file.content);
+}
 function compactResource(resource: Resource): Resource {
   return {
     ...resource,
@@ -23,6 +31,7 @@ function compactResource(resource: Resource): Resource {
 }
 /** Repeated provenance stays in the app; topology and uncertainty still reach the model. */
 export function modelDSL(source: string): string {
+  assertChatSource(source);
   const parsed = parseDSL(source);
   if (!parsed.diagram || parsed.diagnostics.some((item) => item.severity === 'error'))
     return source;
@@ -46,6 +55,7 @@ export function retainSourceEvidence(diagram: Diagram, source: string): Diagram 
   const resources = new Map(original.resources.map((resource) => [resource.id, resource]));
   return {
     ...diagram,
+    ...(original.agreement ? { agreement: original.agreement } : {}),
     resources: diagram.resources.map((resource) => {
       const previous = resources.get(resource.id);
       if (!previous || signature(resource) !== signature(previous)) return resource;

@@ -42,6 +42,108 @@ ID は表示名や座標から独立しています。`view` ID も同じ名前�
 配列は `[id_a, id_b]` または `["タグ 1", "タグ 2"]` と書きます。
 未知の属性や重複属性はエラーです。
 
+## 合意用の図
+
+[承認済み 2D 仕様](2d-spec.md) のデータは、`diagram` 直下の任意の `agreement { ... }` に保存します。
+1 つの図に 1 ブロックまでです。従来のリソース・接続・ビューとは独立した名前空間とし、併記もできます。
+既存ファイルと既存の `route` / `step` の連続制約は変わりません。
+従来の未知の種別 `agreement ID` も引き続きリソースとして解釈します。
+
+```text
+diagram "注文の設計" {
+  agreement {
+    component user "利用者" role="利用者"
+    component api "注文 API" role="API" code=["module.orders.example_service.api"] {
+      fact zone state=tentative value="アプリ区画"
+      fact cidr state=undecided
+    }
+    component db "注文データ" role="データベース"
+    component files "注文書" role="ファイル保存"
+    flow order "注文する" {
+      chapter submit "受付" components=[user, api, db, files] {
+        step request user -> api perspective=process action="注文する" description="利用者が注文を送ります。" intent=allow
+        step record api -> db perspective=process action="記録する" description="API が注文を記録します。" intent=allow
+        step save api -> files perspective=process action="保存する" description="API が注文書を保存します。" intent=allow
+        step reply api -> user perspective=process action="結果を返す" description="API が受付を知らせます。" intent=allow
+        step deny user -> db perspective=security action="直接接続を止める" description="利用者からデータへの直接接続を止める設計です。" intent=block
+      }
+    }
+  }
+}
+```
+
+### 部品・流れ・章・ステップ
+
+| 宣言                                               | 必須の内容                                                           | 任意の内容                                                  |
+| -------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `component ID "表示名"`                            | `role="役割"`                                                        | `product="製品名"`、`code=["コードの参照先"]`、情報ブロック |
+| `flow ID "表示名" { ... }`                         | 1 つ以上の `chapter`                                                 | なし                                                        |
+| `chapter ID "表示名" components=[ID, ...] { ... }` | 1〜12 個の部品、1 つ以上の `step`                                    | なし                                                        |
+| `step ID 送り手 -> 受け手`                         | `perspective`、`action="動作"`、`description="1 文の説明"`、`intent` | 情報ブロック                                                |
+
+ID は従来と同じ形式で、合意用データ全体で一意です。情報名は部品またはステップ内で一意です。
+表示名・役割・製品・動作・説明には空でない文字列を指定します。説明は人が 1 文で書き、句読点による文数の機械判定はしません。
+製品を未指定にすれば役割だけで設計できます。`code` は Terraform のアドレスなどを文字列配列で保持するだけで、照合・コード生成・ファイルアクセスは行いません。
+`product` は決定した製品です。候補の製品は `fact product state=tentative value="候補名"` に保存し、`product` は省略します。
+
+`flow.chapters` と `chapter.steps` の配列順が記述順です。観点を選んだ再生順は、ステップをその観点で絞った記述順になります。
+前の受け手と次の送り手を一致させる制約はありません。同じ送り手から別の受け手へ続けて送る処理、戻り、同じ端点間の繰り返しも書けます。
+これは記述順の再生であり、条件分岐や並列実行の意味は付与しません。
+
+章の `components` は重複のない宣言済み部品 ID の配列です。すべての観点を合わせて 12 部品までとし、ステップの両端はその章の部品に含めます。
+複数の章で同じ部品を参照でき、実体は複製しません。流れ全体の部品数には 12 個の上限を設けません。
+空の設計は `agreement {}` として保持できます。
+
+| `perspective`    | 観点         |
+| ---------------- | ------------ |
+| `process`        | 処理の流れ   |
+| `network`        | ネットワーク |
+| `authentication` | 認証         |
+| `security`       | セキュリティ |
+
+`intent=allow` は通す設計、`intent=block` は止める設計です。どちらも設計上の意図を表し、許可済み・通信成立・実効権限を断定しません。
+本人確認とシステム自身の権限は別のステップで記述します。
+4 観点を持つサンプルは [架空の注文アプリ](../examples/agreement-order.infra) を参照してください。
+
+### 情報ごとの仮・確定・未定
+
+部品またはステップの後に `{ fact 情報名 state=状態 value=値 ... }` を付けられます。
+`fact` 自体も改行または `;` で区切ります。状態を省略したり、部品全体の状態で置き換えたりしません。
+
+| `state`     | 意味                   | `value`  |
+| ----------- | ---------------------- | -------- |
+| `tentative` | 仮。確定として扱わない | 必須     |
+| `confirmed` | 確定した設計情報       | 必須     |
+| `undecided` | 未定                   | 指定不可 |
+
+値は通常の属性と同じ文字列・有限数・boolean・文字列配列です。情報名は ID 形式で自由に指定できます。
+共通の情報名として、部品の `zone`（区画）、`zoneReason`（区画を分ける理由）、`redundancy`（冗長化）、`cidr` を使用します。
+ステップには `protocol`、`port`、`authMethod`、`tokenType`、`permission`、`permissionScope`、`encryption` を使用します。
+これらの値から配置や許可を自動判定しません。
+
+```text
+step connect api -> db perspective=network action="接続する" description="API からデータへ届けます。" intent=allow {
+  fact permission state=tentative value="許可が必要（仮）"
+  fact port state=undecided
+}
+```
+
+読み込み・検証・書き出しは値や状態を補完しません。CIDR、ポート、細かな権限を自動生成しません。
+未指定の情報は宣言なしで保持し、未定を明示するときは `state=undecided` を使います。
+後続の画面・書き出しでは、仮を破線と「仮」で表示し、許可・権限は「許可が必要（仮）」と示す必要があります。
+
+モデルの `Diagram.agreement` は任意です。各宣言の `location` に診断用の行・列を保持します。
+`parseDSL` は既存と同じ `Diagnostic` 形式で日本語の行・列付き診断を返し、`validateDiagram` と `serializeDSL` も不正な合意用データを拒否します。
+`serializeDSL` との往復で順序・値・状態・コード参照を保持し、ソース位置は書き出した行・列になります。
+
+第 1 段階はデータの保存と検証までです。現在の画面・指定なしの `svg` は従来のリソースと接続を描画します。
+合意用の図は既存チャットの編集対象外です。未反映・不正な下書きでも合意用宣言を検出すると、LLM 送信とリポジトリ取得を始めず、DSL の編集を案内します。
+コメント・表示名・文字列・既存の ID に `agreement` があるだけのファイルは対象外にしません。LLM から返った合意用宣言も拒否します。
+HTML・プレビューには表示対象外の合意用データも保存されるため、共有前にはコード参照・説明・仮情報を含むデータ全体を確認してください。
+合意用データだけのファイルは、現在の CLI の要素数・接続数では 0 と表示されます。
+合意用の表示・再生・入口・新しい書き出し指定は後続段階で実装します。
+新しい構文を使うファイルは v0.2.0 では開けないため、外部利用側は利用版を固定してください。
+
 ## 種別と所属
 
 入れ子にできる境界は `account`、`project`、`subscription`、`region`、`vpc`、`network`、
