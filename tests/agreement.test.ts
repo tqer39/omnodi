@@ -406,18 +406,61 @@ test('従来 DSL の引用された記号の解釈を維持する', () => {
 });
 
 test('リポジトリ内の合意用ファイルもモデル入力へ含めない', () => {
-  assert.throws(
-    () =>
-      buildMessages('diagram "既存" {}', '説明', [], {
-        url: 'https://github.com/example/app',
-        name: 'example/app',
-        ref: 'main',
-        commit: 'a'.repeat(40),
-        warnings: [],
-        files: [{ path: 'design.infra', content: source }],
-      }),
-    /合意用の図はチャットでは編集できない/,
+  for (const path of ['design.infra', 'design.INFRA'])
+    assert.throws(
+      () =>
+        buildMessages('diagram "既存" {}', '説明', [], {
+          url: 'https://github.com/example/app',
+          name: 'example/app',
+          ref: 'main',
+          commit: 'a'.repeat(40),
+          warnings: [],
+          files: [{ path, content: source }],
+        }),
+      /合意用の図はチャットでは編集できない/,
+    );
+  assert.doesNotThrow(() =>
+    buildMessages('diagram "既存" {}', '説明', [], {
+      url: 'https://github.com/example/app',
+      name: 'example/app',
+      ref: 'main',
+      commit: 'a'.repeat(40),
+      warnings: [],
+      files: [{ path: 'design.INFRA', content: 'diagram "agreement {" { custom legacy }' }],
+    }),
   );
+});
+
+test('従来の引用された外側の括弧でも合意用宣言を送信しない', () => {
+  for (const brace of ['"{"', '"\\u007b"']) {
+    const dsl = `diagram "引用された外枠" ${brace} agreement { component api "API" role=API } }`;
+    assert.ok(parseDSL(dsl).diagram?.agreement);
+    assert.equal(containsAgreementDeclaration(dsl), true);
+    assert.throws(() => modelDSL(dsl), /合意用の図はチャットでは編集できない/);
+    assert.throws(
+      () => validateDraft({ message: '', dsl, warnings: [] }),
+      /合意用の図はチャットでは編集できない/,
+    );
+  }
+});
+
+test('通常オブジェクトで値が消える未知属性も宣言位置で拒否する', () => {
+  for (const [from, to] of [
+    ['role="利用者"', 'role="利用者" __proto__=unexpected'],
+    ['state=tentative', 'state=tentative __proto__=unexpected'],
+    ['perspective=process', 'perspective=process __proto__=unexpected'],
+  ]) {
+    const result = parseDSL(source.replace(from!, to!));
+    assert.equal(result.diagram, undefined);
+    assert.ok(
+      result.diagnostics.some(
+        (d) =>
+          d.code === 'attribute.unknown' &&
+          d.message.includes('__proto__') &&
+          d.line === source.slice(0, source.indexOf(from!)).split('\n').length,
+      ),
+    );
+  }
 });
 
 test('validate CLI の終了コードは有効入力 0、不正入力 1 を維持する', () => {

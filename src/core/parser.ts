@@ -48,6 +48,7 @@ export function containsAgreementDeclaration(source: string): boolean {
       continue;
     }
     if (char === '"') {
+      const start = offset;
       offset++;
       let endedLine = false;
       while (offset < source.length) {
@@ -59,8 +60,14 @@ export function containsAgreementDeclaration(source: string): boolean {
           break;
         }
       }
+      let quotedBoundary = false;
+      try {
+        quotedBoundary = ['{', '}'].includes(JSON.parse(source.slice(start, offset)) as string);
+      } catch {
+        /* 未終端の下書きは次の行から判定を続ける。 */
+      }
       candidate = false;
-      statementStart = endedLine;
+      statementStart = endedLine || quotedBoundary;
       continue;
     }
     if (char === '{' && candidate) return true;
@@ -381,7 +388,7 @@ export function parseDSL(source: string): ParseResult {
       };
       const fields = (allowed: string[]): Attributes => {
         const parsed = attrs();
-        for (const key of Object.keys(parsed.attributes))
+        for (const key of parsed.positions.keys())
           if (!allowed.includes(key))
             report(
               parsed.positions.get(key)!,

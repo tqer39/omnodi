@@ -18,7 +18,7 @@ export function assertChatSource(source: string): void {
   if (containsAgreementDeclaration(source)) throw new Error(agreementChatError);
 }
 export function assertChatRepository(files: { path: string; content: string }[]): void {
-  for (const file of files) if (file.path.endsWith('.infra')) assertChatSource(file.content);
+  for (const file of files) if (/\.infra$/i.test(file.path)) assertChatSource(file.content);
 }
 function compactResource(resource: Resource): Resource {
   return {

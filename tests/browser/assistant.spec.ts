@@ -39,6 +39,8 @@ for (const valid of [true, false])
     });
     await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
     await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
+    await expect(page.locator('.react-flow__node[data-id="api"]')).toBeVisible();
+    await expect(page.locator('.layout-status')).toHaveCount(0);
     const nodes = await page
       .locator('.react-flow__node')
       .evaluateAll((items) => items.map((item) => item.getAttribute('data-id')));
@@ -135,12 +137,14 @@ test('リポジトリの合意用ファイルは候補やモデル入力とし�
         commit: 'a'.repeat(40),
         warnings: [],
         files: [
-          { path: 'design.infra', content: readFileSync('examples/agreement-order.infra', 'utf8') },
+          { path: 'design.INFRA', content: readFileSync('examples/agreement-order.infra', 'utf8') },
         ],
       },
     }),
   );
   await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await expect(page.locator('.react-flow__node[data-id="api"]')).toBeVisible();
+  await expect(page.locator('.layout-status')).toHaveCount(0);
   const nodes = await page.locator('.react-flow__node').count();
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
