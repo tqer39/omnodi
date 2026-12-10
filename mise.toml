@@ -48,6 +48,10 @@ depends = ["lint", "format:check", "test"]
 [tasks."test:browser"]
 run = "playwright test"
 
+[tasks."agreement:preview"]
+description = "合意用の図と架空サンプルをオフラインの単一 HTML にまとめる"
+run = "node --import tsx scripts/build-agreement.mjs"
+
 [tasks."docker:build"]
 description = "現在のCPU向けのDockerイメージをビルドする"
 run = "docker build --tag omnodi:local ."

@@ -30,9 +30,10 @@ test('4 観点・分岐後の処理・最初への戻り・仮情報・コード
   const agreement = diagram.agreement!;
   const chapter = agreement.flows[0]!.chapters[0]!;
   assert.deepEqual(
-    chapter.steps.slice(0, 4).map((s) => [s.source, s.target]),
+    chapter.steps.filter((s) => s.perspective === 'process').map((s) => [s.source, s.target]),
     [
-      ['customer', 'api'],
+      ['customer', 'entry'],
+      ['entry', 'api'],
       ['api', 'database'],
       ['api', 'files'],
       ['api', 'customer'],
@@ -265,7 +266,7 @@ const invalid: [string, (a: Agreement) => void][] = [
   [
     '未定に値',
     (a) => {
-      a.components[1]!.facts[1]!.value = '作られた値';
+      a.components[1]!.facts.find((fact) => fact.state === 'undecided')!.value = '作られた値';
     },
   ],
   [
@@ -365,7 +366,11 @@ for (const [from, to, code] of [
   ['state=tentative', 'state=wrong', 'agreement.fact.state'],
   ['state=undecided', 'state=undecided value=123', 'agreement.fact.state'],
   ['perspective=process', 'perspective=other', 'agreement.step'],
-  ['step request customer -> api', 'step request customer -> missing', 'agreement.step.reference'],
+  [
+    'step request customer -> entry',
+    'step request customer -> missing',
+    'agreement.step.reference',
+  ],
   ['role="利用者"', 'role="利用者" id=overwrite', 'attribute.unknown'],
   ['role="利用者"', 'role="利用者" role="API"', 'attribute.duplicate'],
 ] as const)
@@ -404,7 +409,7 @@ test('構文の記号・キーワードを引用文字列で代用できない',
     ['step request', '"step" request'],
     ['fact zone', '"fact" zone'],
     ['role="利用者"', 'role "=" "利用者"'],
-    ['[customer, api', '[customer "," api'],
+    ['[customer, entry', '[customer "," entry'],
     ['\n  }\n}', '\n  "}"\n}'],
   ])
     assert.equal(parseDSL(source.replace(from!, to!)).diagram, undefined);
@@ -568,7 +573,8 @@ test('validate CLI の終了コードは有効入力 0、不正入力 1 を維�
       { encoding: 'utf8' },
     );
     assert.equal(invalid.status, 1);
-    assert.match(invalid.stderr, /:17:\d+ \[agreement.step\]/);
+    const line = source.slice(0, source.indexOf('perspective=process')).split('\n').length;
+    assert.match(invalid.stderr, new RegExp(`:${line}:\\d+ \\[agreement.step\\]`));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

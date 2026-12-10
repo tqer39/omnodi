@@ -1,0 +1,224 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseDSL } from '../src/core/parser.js';
+import {
+  agreementParticipants,
+  factText,
+  layoutAgreement,
+  routeAgreement,
+  agreementTextLines,
+  trustLabel,
+} from '../src/core/agreement-view.js';
+import { agreementPerspectives } from '../src/core/model.js';
+import type { Agreement } from '../src/core/model.js';
+
+const agreement = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!
+  .agreement!;
+const chapter = agreement.flows[0].chapters[0];
+
+test('観点の部品は端点と共通部品だけで、同じ入力は同じ座標になる', () => {
+  for (const perspective of agreementPerspectives) {
+    const first = layoutAgreement(agreement, chapter, perspective);
+    assert.deepEqual(first, layoutAgreement(agreement, chapter, perspective));
+    assert.equal(first.nodes.length, agreementParticipants(agreement, chapter, perspective).length);
+    assert.equal(new Set(first.nodes.map((n) => n.component.id)).size, first.nodes.length);
+    for (const a of first.nodes) {
+      assert.ok(
+        a.x >= 0 && a.y >= 0 && a.x + a.width <= first.width && a.y + a.height <= first.height,
+      );
+      for (const b of first.nodes.filter((n) => n !== a))
+        assert.ok(
+          a.x + a.width <= b.x ||
+            b.x + b.width <= a.x ||
+            a.y + a.height <= b.y ||
+            b.y + b.height <= a.y,
+        );
+    }
+  }
+});
+
+test('信頼は役割から推測せず、仮と不明な信頼を区別する', () => {
+  const data: Agreement = structuredClone(agreement);
+  data.components.find((c) => c.id === 'customer')!.facts = [];
+  data.components.find((c) => c.id === 'database')!.facts = [
+    { key: 'trustLevel', state: 'confirmed', value: 'unknown-value' },
+  ];
+  const map = layoutAgreement(data, data.flows[0].chapters[0], 'security');
+  assert.equal(
+    map.groups.find((g) => g.id === map.nodes.find((n) => n.component.id === 'customer')!.group)!
+      .label,
+    '信頼の段階：未定',
+  );
+  assert.equal(
+    map.groups.find((g) => g.id === map.nodes.find((n) => n.component.id === 'database')!.group)!
+      .label,
+    '信頼の段階：未定',
+  );
+  assert.equal(
+    map.groups.find((g) => g.id === map.nodes.find((n) => n.component.id === 'api')!.group)!.label,
+    '内部（仮）',
+  );
+});
+
+test('認証は本人確認とシステム権限を分け、同じ部品を複製しない', () => {
+  const data = structuredClone(agreement);
+  const c = data.flows[0].chapters[0];
+  c.steps.push({
+    id: 'shared',
+    source: 'customer',
+    target: 'api',
+    perspective: 'authentication',
+    action: '依頼',
+    description: '利用者が API に依頼します。',
+    intent: 'allow',
+    facts: [{ key: 'authenticationKind', state: 'confirmed', value: 'identity' }],
+  });
+  const map = layoutAgreement(data, c, 'authentication');
+  assert.equal(
+    map.groups.find((g) => g.id === map.nodes.find((n) => n.component.id === 'identity')!.group)!
+      .label,
+    '利用者の本人確認',
+  );
+  assert.equal(
+    map.groups.find((g) => g.id === map.nodes.find((n) => n.component.id === 'authority')!.group)!
+      .label,
+    'システム自身の権限',
+  );
+  assert.equal(map.nodes.filter((n) => n.component.id === 'api').length, 1);
+  assert.equal(
+    map.groups.find((g) => g.id === map.nodes.find((n) => n.component.id === 'api')!.group)!.label,
+    '共通・区分未定',
+  );
+});
+
+test('止める線は送り手の境界で終わり、機密の部品に到達しない', () => {
+  const map = layoutAgreement(agreement, chapter, 'security');
+  const step = map.steps.find((s) => s.intent === 'block')!;
+  const line = routeAgreement(map, step, map.steps.indexOf(step));
+  const source = map.nodes.find((n) => n.component.id === step.source)!;
+  const target = map.nodes.find((n) => n.component.id === step.target)!;
+  const boundary = map.groups.find((g) => g.id === source.group)!;
+  assert.equal(line.endX, boundary.x + boundary.width);
+  assert.equal(line.endY, boundary.y + boundary.height);
+  assert.ok(line.endX < target.x);
+  for (const [i, other] of map.steps.entries()) {
+    const route = routeAgreement(map, other, i);
+    assert.ok(
+      Math.hypot(route.x - line.endX, route.y - line.endY) > 24,
+      'ステップ番号を停止印と重ねない',
+    );
+  }
+});
+
+test('未定は補完せず、仮の権限は肯定的な入力値でも許可済みに見せない', () => {
+  assert.equal(factText(), '未定');
+  assert.equal(factText({ key: 'permission', state: 'undecided' }), '未定');
+  assert.equal(
+    factText({ key: 'permissionScope', state: 'tentative', value: '許可済み' }),
+    '許可が必要（仮）',
+  );
+  assert.equal(factText({ key: 'zone', state: 'tentative', value: 'アプリ' }), 'アプリ（仮）');
+});
+
+test('区画は表示文字列で状態を推測せず、確定・仮・未指定を分ける', () => {
+  const data = structuredClone(agreement);
+  const values = [
+    { state: 'confirmed' as const, value: 'A（仮）' },
+    { state: 'tentative' as const, value: 'A' },
+    { state: 'confirmed' as const, value: '未定' },
+    undefined,
+  ];
+  data.components.forEach((c, i) => {
+    c.facts = values[i % 4] ? [{ key: 'zone', ...values[i % 4]! }] : [];
+  });
+  const map = layoutAgreement(data, data.flows[0].chapters[0], 'network');
+  assert.equal(map.groups.length, 4);
+  assert.equal(map.groups.filter((g) => g.tentative).length, 1);
+  assert.equal(map.groups.filter((g) => g.undecided).length, 1);
+});
+
+test('未知の信頼段階と配列・オブジェクトの組み込み名を確定値にしない', () => {
+  for (const value of ['constructor', 'toString', ['external'], false, 1])
+    assert.equal(trustLabel(value), undefined);
+  assert.equal(trustLabel('external'), '外部');
+});
+
+test('同じ区画と区画なしでは停止する境界を作らず、自己参照は部品に戻る', () => {
+  const data = structuredClone(agreement);
+  data.components.forEach((c) => {
+    c.facts = [];
+  });
+  const chapter = data.flows[0].chapters[0];
+  for (const perspective of ['security', 'process'] as const) {
+    const step = { ...chapter.steps[0], perspective, intent: 'block' as const };
+    chapter.steps = [step];
+    const map = layoutAgreement(data, chapter, perspective);
+    assert.equal(routeAgreement(map, step, 0).boundary, false);
+  }
+  const self = { ...chapter.steps[0], target: chapter.steps[0].source, intent: 'allow' as const };
+  chapter.steps = [self];
+  const map = layoutAgreement(data, chapter, 'process');
+  const route = routeAgreement(map, self, 0);
+  const node = map.nodes.find((n) => n.component.id === self.source)!;
+  assert.ok(route.d.includes(`M ${node.x + node.width} ${node.y + node.height / 2}`));
+});
+
+test('結合文字を途中で切らず、長い名前に部品と区画の高さを合わせる', () => {
+  assert.deepEqual(agreementTextLines('👩‍💻が', 1), ['👩‍💻', 'が']);
+  const data = structuredClone(agreement);
+  data.components[0].label = '長い部品名を省略せずに複数行で読めることを確認するための名前';
+  data.components[0].facts = [
+    {
+      key: 'zone',
+      state: 'confirmed',
+      value: '区画の名前を省略せずに複数行で読めることを確認するための長い名前',
+    },
+  ];
+  const map = layoutAgreement(data, data.flows[0].chapters[0], 'network');
+  const node = map.nodes.find((n) => n.component.id === data.components[0].id)!;
+  const group = map.groups.find((g) => g.id === node.group)!;
+  assert.ok(agreementTextLines(node.component.label, 8).length * 19 <= node.height);
+  assert.ok(group.y + agreementTextLines(group.label, 11).length * 19 + 16 <= node.y);
+});
+
+test('4 本以上の分岐や段をまたぐ線を別の通路と接続点にする', () => {
+  const data = structuredClone(agreement);
+  const c = data.flows[0].chapters[0];
+  c.steps = c.components.slice(1).map((target, i) => ({
+    ...c.steps[0],
+    id: `fan${i}`,
+    source: c.components[0],
+    target,
+    perspective: 'process' as const,
+  }));
+  const map = layoutAgreement(data, c, 'process');
+  const routes = map.steps.map((s, i) => routeAgreement(map, s, i));
+  assert.equal(new Set(routes.map((r) => r.d)).size, routes.length);
+  assert.equal(new Set(routes.map((r) => r.y)).size, routes.length);
+  assert.equal(new Set(routes.map((r) => r.d.split(' V ')[0])).size, routes.length);
+});
+
+test('認証の区分・受け手が未定・区画名が同じなら境界と断定しない', () => {
+  for (const perspective of ['network', 'authentication', 'security'] as const) {
+    const data = structuredClone(agreement);
+    const c = data.flows[0].chapters[0];
+    const source = data.components[0],
+      target = data.components[1];
+    source.facts = [
+      { key: 'zone', state: 'confirmed', value: '同じ区画' },
+      { key: 'trustLevel', state: 'confirmed', value: 'external' },
+    ];
+    target.facts =
+      perspective === 'network' ? [{ key: 'zone', state: 'tentative', value: '同じ区画' }] : [];
+    c.steps = [
+      { ...c.steps[0], source: source.id, target: target.id, perspective, intent: 'block' },
+    ];
+    const map = layoutAgreement(data, c, perspective);
+    assert.equal(routeAgreement(map, map.steps[0], 0).boundary, false);
+  }
+  assert.match(
+    factText({ key: 'trustLevel', state: 'confirmed', value: 'Internal' }),
+    /未定.*配置に使えない値/,
+  );
+});
