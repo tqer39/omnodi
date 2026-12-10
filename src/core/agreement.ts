@@ -137,16 +137,13 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
         );
         continue;
       }
-      if (chapter.components.length > 12)
-        report(
-          chapter,
-          'chapter.limit',
-          '1 章は 12 部品までです。流れを複数の章に分けてください。',
-        );
       if (!Array.isArray(chapter.steps) || !chapter.steps.length) {
         report(chapter, 'chapter.steps', '章には 1 つ以上のステップを指定してください。');
         continue;
       }
+      const used = new Set<unknown>();
+      const byPerspective = new Map<unknown, Set<unknown>>();
+      let canCount = true;
       for (const step of chapter.steps) {
         if (
           !shape(step, [
@@ -159,17 +156,32 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
             'intent',
             'facts',
           ])
-        )
+        ) {
+          canCount = false;
           continue;
+        }
         register(step);
-        if (!chapter.components.includes(step.source) || !chapter.components.includes(step.target))
+        const endpointsValid =
+          chapter.components.includes(step.source) && chapter.components.includes(step.target);
+        const perspectiveValid = (agreementPerspectives as readonly unknown[]).includes(
+          step.perspective,
+        );
+        if (endpointsValid && perspectiveValid) {
+          used.add(step.source);
+          used.add(step.target);
+          const participants = byPerspective.get(step.perspective) ?? new Set<unknown>();
+          participants.add(step.source);
+          participants.add(step.target);
+          byPerspective.set(step.perspective, participants);
+        } else canCount = false;
+        if (!endpointsValid)
           report(
             step,
             'step.reference',
             'ステップの送り手と受け手は、その章の components に含めてください。',
           );
         if (
-          !(agreementPerspectives as readonly unknown[]).includes(step.perspective) ||
+          !perspectiveValid ||
           !text(step.action) ||
           !text(step.description) ||
           !(typeof step.intent === 'string' && ['allow', 'block'].includes(step.intent))
@@ -180,6 +192,20 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
             'ステップには観点、空でない動作と 1 文の説明、通信の意図 allow または block を指定してください。',
           );
         facts(step);
+      }
+      if (!canCount) continue;
+      // ステップに現れない部品だけを共通表示とし、観点固有の部品は合算しない。
+      const common = chapter.components.filter((component) => !used.has(component));
+      for (const perspective of agreementPerspectives) {
+        const participants = byPerspective.get(perspective);
+        if (!participants) continue;
+        const count = participants.size + common.length;
+        if (count > 12)
+          report(
+            chapter,
+            'chapter.limit',
+            `観点 ${perspective} の図は 12 部品までです（${count} 部品）。章を分けてください。`,
+          );
       }
     }
   }

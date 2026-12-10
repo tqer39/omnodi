@@ -9,9 +9,10 @@ import {
   serializeDSL,
   validateDiagram,
   agreementDiagnostics,
+  agreementPerspectives,
   containsAgreementDeclaration,
 } from '../src/core/index.js';
-import type { Agreement, Diagram } from '../src/core/model.js';
+import type { Agreement, AgreementPerspective, Diagram } from '../src/core/model.js';
 import { modelDSL, retainSourceEvidence } from '../src/assistant/model-context.js';
 import { buildMessages, validateDraft } from '../src/assistant/contract.js';
 
@@ -75,26 +76,113 @@ test('製品の後付け、全属性値型、空配列とエスケープを保�
   assert.deepEqual(semantic(parseDSL(serializeDSL(diagram)).diagram), semantic(diagram));
 });
 
-function chapterSource(count: number): string {
+function chapterSource(
+  count: number,
+  steps = 'step step1 c0 -> c1 perspective=process action="送る" description="情報を送ります。" intent=allow',
+): string {
   return `diagram "章" { agreement {
     ${Array.from({ length: count }, (_, i) => `component c${i} "部品 ${i}" role="API"`).join('\n')}
     flow flow1 "流れ" {
       chapter chapter1 "章" components=[${Array.from({ length: count }, (_, i) => `c${i}`).join(',')}] {
-        step step1 c0 -> c1 perspective=process action="送る" description="情報を送ります。" intent=allow
+        ${steps}
       }
     }
   } }`;
 }
 
-test('章の 12 部品は許可し、13 部品は行付き診断で拒否する', () => {
+function perspectiveSteps(perspective: AgreementPerspective, start: number, count: number): string {
+  return Array.from(
+    { length: count - 1 },
+    (_, i) =>
+      `step ${perspective}${i} c${start} -> c${start + i + 1} perspective=${perspective} action="送る" description="情報を送ります。" intent=allow`,
+  ).join('\n');
+}
+
+test('1 観点の 12 部品は許可し、13 部品は章・観点と行付き診断で拒否する', () => {
   assert.deepEqual(parseDSL(chapterSource(12)).diagnostics, []);
-  const result = parseDSL(chapterSource(13));
+  const result = parseDSL(chapterSource(13, perspectiveSteps('process', 0, 13)));
   assert.equal(result.diagram, undefined);
   assert.ok(
     result.diagnostics.some(
-      (d) => d.code === 'agreement.chapter.limit' && d.line === 16 && d.column > 0,
+      (d) =>
+        d.code === 'agreement.chapter.limit' &&
+        d.line === 16 &&
+        d.column > 0 &&
+        d.message.includes('chapter1') &&
+        d.message.includes('process'),
     ),
   );
+});
+
+test('章の合計が 24 部品でも観点ごとに 12 以下なら検証・往復を許可する', () => {
+  const steps = [
+    perspectiveSteps('process', 0, 12),
+    perspectiveSteps('authentication', 12, 12),
+    'step repeat c0 -> c1 perspective=process action="再送する" description="情報を再送します。" intent=allow',
+  ].join('\n');
+  const result = parseDSL(chapterSource(24, steps));
+  assert.deepEqual(result.diagnostics, []);
+  const diagram = validateDiagram(result.diagram);
+  assert.equal(diagram.agreement!.flows[0]!.chapters[0]!.components.length, 24);
+  assert.deepEqual(semantic(parseDSL(serializeDSL(diagram)).diagram), semantic(diagram));
+});
+
+test('ステップ未使用の部品は各図に加え、ステップがない観点は診断しない', () => {
+  const steps = [perspectiveSteps('process', 0, 11), perspectiveSteps('network', 11, 11)].join(
+    '\n',
+  );
+  // c22 は共通部品なので、両観点が 11 + 1 = 12 部品になる。
+  assert.deepEqual(parseDSL(chapterSource(23, steps)).diagnostics, []);
+  // c23 も共通部品に加えると、両観点が 13 部品になる。
+  const result = parseDSL(chapterSource(24, steps));
+  assert.equal(result.diagram, undefined);
+  const limits = result.diagnostics.filter((d) => d.code === 'agreement.chapter.limit');
+  assert.equal(limits.length, 2);
+  for (const perspective of ['process', 'network'])
+    assert.ok(
+      limits.some(
+        (d) => d.message.includes(perspective) && d.message.includes('chapter1') && d.line === 27,
+      ),
+    );
+});
+
+test('複数観点で使う部品は各図で 1 回ずつ数え、共通部品として重ねて数えない', () => {
+  const steps = [perspectiveSteps('process', 0, 12), perspectiveSteps('network', 1, 12)].join('\n');
+  const result = parseDSL(chapterSource(13, steps));
+  assert.deepEqual(result.diagnostics, []);
+  assert.ok(validateDiagram(result.diagram));
+  assert.deepEqual(parseDSL(serializeDSL(result.diagram!)).diagnostics, []);
+});
+
+test('4 観点とも外部 JSON と書き出しで 13 部品の図を拒否する', () => {
+  for (const perspective of agreementPerspectives) {
+    const other = perspective === 'network' ? 'process' : 'network';
+    const steps = [
+      perspectiveSteps(perspective, 0, 12),
+      `step other c11 -> c12 perspective=${other} action="送る" description="別の観点で送ります。" intent=allow`,
+    ].join('\n');
+    const diagram = parseDSL(chapterSource(13, steps)).diagram!;
+    validateDiagram(JSON.parse(JSON.stringify(diagram)));
+    const chapter = diagram.agreement!.flows[0]!.chapters[0]!;
+    chapter.steps.push({ ...chapter.steps[0]!, id: 'overflow', target: 'c12' });
+    const message = new RegExp(`観点 ${perspective}.*13 部品.*chapter1`);
+    assert.throws(() => validateDiagram(JSON.parse(JSON.stringify(diagram))), message);
+    assert.throws(() => serializeDSL(diagram), message);
+  }
+});
+
+test('不正な端点・観点から部品数を推測した二次診断を出さない', () => {
+  for (const input of [
+    chapterSource(13).replace('-> c1', '-> missing'),
+    chapterSource(13).replace('perspective=process', 'perspective=unknown'),
+  ]) {
+    const result = parseDSL(input);
+    assert.equal(result.diagram, undefined);
+    assert.ok(result.diagnostics.length > 0);
+    assert.ok(
+      !result.diagnostics.some((diagnostic) => diagnostic.code === 'agreement.chapter.limit'),
+    );
+  }
 });
 
 test('章の順序と再利用部品を保持し、流れ全体の部品数は制限しない', () => {
