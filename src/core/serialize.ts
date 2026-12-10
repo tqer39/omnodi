@@ -1,4 +1,5 @@
 import type { Attribute, Diagram, Resource } from './model.js';
+import { agreementDiagnostics } from './agreement.js';
 
 const encode = (value: Attribute): string => JSON.stringify(value);
 const validId = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
@@ -77,6 +78,44 @@ export function serializeDSL(diagram: Diagram): string {
         })
         .join('')}`,
     );
+  if (diagram.agreement !== undefined) {
+    const diagnostic = agreementDiagnostics(diagram.agreement)[0];
+    if (diagnostic)
+      throw new Error(`${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`);
+    const agreement = diagram.agreement;
+    const facts = (items: import('./model.js').AgreementFact[], depth: number): void => {
+      for (const fact of items)
+        lines.push(
+          `${'  '.repeat(depth)}fact ${identifier(fact.key)} state=${fact.state}${fact.value === undefined ? '' : ` value=${encode(fact.value)}`}`,
+        );
+    };
+    lines.push('  agreement {');
+    for (const component of agreement.components) {
+      lines.push(
+        `    component ${identifier(component.id)} ${encode(component.label)} role=${encode(component.role)}${component.product === undefined ? '' : ` product=${encode(component.product)}`}${component.code === undefined ? '' : ` code=${encode(component.code)}`} {`,
+      );
+      facts(component.facts, 3);
+      lines.push('    }');
+    }
+    for (const flow of agreement.flows) {
+      lines.push(`    flow ${identifier(flow.id)} ${encode(flow.label)} {`);
+      for (const chapter of flow.chapters) {
+        lines.push(
+          `      chapter ${identifier(chapter.id)} ${encode(chapter.label)} components=${encode(chapter.components)} {`,
+        );
+        for (const step of chapter.steps) {
+          lines.push(
+            `        step ${identifier(step.id)} ${identifier(step.source)} -> ${identifier(step.target)} perspective=${step.perspective} action=${encode(step.action)} description=${encode(step.description)} intent=${step.intent} {`,
+          );
+          facts(step.facts, 5);
+          lines.push('        }');
+        }
+        lines.push('      }');
+      }
+      lines.push('    }');
+    }
+    lines.push('  }');
+  }
   lines.push('}');
   return `${lines.join('\n')}\n`;
 }

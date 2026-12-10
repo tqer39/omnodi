@@ -102,6 +102,56 @@ export interface Diagram {
   connections: Connection[];
   views: View[];
   diagnostics: Diagnostic[];
+  agreement?: Agreement;
+}
+
+export const agreementPerspectives = ['process', 'network', 'authentication', 'security'] as const;
+export type AgreementPerspective = (typeof agreementPerspectives)[number];
+export interface AgreementFact {
+  key: string;
+  state: 'tentative' | 'confirmed' | 'undecided';
+  value?: Attribute;
+  location?: SourceLocation;
+}
+export interface AgreementComponent {
+  id: string;
+  label: string;
+  role: string;
+  product?: string;
+  /** 照合の入力として保持し、コードの読み取りや変更は行わない。 */
+  code?: string[];
+  facts: AgreementFact[];
+  location?: SourceLocation;
+}
+export interface AgreementStep {
+  id: string;
+  source: string;
+  target: string;
+  perspective: AgreementPerspective;
+  action: string;
+  description: string;
+  /** 設計上の意図であり、通信成立や実効権限を証明しない。 */
+  intent: 'allow' | 'block';
+  facts: AgreementFact[];
+  location?: SourceLocation;
+}
+export interface AgreementChapter {
+  id: string;
+  label: string;
+  components: string[];
+  steps: AgreementStep[];
+  location?: SourceLocation;
+}
+export interface AgreementFlow {
+  id: string;
+  label: string;
+  chapters: AgreementChapter[];
+  location?: SourceLocation;
+}
+export interface Agreement {
+  components: AgreementComponent[];
+  flows: AgreementFlow[];
+  location?: SourceLocation;
 }
 export interface ParseResult {
   diagram?: Diagram;

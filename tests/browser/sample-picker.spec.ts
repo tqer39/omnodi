@@ -16,9 +16,12 @@ const samples = readdirSync('examples', { recursive: true })
       id,
       title: diagram.title,
       diagnostics: diagram.diagnostics,
+      agreement: diagram.agreement !== undefined,
       nodes: [...graph.resources, ...(graph.notes ?? [])].map((resource) => resource.id),
     };
-  });
+  })
+  // 合意用サンプルの入口は後続段階で追加し、既存メニューの対象は維持する。
+  .filter((sample) => !sample.agreement);
 
 for (const offline of [false, true]) {
   for (const sample of samples) {

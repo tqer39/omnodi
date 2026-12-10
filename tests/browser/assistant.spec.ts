@@ -1,5 +1,6 @@
 import { selectSavedView } from './display-controls';
 import { test, expect } from './fixtures';
+import { readFileSync } from 'node:fs';
 
 const remoteDraft = JSON.stringify({
   message: '外部LLMの候補',
@@ -18,6 +19,173 @@ async function remoteStatus(page: import('@playwright/test').Page, configured = 
     }),
   );
 }
+
+for (const valid of [true, false])
+  test(`合意用の${valid ? '有効 DSL' : '未反映の不正 DSL'}は送信・取得せず図と下書きを保持する`, async ({
+    page,
+  }) => {
+    await remoteStatus(page);
+    await page.route('**/api/repository/status', (route) =>
+      route.fulfill({ json: { available: true } }),
+    );
+    let calls = 0;
+    await page.route('**/api/llm/complete', (route) => {
+      calls++;
+      return route.fulfill({ json: { text: remoteDraft } });
+    });
+    await page.route('**/api/repository', (route) => {
+      calls++;
+      return route.fulfill({ status: 500, json: {} });
+    });
+    await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+    await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
+    await expect(page.locator('.react-flow__node[data-id="api"]')).toBeVisible();
+    await expect(page.locator('.layout-status')).toHaveCount(0);
+    const nodes = await page
+      .locator('.react-flow__node')
+      .evaluateAll((items) => items.map((item) => item.getAttribute('data-id')));
+    const draft = valid
+      ? readFileSync('examples/agreement-order.infra', 'utf8')
+      : 'diagram "未反映" {\n agreement {\n component api "API" role=API';
+    const editor = page.getByRole('textbox', { name: 'DSL 入力', exact: true });
+    await editor.fill(draft);
+    await page.getByRole('button', { name: 'チャット', exact: true }).click();
+    await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('api');
+    await page.getByRole('textbox', { name: 'チャットの依頼', exact: true }).fill('作成');
+    await page.getByRole('button', { name: 'DSLを生成', exact: true }).click();
+    await expect(page.locator('.chat-error')).toHaveText(
+      '合意用の図はチャットでは編集できないため、DSL の編集を使ってください。',
+    );
+    await page.getByText('リポジトリURLから作成', { exact: true }).click();
+    await page
+      .getByLabel('リポジトリURL', { exact: true })
+      .fill('https://github.com/example/generic');
+    await page.getByRole('button', { name: 'リポジトリを読み込む', exact: true }).click();
+    await expect(page.locator('.chat-error')).toHaveText(
+      '合意用の図はチャットでは編集できないため、DSL の編集を使ってください。',
+    );
+    await expect(editor).toHaveValue(draft);
+    expect(
+      await page
+        .locator('.react-flow__node')
+        .evaluateAll((items) => items.map((item) => item.getAttribute('data-id'))),
+    ).toEqual(nodes);
+    expect(calls).toBe(0);
+  });
+
+test('既存 DSL のコメント・表示名の agreement はチャット生成とリポジトリ取得を妨げない', async ({
+  page,
+}) => {
+  await remoteStatus(page);
+  await page.route('**/api/repository/status', (route) =>
+    route.fulfill({ json: { available: true } }),
+  );
+  let llmCalls = 0,
+    repositoryCalls = 0;
+  await page.route('**/api/llm/complete', (route) => {
+    llmCalls++;
+    return route.fulfill({ json: { text: remoteDraft } });
+  });
+  await page.route('**/api/repository', (route) => {
+    repositoryCalls++;
+    return route.fulfill({
+      json: {
+        url: 'https://github.com/example/generic',
+        name: 'example/generic',
+        ref: 'main',
+        commit: 'a'.repeat(40),
+        warnings: [],
+        files: [{ path: 'existing.infra', content: 'diagram "既存" { external.service app }' }],
+      },
+    });
+  });
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'DSL 入力', exact: true });
+  const draft =
+    'diagram "agreement {" {\n # agreement {\n vpc agreement { custom api "agreement {" }\n}';
+  await editor.fill(draft);
+  await page.getByRole('button', { name: 'チャット', exact: true }).click();
+  await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('api');
+  await page.getByRole('textbox', { name: 'チャットの依頼', exact: true }).fill('作成');
+  await page.getByRole('button', { name: 'DSLを生成', exact: true }).click();
+  await expect(page.getByLabel('生成したDSLの内容', { exact: true })).toHaveValue(/remote_worker/);
+  await page.getByText('リポジトリURLから作成', { exact: true }).click();
+  await page
+    .getByLabel('リポジトリURL', { exact: true })
+    .fill('https://github.com/example/generic');
+  await page.getByRole('button', { name: 'リポジトリを読み込む', exact: true }).click();
+  await expect(page.getByLabel('生成したDSLの内容', { exact: true })).toHaveValue(
+    /external.service app/,
+  );
+  await expect(editor).toHaveValue(draft);
+  expect(llmCalls).toBe(1);
+  expect(repositoryCalls).toBe(1);
+});
+
+test('リポジトリの合意用ファイルは候補やモデル入力として保持しない', async ({ page }) => {
+  await remoteStatus(page);
+  await page.route('**/api/repository/status', (route) =>
+    route.fulfill({ json: { available: true } }),
+  );
+  await page.route('**/api/repository', (route) =>
+    route.fulfill({
+      json: {
+        url: 'https://github.com/example/generic',
+        name: 'example/generic',
+        ref: 'main',
+        commit: 'a'.repeat(40),
+        warnings: [],
+        files: [
+          { path: 'design.INFRA', content: readFileSync('examples/agreement-order.infra', 'utf8') },
+        ],
+      },
+    }),
+  );
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await expect(page.locator('.react-flow__node[data-id="api"]')).toBeVisible();
+  await expect(page.locator('.layout-status')).toHaveCount(0);
+  const nodes = await page.locator('.react-flow__node').count();
+  await page.getByRole('button', { name: 'チャット', exact: true }).click();
+  await page.getByText('リポジトリURLから作成', { exact: true }).click();
+  await page
+    .getByLabel('リポジトリURL', { exact: true })
+    .fill('https://github.com/example/generic');
+  await page.getByRole('button', { name: 'リポジトリを読み込む', exact: true }).click();
+  await expect(page.locator('.chat-error')).toContainText('合意用の図はチャットでは編集できない');
+  await expect(page.getByRole('button', { name: 'LLMで概要を補足', exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('生成したDSLの内容', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.react-flow__node')).toHaveCount(nodes);
+});
+
+test('合意用データとの併記は既存画面で解析・属性編集しても保持する', async ({ page }) => {
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
+  const editor = page.getByRole('textbox', { name: 'DSL 入力', exact: true });
+  await editor.fill(
+    readFileSync('examples/agreement-order.infra', 'utf8').replace(
+      '  agreement {',
+      '  external.service legacy "既存部品"\n  agreement {',
+    ),
+  );
+  await page.getByRole('button', { name: '解析して反映', exact: true }).click();
+  const node = page.locator('.react-flow__node[data-id="legacy"]');
+  await expect(node).toBeVisible();
+  await expect(page.locator('.react-flow__node')).toHaveCount(1);
+  await node.locator('.resource-label').click();
+  await page
+    .getByRole('form', { name: 'リソース情報の編集' })
+    .getByLabel('名前', { exact: true })
+    .fill('編集した部品');
+  await editor.click();
+  await expect(node).toContainText('編集した部品');
+  await expect(editor).toHaveValue(/fact zone state=tentative/);
+  await expect(editor).toHaveValue(/fact cidr state=undecided/);
+  await expect(editor).toHaveValue(/step receipt api -> files/);
+  await page.getByRole('button', { name: '解析して反映', exact: true }).click();
+  await expect(node).toContainText('編集した部品');
+  await expect(page.locator('.diagnostics')).toHaveCount(0);
+});
 
 test('リポジトリ生成の初期表示を詰め、長いサービス名と7本のラベルを省略せず表示する', async ({
   page,

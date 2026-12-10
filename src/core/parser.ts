@@ -1,4 +1,5 @@
 import { validateArchitecture } from './architecture.js';
+import { agreementDiagnostics } from './agreement.js';
 import {
   textAttributes,
   arrayAttributes,
@@ -11,6 +12,7 @@ import { validateComputeAttributes } from './resource-metadata.js';
 import { isBoundary, isTelemetrySignals, edgeKinds as supportedEdgeKinds } from './model.js';
 import type {
   Attribute,
+  Agreement,
   Attributes,
   Connection,
   Diagnostic,
@@ -28,6 +30,60 @@ interface Token extends SourceLocation {
 }
 const edgeKinds: ReadonlySet<string> = new Set(supportedEdgeKinds);
 class ParseFailure extends Error {}
+
+/** 未反映の下書きでも判定し、コメント・表示文字列・既存の同名 ID は除外する。 */
+export function containsAgreementDeclaration(source: string): boolean {
+  let offset = 0,
+    statementStart = true,
+    candidate = false;
+  while (offset < source.length) {
+    const char = source[offset]!;
+    if (/\s/.test(char) || char === ';') {
+      if (char === '\n' || char === ';') statementStart = true;
+      offset++;
+      continue;
+    }
+    if (char === '#' || source.slice(offset, offset + 2) === '//') {
+      while (offset < source.length && source[offset] !== '\n') offset++;
+      continue;
+    }
+    if (char === '"') {
+      const start = offset;
+      offset++;
+      let endedLine = false;
+      while (offset < source.length) {
+        const next = source[offset++]!;
+        if (next === '\\') offset++;
+        else if (next === '"') break;
+        else if (next === '\n') {
+          endedLine = true;
+          break;
+        }
+      }
+      let quotedBoundary = false;
+      try {
+        quotedBoundary = ['{', '}'].includes(JSON.parse(source.slice(start, offset)) as string);
+      } catch {
+        /* 未終端の下書きは次の行から判定を続ける。 */
+      }
+      candidate = false;
+      statementStart = endedLine || quotedBoundary;
+      continue;
+    }
+    if (char === '{' && candidate) return true;
+    const word = /^[A-Za-z0-9_.:/@+-]+/.exec(source.slice(offset));
+    if (word) {
+      candidate = statementStart && word[0] === 'agreement';
+      statementStart = false;
+      offset += word[0].length;
+    } else {
+      candidate = false;
+      statementStart = char === '{' || char === '}';
+      offset++;
+    }
+  }
+  return false;
+}
 
 export function parseDSL(source: string): ParseResult {
   const diagnostics: Diagnostic[] = [];
@@ -118,9 +174,12 @@ export function parseDSL(source: string): ParseResult {
     report(token, code, message);
     throw new ParseFailure(message);
   };
+  let agreementSyntax = false;
   const expect = (value: string): Token => {
     const token = take();
-    if (token.value !== value) fail(token, `${value} が必要です。`);
+    const kind = /^[A-Za-z]/.test(value) ? 'word' : 'symbol';
+    if (token.value !== value || (agreementSyntax && token.kind !== kind))
+      fail(token, `${value} が必要です。`);
     return token;
   };
   const word = (purpose: string): Token => {
@@ -141,14 +200,16 @@ export function parseDSL(source: string): ParseResult {
     if (token.value === '[') {
       const result: string[] = [];
       skipLines();
-      while (peek().value !== ']') {
+      const closing = (): boolean =>
+        peek().value === ']' && (!agreementSyntax || peek().kind === 'symbol');
+      while (!closing()) {
         const item = take();
         if (item.kind !== 'word' && item.kind !== 'string')
           fail(item, '配列には ID または文字列を指定してください。');
         result.push(item.value);
         valueTokens.push(item);
         skipLines();
-        if (peek().value === ']') break;
+        if (closing()) break;
         expect(',');
         skipLines();
       }
@@ -303,6 +364,88 @@ export function parseDSL(source: string): ParseResult {
     else locations.set(id.value, id);
   };
   let diagram: Diagram | undefined;
+  let agreement: Agreement | undefined;
+  const agreementBlock = (): Agreement => {
+    agreementSyntax = true;
+    try {
+      const start = tokens[cursor - 1]!;
+      const block = (statement: () => void): void => {
+        expect('{');
+        skipLines();
+        while (peek().kind !== 'eof' && peek().value !== '}') {
+          statement();
+          if (peek().kind !== 'newline' && peek().value !== '}')
+            fail(peek(), '宣言の後に改行または ; を指定してください。');
+          skipLines();
+        }
+        expect('}');
+      };
+      const named = (): { id: string; label: string } => {
+        const id = word('合意用 ID').value;
+        const label = take();
+        if (label.kind !== 'string') fail(label, '表示名を二重引用符で指定してください。');
+        return { id, label: label.value };
+      };
+      const fields = (allowed: string[]): Attributes => {
+        const parsed = attrs();
+        for (const key of parsed.positions.keys())
+          if (!allowed.includes(key))
+            report(
+              parsed.positions.get(key)!,
+              'attribute.unknown',
+              `合意用データの未知の属性 ${key} です。`,
+            );
+        return Object.fromEntries(
+          Object.entries(parsed.attributes).filter(([key]) => allowed.includes(key)),
+        );
+      };
+      const facts = (): unknown[] => {
+        const result: unknown[] = [];
+        if (peek().kind === 'symbol' && peek().value === '{')
+          block(() => {
+            const at = expect('fact');
+            const key = word('情報名').value;
+            result.push({ key, ...fields(['state', 'value']), location: at });
+          });
+        return result;
+      };
+      const components: unknown[] = [],
+        flows: unknown[] = [];
+      block(() => {
+        const at = word('component または flow');
+        if (at.value === 'component') {
+          const name = named();
+          const attributes = fields(['role', 'product', 'code']);
+          components.push({ ...name, ...attributes, facts: facts(), location: at });
+        } else if (at.value === 'flow') {
+          const name = named();
+          const chapters: unknown[] = [];
+          block(() => {
+            const chapterAt = expect('chapter');
+            const chapterName = named();
+            const attributes = fields(['components']);
+            const steps: unknown[] = [];
+            block(() => {
+              const stepAt = expect('step');
+              const id = word('ステップ ID').value;
+              const source = word('送り手').value;
+              expect('->');
+              const target = word('受け手').value;
+              const attributes = fields(['perspective', 'action', 'description', 'intent']);
+              steps.push({ id, source, target, ...attributes, facts: facts(), location: stepAt });
+            });
+            chapters.push({ ...chapterName, ...attributes, steps, location: chapterAt });
+          });
+          flows.push({ ...name, chapters, location: at });
+        } else fail(at, '合意用データには component または flow を指定してください。');
+      });
+      const result = { components, flows, location: start };
+      diagnostics.push(...agreementDiagnostics(result));
+      return result as unknown as Agreement;
+    } finally {
+      agreementSyntax = false;
+    }
+  };
   try {
     skipLines();
     expect('diagram');
@@ -315,7 +458,11 @@ export function parseDSL(source: string): ParseResult {
       skipLines();
       while (peek().kind !== 'eof' && peek().value !== '}') {
         const first = word('リソース種別または接続元');
-        if (peek().value === '->') {
+        if (first.value === 'agreement' && peek().kind === 'symbol' && peek().value === '{') {
+          if (parentId || agreement)
+            fail(first, 'agreement ブロックは diagram 直下に 1 つだけ指定してください。');
+          agreement = agreementBlock();
+        } else if (peek().value === '->') {
           take();
           const target = word('接続先');
           const parsed = attrs();
@@ -455,7 +602,15 @@ export function parseDSL(source: string): ParseResult {
       else if (ref.key === 'securityGroups' && target.type !== 'sg')
         report(ref.token, 'reference.type', `${target.id} は sg ではありません。`);
     }
-    diagram = { version: 1, title: title.value, resources, connections, views, diagnostics };
+    diagram = {
+      version: 1,
+      title: title.value,
+      resources,
+      connections,
+      views,
+      diagnostics,
+      ...(agreement ? { agreement } : {}),
+    };
     if (!diagnostics.length) {
       try {
         validateArchitecture(diagram);
