@@ -283,7 +283,7 @@ test('保存スキーマの不正な例外と、リソース・線の処理量�
     /200/,
   );
 });
-test('密な経路の余白不足を理由として拒否し、入力の図は変えない', () => {
+test('密な経路は25万マスの計算量上限で拒否し、入力の図は変えない', () => {
   let b = emptyAWSBoard();
   b.mode = 'free';
   const zones = ['public', 'application', 'data'] as const;
@@ -293,7 +293,15 @@ test('密な経路の余白不足を理由として拒否し、入力の図は�
   for (let i = 0; i < 80; i++)
     b = connectBoardNodes(b, `ecs${i + 1}`, `ecs${((i + 17) % 120) + 1}`);
   const before = writeAWSBoard(b);
-  assert.throws(() => layoutAWSBoard(b), /余白がありません/);
+  assert.throws(() => layoutAWSBoard(b), /経路計算が大きすぎる/);
+  assert.equal(writeAWSBoard(b), before);
+});
+test('接続口を使い切った図は移動の案内を示して拒否し、入力を保つ', () => {
+  let b = addBoardNode(emptyAWSBoard(), 'ecs', 'application', 'a');
+  for (let i = 0; i < 28; i++) b = addBoardNode(b, 's3', 'service', 'both');
+  for (let i = 1; i <= 24; i++) b = connectBoardNodes(b, 'ecs1', `s3${i}`);
+  const before = writeAWSBoard(b);
+  assert.throws(() => layoutAWSBoard(b), /余白がありません。部品を別の段・AZ に動かす/);
   assert.equal(writeAWSBoard(b), before);
 });
 test('別の接続口を使って 6 本の分岐を描ける', () => {
@@ -349,4 +357,69 @@ test('取り込んだ部品の子 SG を残して削除でき、他の部品の�
       .find((n) => n.id === 'ecs2')!
       .groups.includes('sg1'),
   );
+});
+
+test('公開以外の ALB は4番目の点検対象で、理由付き例外・保存・モード切り替え・修正に対応する', () => {
+  for (const zone of ['application', 'data'] as const) {
+    let b = emptyAWSBoard();
+    b.mode = 'free';
+    b = addBoardNode(b, 'alb', zone, 'both');
+    assert.deepEqual(boardIssues(b), []);
+    const nodes = boardNodes(b);
+    b = editAWSBoard(b, (d) => {
+      d.mode = 'wa';
+    });
+    assert.deepEqual(boardNodes(b), nodes);
+    const issue = boardIssues(b)[0];
+    assert.equal(issue.rule, 'alb-row');
+    assert.equal(issue.fix, '公開の段に移す');
+    assert.throws(() => exceptBoardIssue(b, issue, '  '), /理由/);
+    b = exceptBoardIssue(b, issue, '架空の社内向け ALB として設計する。');
+    assert.deepEqual(boardIssues(b), []);
+    b = readAWSBoard(writeAWSBoard(b));
+    assert.equal(b.exceptions[0].rule, 'alb-row');
+    b = editAWSBoard(b, (d) => {
+      d.mode = 'free';
+    });
+    b = readAWSBoard(writeAWSBoard(b));
+    assert.deepEqual(boardIssues(b), []);
+    assert.equal(b.exceptions.length, 1);
+    b = editAWSBoard(b, (d) => {
+      d.mode = 'wa';
+      d.exceptions = [];
+    });
+    assert.equal(boardIssues(b)[0].rule, 'alb-row');
+    b = fixBoardIssue(b, issue);
+    assert.equal(boardNodes(b)[0].zone, 'public');
+    assert.deepEqual(boardIssues(b), []);
+  }
+});
+
+test('ALB の段と単一 AZ を個別に点検し、旧保存形式と infra でも配置を保持する', () => {
+  let b = emptyAWSBoard();
+  b.mode = 'free';
+  b = addBoardNode(b, 'alb', 'data', 'a');
+  const infra = serializeDSL(b.diagram);
+  const imported = readAWSBoard(infra, true);
+  assert.equal(imported.mode, 'free');
+  assert.deepEqual(boardNodes(imported), boardNodes(b));
+  b.mode = 'wa';
+  b = readAWSBoard(writeAWSBoard(b));
+  assert.deepEqual(
+    boardIssues(b).map((i) => i.rule),
+    ['alb-row', 'single-az'],
+  );
+  b = exceptBoardIssue(b, boardIssues(b)[1], '架空の検証用 AZ に限定する。');
+  b = fixBoardIssue(b, boardIssues(b)[0]);
+  assert.equal(b.exceptions.length, 0, '配置が変わった理由は再確認する');
+  assert.equal(boardNodes(b)[0].az, 'a');
+  assert.equal(boardIssues(b)[0].rule, 'single-az');
+});
+
+test('経路用余白を広げても従来の高さ上限内の大きい保存図を開ける', () => {
+  let b = emptyAWSBoard();
+  for (let i = 0; i < 95; i++) b = addBoardNode(b, 'ecs', 'application', 'a');
+  const restored = readAWSBoard(writeAWSBoard(b));
+  assert.equal(layoutAWSBoard(restored).boxes.size, 95);
+  assert.ok(layoutAWSBoard(restored).height <= 8192);
 });

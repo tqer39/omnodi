@@ -15,7 +15,7 @@ export const boardRows = { public: '公開', application: 'アプリ', data: '�
 export type BoardRow = keyof typeof boardRows;
 export type BoardZone = BoardRow | 'external' | 'service';
 export type BoardAZ = 'a' | 'c' | 'both';
-export type BoardRule = 'rds-row' | 'compute-row' | 'single-az';
+export type BoardRule = 'rds-row' | 'compute-row' | 'alb-row' | 'single-az';
 export interface BoardException {
   node: string;
   rule: BoardRule;
@@ -141,6 +141,8 @@ export function boardIssues(board: AWSBoard, includeExcepted = false): BoardIssu
         fix,
         placement: placement(node),
       });
+    if (node.kind === 'alb' && node.zone !== 'public')
+      add('alb-row', '公開用のサブネットにありません', '公開の段に移す');
     if (node.kind === 'rds' && node.zone !== 'data')
       add('rds-row', 'データ用のサブネットにありません', 'データの段に移す');
     if ((node.kind === 'ecs' || node.kind === 'ec2') && node.zone !== 'application')
@@ -346,7 +348,13 @@ export function fixBoardIssue(board: AWSBoard, issue: BoardIssue): AWSBoard {
     setPlacement(
       draft,
       n.id,
-      issue.rule === 'rds-row' ? 'data' : issue.rule === 'compute-row' ? 'application' : n.zone,
+      issue.rule === 'alb-row'
+        ? 'public'
+        : issue.rule === 'rds-row'
+          ? 'data'
+          : issue.rule === 'compute-row'
+            ? 'application'
+            : n.zone,
       issue.rule === 'single-az' ? 'both' : n.az,
     ),
   );

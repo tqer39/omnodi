@@ -2,13 +2,103 @@ import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import {
   boardNodes,
+  addBoardNode,
+  emptyAWSBoard,
   editAWSBoard,
   readAWSBoard,
   toggleBoardGroup,
   writeAWSBoard,
 } from '../../src/core/aws-board.js';
-import { orderBoard, usabilityBoard } from '../aws-board-fixture.js';
+import { denseBoard, denseEdges, orderBoard, usabilityBoard } from '../aws-board-fixture.js';
 const offline = new URL('../../artifacts/aws-board/editor.html', import.meta.url).href;
+for (const [width, height] of [
+  [1280, 720],
+  [760, 900],
+  [375, 812],
+])
+  for (const variant of [0, 1]) {
+    test(`12 部品14本の接続と ALB の点検・例外・保存復元 (${width}, ${variant})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto(offline);
+      const requests: string[] = [];
+      page.on('request', (r) => {
+        if (/^https?:/.test(r.url())) requests.push(r.url());
+      });
+      await page.locator('#board-open').setInputFiles({
+        name: 'dense.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(writeAWSBoard(denseBoard(variant))),
+      });
+      const indices = denseEdges.map((_, i) => i);
+      if (variant === 1) indices.reverse();
+      for (const i of indices) {
+        const [source, target] = denseEdges[i];
+        const node = page.locator(`[data-action="node:${source}"]`);
+        if (!(await node.getAttribute('class'))!.includes('selected')) await node.click();
+        await page.getByRole('button', { name: 'つなぐ', exact: true }).click();
+        await page.locator(`[data-action="node:${target}"]`).click();
+        await expect(page.getByRole('alert')).toBeEmpty();
+      }
+      await expect(page.locator('.board-node')).toHaveCount(12);
+      await expect(page.locator('.board-edge')).toHaveCount(14);
+      await page.screenshot({
+        path: `artifacts/aws-board/screenshots/dense-${width}-${variant}.png`,
+      });
+      const download = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'ファイルに保存', exact: true }).click();
+      const buffer = await readFile((await (await download).path())!);
+      await page.reload();
+      await page
+        .locator('#board-open')
+        .setInputFiles({ name: 'restored.json', mimeType: 'application/json', buffer });
+      await expect(page.locator('.board-edge')).toHaveCount(14);
+
+      let alb = emptyAWSBoard();
+      alb.mode = 'free';
+      alb = addBoardNode(alb, 'alb', variant === 0 ? 'application' : 'data', 'both');
+      await page.locator('#board-open').setInputFiles({
+        name: 'internal.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(writeAWSBoard(alb)),
+      });
+      await expect(page.locator('.issue')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Well-Architected', exact: true }).click();
+      await page.locator('[data-action="checks"]').click();
+      await expect(page.locator('.issue')).toContainText('公開用のサブネットにありません');
+      await expect(page.locator('#board-checks')).toContainText('4 項目だけ');
+      await expect(page.locator('#board-checks')).toContainText(
+        '図から分からない項目は点検していません',
+      );
+      await expect(page.locator('#board-checks')).not.toContainText('準拠');
+      await page.getByRole('button', { name: '理由を残して例外にする', exact: true }).click();
+      await page.locator('#board-reason').fill('架空の社内向け ALB として設計する。');
+      await page.getByRole('button', { name: '理由を保存して例外にする', exact: true }).click();
+      await expect(page.locator('.issue')).toHaveCount(0);
+      await expect(page.locator('.exception')).toContainText('架空の社内向け');
+      const excepted = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'ファイルに保存', exact: true }).click();
+      const saved = await readFile((await (await excepted).path())!);
+      await page.reload();
+      await page
+        .locator('#board-open')
+        .setInputFiles({ name: 'exception.json', mimeType: 'application/json', buffer: saved });
+      await expect(page.locator('.exception')).toContainText('架空の社内向け');
+      await page.locator('[data-action="checks"]').click();
+      await page.getByRole('button', { name: 'フリー', exact: true }).click();
+      await expect(page.locator('.issue')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Well-Architected', exact: true }).click();
+      await page.getByRole('button', { name: '例外を取り消す', exact: true }).click();
+      await expect(page.locator('.issue')).toHaveCount(1);
+      await page.screenshot({
+        path: `artifacts/aws-board/screenshots/alb-${width}-${variant}.png`,
+      });
+      await page.getByRole('button', { name: '公開の段に移す', exact: true }).click();
+      await expect(page.locator('.issue')).toHaveCount(0);
+      expect(requests).toEqual([]);
+    });
+  }
 async function openExample(page: Page) {
   await page.goto(offline);
   await page.locator('#board-open').setInputFiles({
