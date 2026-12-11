@@ -153,7 +153,9 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         bounds.y < frame.y ||
         bounds.y + bounds.height > frame.y + frame.height
       )
-        failures.push('図内の詳細文字が枠の外');
+        failures.push(
+          `図内の詳細文字が枠の外：${svg.querySelector('#map-title')?.textContent} ${JSON.stringify({ bounds, frame })}`,
+        );
     }
     return failures;
   });

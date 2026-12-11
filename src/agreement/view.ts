@@ -558,6 +558,29 @@ export function mountAgreement(
         String(Number(subtitle.getAttribute('y')) + top + labelBox.height + 2 - subBox.y),
       );
     }
+    // 混植の字面が基準線からはみ出す字体でも、注記の背景枠は動かさない。
+    for (const note of svg.querySelectorAll<SVGGElement>('.diagram-annotation')) {
+      const text = note.querySelector<SVGTextElement>('text')!;
+      const frame = note.querySelector<SVGRectElement>('rect')!.getBBox();
+      const bounds = text.getBBox();
+      if (bounds.y < frame.y || bounds.y + bounds.height > frame.y + frame.height) {
+        text.setAttribute(
+          'y',
+          String(
+            Number(text.getAttribute('y')) +
+              frame.y +
+              (frame.height - bounds.height) / 2 -
+              bounds.y,
+          ),
+        );
+      }
+      if (bounds.x < frame.x || bounds.x + bounds.width > frame.x + frame.width) {
+        const shift = frame.x + (frame.width - bounds.width) / 2 - bounds.x;
+        text.setAttribute('x', String(Number(text.getAttribute('x')) + shift));
+        for (const line of text.querySelectorAll('tspan'))
+          line.setAttribute('x', String(Number(line.getAttribute('x')) + shift));
+      }
+    }
     svg.setCurrentTime(0);
     if (document.hidden) svg.pauseAnimations();
     else if (!reduced.matches) svg.unpauseAnimations();
