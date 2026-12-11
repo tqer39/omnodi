@@ -364,3 +364,7 @@ nav button {
     scroll-behavior: auto !important;
   }
 }
+
+.heading-details {
+  overflow-wrap: anywhere;
+}

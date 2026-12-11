@@ -8,6 +8,7 @@ import {
   layoutAgreement,
   routeAgreement,
   agreementTextLines,
+  agreementHeading,
   trustLabel,
 } from '../src/core/agreement-view.js';
 import { agreementPerspectives } from '../src/core/model.js';
@@ -530,4 +531,80 @@ test('区画内で縦に三部品が続いても途中の送り手を斜めに�
   const line = routeAgreement(map, map.steps[1], 1);
   assert.equal(line.points[0].x, line.endX);
   assert.equal(line.points[0].x, map.nodes[1].x + map.nodes[1].width / 2);
+});
+
+test('見出しの短縮は二行以内で仮と未定を残し、長さで配置を変えない', () => {
+  for (const state of [
+    { tentative: true, undecided: false, suffix: '（仮）' },
+    { tentative: false, undecided: true, suffix: '未定' },
+    { tentative: true, undecided: true, suffix: '未定（仮）' },
+  ]) {
+    const heading = agreementHeading({
+      label: '長'.repeat(120) + state.suffix,
+      width: 68,
+      ...state,
+    });
+    assert.ok(heading.shortened);
+    assert.ok(heading.lines.length <= 2);
+    assert.ok(heading.text.endsWith('…' + state.suffix));
+  }
+  const data = structuredClone(agreement);
+  const before = layoutAgreement(data, data.flows[0].chapters[0], 'network');
+  data.components.forEach((n) =>
+    n.facts
+      .filter((f) => f.key === 'zone')
+      .forEach((f) => (f.value = String(f.value) + '長'.repeat(120))),
+  );
+  const after = layoutAgreement(data, data.flows[0].chapters[0], 'network');
+  assert.equal(after.height, before.height);
+  assert.deepEqual(
+    after.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize })),
+    before.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize })),
+  );
+});
+
+test('12区画の見出しを120文字にしても部品の座標と文字サイズが変わらない', () => {
+  const data: Agreement = {
+    components: Array.from({ length: 12 }, (_, i) => ({
+      id: `z${i}`,
+      label: `部品${i + 1}`,
+      role: 'API',
+      facts: [{ key: 'zone', state: 'confirmed', value: `区画${i}` }],
+    })),
+    flows: [
+      {
+        id: 'f',
+        label: '検証',
+        chapters: [
+          {
+            id: 'c',
+            label: '12区画',
+            components: Array.from({ length: 12 }, (_, i) => `z${i}`),
+            steps: [
+              {
+                id: 's',
+                source: 'z0',
+                target: 'z1',
+                perspective: 'network',
+                action: '依頼する',
+                description: '依頼します。',
+                intent: 'allow',
+                facts: [],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const c = data.flows[0].chapters[0];
+  const before = layoutAgreement(data, c, 'network');
+  data.components.forEach(
+    (n, i) => (n.facts[0].value = '長'.repeat(118) + String(i).padStart(2, '０')),
+  );
+  const after = layoutAgreement(data, c, 'network');
+  assert.equal(after.height, before.height);
+  const geometry = (map: typeof before) =>
+    map.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize }));
+  assert.deepEqual(geometry(after), geometry(before));
 });

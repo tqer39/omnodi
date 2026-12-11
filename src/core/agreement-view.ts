@@ -109,6 +109,33 @@ export interface AgreementGroup {
   tentative: boolean;
   undecided: boolean;
 }
+/** 状態の印を末尾に残し、見出しだけを二行以内に短縮する。 */
+export function agreementHeading(
+  group: Pick<AgreementGroup, 'label' | 'width' | 'tentative' | 'undecided'>,
+) {
+  const columns = agreementHeadingColumns(group.width);
+  const original = agreementTextLines(group.label, columns);
+  if (original.length <= 2) return { text: group.label, lines: original, shortened: false };
+  const suffix = `${group.undecided ? '未定' : ''}${group.tentative ? '（仮）' : ''}`;
+  const body = [
+    ...graphemes.segment(
+      group.label.endsWith(suffix) && suffix ? group.label.slice(0, -suffix.length) : group.label,
+    ),
+  ].map((s) => s.segment);
+  let text: string, lines: string[];
+  do {
+    text = `${body.join('')}…${suffix}`;
+    lines = agreementTextLines(text, columns);
+    if (lines.length <= 2) break;
+    body.pop();
+  } while (body.length);
+  if (lines.length > 2) {
+    text = `…${suffix}`;
+    lines = agreementTextLines(text, columns);
+  }
+  return { text, lines, shortened: true };
+}
+
 export interface AgreementMap {
   nodes: AgreementNode[];
   groups: AgreementGroup[];
@@ -263,15 +290,9 @@ export function layoutAgreement(
   const fontSize = components.length > 8 ? 17 : 24;
   const maxRows = Math.max(...flat.map((column) => column.members.length));
   const shortRows = !compact && maxRows > 4;
-  // 狭い列の余白を長い部品名や見出しへ配分し、1 件の長名だけで全体が縮むことを防ぐ。
-  const weights = flat.map(({ entry, members }) =>
-    Math.max(
-      0,
-      ...members.map((c) => agreementTextLines(c.label, 2).length - 2),
-      entry.columns.length === 1
-        ? agreementTextLines(entry.meaning.label, agreementHeadingColumns(68)).length - 2
-        : 0,
-    ),
+  // 狭い列の余白を長い部品名へ配分し、1 件の長名だけで全体が縮むことを防ぐ。
+  const weights = flat.map(({ members }) =>
+    Math.max(0, ...members.map((c) => agreementTextLines(c.label, 2).length - 2)),
   );
   const totalWeight = weights.reduce((sum, value) => sum + value, 0);
   const widths = flat.map((_, i) =>
@@ -319,21 +340,8 @@ export function layoutAgreement(
     );
     offset += entry.columns.length;
   }
-  const headerHeight =
-    perspective === 'process'
-      ? 0
-      : Math.max(
-          52,
-          ...entries.map(
-            (entry) =>
-              agreementTextLines(
-                entry.meaning.label,
-                agreementHeadingColumns(entryWidths.get(entry)!),
-              ).length *
-                19 +
-              20,
-          ),
-        );
+  // 二行分を常に確保し、見出しの長さで図の配置や倍率を変えない。
+  const headerHeight = perspective === 'process' ? 0 : 52;
   const sumHeight = (members: AgreementComponent[]) =>
     members.reduce((sum, c) => sum + heights.get(c.id)!, 0);
   const contentHeight = (members: AgreementComponent[], gap: number) =>
@@ -685,7 +693,7 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
     x: g.x + 8,
     y: g.y + 6,
     width: g.width - 16,
-    height: agreementTextLines(g.label, agreementHeadingColumns(g.width)).length * 19,
+    height: agreementHeading(g).lines.length * 19,
   }));
 
   // 分岐の後続線も番号の候補から避け、先に置いた番号のために直接線が折れないようにする。

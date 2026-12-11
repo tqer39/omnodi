@@ -26,6 +26,8 @@ for (const color of ['light', 'dark'] as const) {
         for (const detail of ['やさしく', 'くわしく']) {
           await page.getByRole('button', { name: view, exact: true }).click();
           await page.getByRole('button', { name: detail, exact: true }).click();
+          if (view === '処理の流れ')
+            expect(await page.locator('#map-description').textContent()).not.toMatch(/^。/);
           if (view === '認証') {
             await expect(
               page.locator('.node-label').filter({ hasText: 'API の権限' }).locator('tspan'),
@@ -921,10 +923,127 @@ test('12 個の普通の日本語名を二行以内で読み、線と番号を�
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   for (let step = 0; step <= 11; step++) {
     await expectAgreementGeometry(page);
-    for (const label of await page.locator('.node-label').all())
-      expect(await label.locator('tspan').count()).toBeLessThanOrEqual(2);
+    const labels = page.locator('.node-label:visible');
+    await expect(labels).toHaveCount(12);
+    for (const label of await labels.all()) {
+      const lines = await label.locator('tspan').count();
+      expect(lines).toBeGreaterThanOrEqual(1);
+      expect(lines).toBeLessThanOrEqual(2);
+    }
     if (step === 0 || step === 6)
       await page.screenshot({ path: `${shots}/japanese-twelve-${step}.png` });
     if (step < 11) await page.getByRole('button', { name: '次のステップ' }).click();
   }
+});
+
+test('12 区画の全見出しが120文字でも二行に短縮し、全文と部品名14pxを保つ', async ({ page }) => {
+  const components: Agreement['components'] = Array.from({ length: 12 }, (_, i) => ({
+    id: `z${i}`,
+    label: `部品${i + 1}`,
+    role: 'API',
+    facts: [
+      {
+        key: 'zone',
+        state: i % 2 ? 'tentative' : 'confirmed',
+        value:
+          '長'.repeat(118) + String.fromCharCode(0xff10 + Math.floor(i / 10), 0xff10 + (i % 10)),
+      },
+    ],
+  }));
+  const data: Agreement = {
+    components,
+    flows: [
+      {
+        id: 'f',
+        label: '12区画',
+        chapters: [
+          {
+            id: 'c',
+            label: '長い区画名',
+            components: components.map((c) => c.id),
+            steps: [
+              {
+                id: 's',
+                source: 'z0',
+                target: 'z1',
+                perspective: 'network',
+                action: '依頼する',
+                description: '部品1が部品2に依頼します。',
+                intent: 'allow',
+                facts: [],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const bundle = await build({
+    stdin: {
+      contents: `import {mountAgreement} from './src/agreement/view.ts';mountAgreement(document.querySelector('main'),${JSON.stringify(data)},'12区画の見出し');`,
+      resolveDir: process.cwd(),
+      loader: 'ts',
+    },
+    bundle: true,
+    write: false,
+    format: 'iife',
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setContent(
+    `<html lang="ja"><style>${await readFile('src/agreement/style.css', 'utf8')}</style><body><main id="agreement-root"></main></body></html>`,
+  );
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+  for (const detail of ['やさしく', 'くわしく']) {
+    await page.getByRole('button', { name: detail, exact: true }).click();
+    await expect(page.locator('.node-label:visible')).toHaveCount(12);
+    await expect(page.locator('.heading-details li')).toHaveCount(12);
+    const headings = page.locator('.region-label');
+    await expect(headings).toHaveCount(12);
+    for (let i = 0; i < 12; i++) {
+      expect(await headings.nth(i).locator('tspan').count()).toBeLessThanOrEqual(2);
+      const bounds = await headings.nth(i).evaluate((n) => {
+        const heading = (n as SVGGraphicsElement).getBBox();
+        const regions = [
+          ...n.closest('.world')!.querySelectorAll('.region rect'),
+        ] as SVGRectElement[];
+        const region = regions.find(
+          (r) =>
+            heading.x >= r.x.baseVal.value && heading.x < r.x.baseVal.value + r.width.baseVal.value,
+        )!;
+        return {
+          right: heading.x + heading.width,
+          bottom: heading.y + heading.height,
+          regionRight: region.x.baseVal.value + region.width.baseVal.value,
+          regionBottom: region.y.baseVal.value + region.height.baseVal.value,
+        };
+      });
+      expect(bounds.right).toBeLessThanOrEqual(bounds.regionRight);
+      expect(bounds.bottom).toBeLessThanOrEqual(bounds.regionBottom);
+      expect(await headings.nth(i).textContent()).toContain('…');
+      if (i % 2) expect(await headings.nth(i).textContent()).toContain('（仮）');
+      const full = String(components[i].facts[0].value);
+      await expect(page.locator('#map-description')).toContainText(full);
+      await expect(page.locator('.heading-details li').nth(i)).toContainText(full);
+    }
+    await expectAgreementGeometry(page);
+    for (const bounds of await page.locator('.node rect,.region rect').evaluateAll((nodes) =>
+      nodes.map((n) => {
+        const r = n.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      }),
+    )) {
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(1280);
+      expect(bounds.top).toBeGreaterThanOrEqual(0);
+      expect(bounds.bottom).toBeLessThanOrEqual(720);
+    }
+    await page.screenshot({
+      path: `${shots}/all-long-zones-${detail === 'やさしく' ? 'simple' : 'full'}.png`,
+      fullPage: true,
+    });
+  }
+  await page.getByRole('button', { name: '次のステップ' }).click();
+  await expectAgreementGeometry(page);
+  await page.screenshot({ path: `${shots}/all-long-zones-playing.png`, fullPage: true });
 });

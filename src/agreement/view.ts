@@ -12,6 +12,7 @@ import {
   agreementTextLines,
   agreementStepLabel,
   agreementHeadingColumns,
+  agreementHeading,
 } from '../core/agreement-view.js';
 
 const escape = (text: string): string =>
@@ -206,7 +207,9 @@ export function mountAgreement(
           `${i + 1}. ${agreement.components.find((c) => c.id === s.source)?.label}から${agreement.components.find((c) => c.id === s.target)?.label}へ、${s.action}。${s.description}`,
       )
       .join(' ');
-    let content = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">${escape(description || 'この観点のステップはありません。')}</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
+    const headings = layout.groups.map((g) => ({ group: g, heading: agreementHeading(g) }));
+    const fullHeadings = headings.filter(({ heading }) => heading.shortened);
+    let content = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">${escape([...layout.groups.map((g) => g.label), description || 'この観点のステップはありません。'].join('。'))}</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
     content += layout.groups
       .map(
         (g) =>
@@ -264,7 +267,7 @@ export function mountAgreement(
     content += layout.groups
       .map(
         (g) =>
-          `<g ${build && position === 0 ? 'visibility="hidden"' : ''}>${svgText(g.label, g.x + 10, g.y + 22, agreementHeadingColumns(g.width), 'region-label')}</g>`,
+          `<g ${build && position === 0 ? 'visibility="hidden"' : ''}>${svgText(agreementHeading(g).text, g.x + 10, g.y + 22, agreementHeadingColumns(g.width), 'region-label')}</g>`,
       )
       .join('');
     content += layout.nodes
@@ -320,7 +323,7 @@ export function mountAgreement(
     const shown = layout.steps;
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
     el('.details').innerHTML =
-      `<p class="design-note">設計上の意図です。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], componentKeys)}</p>`).join('')}</div>` : ''}<ol class="step-list">${shown
+      `<p class="design-note">設計上の意図です。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], componentKeys)}</p>`).join('')}</div>` : ''}<ol class="step-list">${shown
         .map(
           (s) =>
             `<li value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(s.description)} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${
