@@ -324,8 +324,29 @@ test('大量の祖先参照を検証する前に、AWS 読み込みの宣言数�
 test('外部と S3 も、SG がある読み込みデータで名前と印の高さを確保する', () => {
   let b = addBoardNode(emptyAWSBoard(), 's3', 'service', 'both');
   b = editAWSBoard(b, (d) => {
-    d.diagram.resources.find((r) => r.id === 's31')!.label = 'Archive01';
+    d.diagram.resources.find((r) => r.id === 's31')!.label = 'ArchiveBucket01';
   });
+  const before = layoutAWSBoard(b).boxes.get('s31')!.height;
   b = toggleBoardGroup(b, 's31', 'sg1');
-  assert.ok(layoutAWSBoard(b).boxes.get('s31')!.height >= 64);
+  assert.ok(layoutAWSBoard(b).boxes.get('s31')!.height > before);
+});
+
+test('取り込んだ部品の子 SG を残して削除でき、他の部品の所属も保存する', () => {
+  let b = addBoardNode(emptyAWSBoard(), 'ecs', 'application', 'a');
+  b = addBoardNode(b, 'ecs', 'application', 'c');
+  b = editAWSBoard(b, (d) => {
+    d.diagram.resources.find((r) => r.id === 'ecs1')!.attributes.boundary = true;
+    const group = d.diagram.resources.find((r) => r.id === 'sg1')!;
+    group.parentId = 'ecs1';
+    group.attributes.members = ['ecs1', 'ecs2'];
+  });
+  b = readAWSBoard(writeAWSBoard(b));
+  const vpc = b.diagram.resources.find((r) => r.type === 'vpc')!.id;
+  const result = readAWSBoard(writeAWSBoard(deleteBoardNode(b, 'ecs1')));
+  assert.equal(result.diagram.resources.find((r) => r.id === 'sg1')!.parentId, vpc);
+  assert.ok(
+    boardNodes(result)
+      .find((n) => n.id === 'ecs2')!
+      .groups.includes('sg1'),
+  );
 });

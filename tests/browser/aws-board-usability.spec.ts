@@ -1,6 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { boardNodes, readAWSBoard, writeAWSBoard } from '../../src/core/aws-board.js';
+import {
+  boardNodes,
+  editAWSBoard,
+  readAWSBoard,
+  toggleBoardGroup,
+  writeAWSBoard,
+} from '../../src/core/aws-board.js';
 import { orderBoard, usabilityBoard } from '../aws-board-fixture.js';
 const offline = new URL('../../artifacts/aws-board/editor.html', import.meta.url).href;
 async function openExample(page: Page) {
@@ -82,8 +88,13 @@ test('部品の中央から同じマスへ追加でき、横長部品では押�
   }
   await expect(page.locator('.board-node')).toHaveCount(3);
   await page.getByRole('button', { name: 'ECS', exact: true }).click();
+  await page.locator('[data-action="node:ecs1"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.board-node')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'アプリ・AZ aに置く', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
   const cell = page.getByRole('button', { name: 'アプリ・AZ cに置く', exact: true });
-  await cell.focus();
+  await expect(cell).toBeFocused();
   await cell.press('Enter');
   await expect(page.locator('.board-node')).toHaveCount(4);
   const downloaded = page.waitForEvent('download');
@@ -102,6 +113,11 @@ test('SG なしの名前を中央に置き、違反への hover と focus で部
   const row = page.locator('.issue[data-node="ecs2"]').first();
   await row.hover();
   await expect(page.locator('[data-action="node:ecs2"]')).toHaveClass(/inspection-highlight/);
+  const other = page.locator('.issue[data-node="ecs3"]').first();
+  await other.focus();
+  await expect(page.locator('[data-action="node:ecs3"]')).toHaveClass(/inspection-highlight/);
+  await expect(page.locator('[data-action="node:ecs2"]')).not.toHaveClass(/inspection-highlight/);
+  await row.hover();
   await page.mouse.move(0, 0);
   await row.focus();
   await expect(page.locator('[data-action="node:ecs2"]')).toHaveClass(/inspection-highlight/);
@@ -191,4 +207,39 @@ test('狭い画面の点検一覧を同じボタンと Escape で閉じられる
   await expect(page.locator('#board-side')).toBeHidden();
   await page.getByRole('button', { name: 'フリー', exact: false }).click();
   await expect(toggle).toContainText('点検しない');
+});
+
+test('例外理由の下書きを配置変更で失効させ、無関係な再描画では保つ', async ({ page }) => {
+  await openExample(page);
+  await page.locator('[data-action="node:ecs1"]').click();
+  await page
+    .locator('.issue[data-node="ecs1"]')
+    .getByRole('button', { name: '理由を残して例外にする' })
+    .click();
+  await page.locator('#board-reason').fill('AZ a で検証する理由');
+  await page.getByLabel('監視', { exact: true }).check();
+  await expect(page.locator('#board-reason')).toHaveValue('AZ a で検証する理由');
+  await page.getByRole('button', { name: 'AZ c', exact: true }).click();
+  await expect(page.locator('#board-reason')).toHaveCount(0);
+  await page
+    .locator('.issue[data-node="ecs1"]')
+    .getByRole('button', { name: '理由を残して例外にする' })
+    .click();
+  await expect(page.locator('#board-reason')).toHaveValue('');
+});
+test('SG の印を Unicode の文字境界で短縮し、全文をツールチップに保つ', async ({ page }) => {
+  let board = usabilityBoard();
+  for (let i = 1; i <= 4; i++) board = toggleBoardGroup(board, 's31', `sg${i}`);
+  board = editAWSBoard(board, (d) => {
+    d.diagram.resources.find((r) => r.id === 'sg1')!.label = '🛡保護';
+  });
+  await page.goto(offline);
+  await page.locator('#board-open').setInputFiles({
+    name: 'unicode.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(writeAWSBoard(board)),
+  });
+  const tag = page.locator('[data-action="node:s31"] .sg-tag').first();
+  await expect(tag.locator('text')).toHaveText('🛡');
+  await expect(tag.locator('title')).toContainText('🛡保護');
 });

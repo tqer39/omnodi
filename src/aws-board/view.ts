@@ -47,6 +47,7 @@ export function mountAWSBoard(root: HTMLElement): void {
   let showChecks = false;
   let renderedSelection: string | undefined;
   let hoveredIssue: string | undefined, focusedIssue: string | undefined;
+  let lastIssueInteraction: 'pointer' | 'focus' = 'pointer';
   const history: AWSBoard[] = [];
   const nameDrafts = new Map<string, string>();
   const reasonDrafts = new Map<string, string>();
@@ -62,8 +63,12 @@ export function mountAWSBoard(root: HTMLElement): void {
     nameDrafts.clear();
     reasonDrafts.clear();
   }
-  function highlightIssue(): void {
-    const id = hoveredIssue ?? focusedIssue;
+  function highlightIssue(prefer?: 'pointer' | 'focus'): void {
+    lastIssueInteraction = prefer ?? lastIssueInteraction;
+    const id =
+      lastIssueInteraction === 'focus'
+        ? (focusedIssue ?? hoveredIssue)
+        : (hoveredIssue ?? focusedIssue);
     for (const node of root.querySelectorAll<SVGElement>('.board-node'))
       node.classList.toggle('inspection-highlight', node.dataset.action === `node:${id}`);
   }
@@ -121,6 +126,11 @@ export function mountAWSBoard(root: HTMLElement): void {
       issues = boardIssues(board),
       groups = boardGroups(board);
     if (!nodes.some((n) => n.id === selected)) selected = undefined;
+    const issueKeys = new Set(
+      issues.map((issue) => `${issue.node}/${issue.rule}/${issue.placement}`),
+    );
+    for (const key of reasonDrafts.keys()) if (!issueKeys.has(key)) reasonDrafts.delete(key);
+    if (exceptionKey && !issueKeys.has(exceptionKey)) exceptionKey = undefined;
     for (const id of nameDrafts.keys()) if (!nodes.some((n) => n.id === id)) nameDrafts.delete(id);
     if (!nodes.some((n) => n.id === linking)) linking = undefined;
     if (!board.diagram.connections.some((e) => e.id === selectedEdge)) selectedEdge = undefined;
@@ -184,7 +194,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     if (selected !== renderedSelection) el('board-side').scrollTop = 0;
     renderedSelection = selected;
     el('board-checks').innerHTML =
-      `<h2>${board.mode === 'free' ? 'フリー：点検していません' : issues.length ? `図から分かる違反 ${issues.length} 件` : '図から分かる違反はありません'}</h2><p class="muted">Well-Architected の点検対象は、RDS の用途、ECS・EC2 の用途、VPC 内の部品の単一 AZ 配置の 3 項目だけです。運用やコストなど、図から分からない項目は点検していません。設計上の接続は、通信成立や実効権限を証明しません。</p>${issues.map((issue, i) => `<article class="issue" data-node="${esc(issue.node)}" tabindex="0"><span>${esc(issue.message)}</span><div>${button(issue.fix, `fix:${i}`)}${button('理由を残して例外にする', `except:${i}`)}</div>${exceptionKey === `${issue.node}/${issue.rule}` ? `<form id="board-except" data-index="${i}"><label>例外にする理由<textarea id="board-reason" data-focus="reason" maxlength="1000" required>${esc(reasonDrafts.get(exceptionKey!) ?? '')}</textarea></label><button>理由を保存して例外にする</button>${button('やめる', 'cancel-exception')}</form>` : ''}</article>`).join('')}<h3>理由付きの例外 ${board.exceptions.length} 件${board.mode === 'free' ? '（保存中）' : ''}</h3>${board.exceptions.map((e, i) => `<article class="exception"><strong>${esc(nodes.find((n) => n.id === e.node)!.label)}：${e.rule === 'single-az' ? '1 つの AZ' : 'サブネットの用途'}</strong><p>${esc(e.reason)}</p>${button('例外を取り消す', `revoke:${i}`)}</article>`).join('')}`;
+      `<h2>${board.mode === 'free' ? 'フリー：点検していません' : issues.length ? `図から分かる違反 ${issues.length} 件` : '図から分かる違反はありません'}</h2><p class="muted">Well-Architected の点検対象は、RDS の用途、ECS・EC2 の用途、VPC 内の部品の単一 AZ 配置の 3 項目だけです。運用やコストなど、図から分からない項目は点検していません。設計上の接続は、通信成立や実効権限を証明しません。</p>${issues.map((issue, i) => `<article class="issue" data-node="${esc(issue.node)}" tabindex="0"><span>${esc(issue.message)}</span><div>${button(issue.fix, `fix:${i}`)}${button('理由を残して例外にする', `except:${i}`)}</div>${exceptionKey === `${issue.node}/${issue.rule}/${issue.placement}` ? `<form id="board-except" data-index="${i}"><label>例外にする理由<textarea id="board-reason" data-focus="reason" maxlength="1000" required>${esc(reasonDrafts.get(exceptionKey!) ?? '')}</textarea></label><button>理由を保存して例外にする</button>${button('やめる', 'cancel-exception')}</form>` : ''}</article>`).join('')}<h3>理由付きの例外 ${board.exceptions.length} 件${board.mode === 'free' ? '（保存中）' : ''}</h3>${board.exceptions.map((e, i) => `<article class="exception"><strong>${esc(nodes.find((n) => n.id === e.node)!.label)}：${e.rule === 'single-az' ? '1 つの AZ' : 'サブネットの用途'}</strong><p>${esc(e.reason)}</p>${button('例外を取り消す', `revoke:${i}`)}</article>`).join('')}`;
     if (restore)
       root
         .querySelector<HTMLElement>(`[data-focus="${CSS.escape(restore)}"]`)
@@ -244,6 +254,12 @@ export function mountAWSBoard(root: HTMLElement): void {
       if (!canPlace(board, picked, node.zone)) return;
       let az = node.az;
       if (az === 'both' && node.zone in boardRows) {
+        if (event.detail === 0) {
+          root
+            .querySelector<SVGElement>(`[data-action="place:${node.zone}"][data-az="a"]`)
+            ?.focus();
+          return;
+        }
         const svg = el<SVGSVGElement>('board-svg'),
           matrix = svg.getScreenCTM();
         const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix!.inverse());
@@ -307,7 +323,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     else if (action === 'fix') apply(() => fixBoardIssue(board, boardIssues(board)[Number(value)]));
     else if (action === 'except') {
       const issue = boardIssues(board)[Number(value)];
-      exceptionKey = `${issue.node}/${issue.rule}`;
+      exceptionKey = `${issue.node}/${issue.rule}/${issue.placement}`;
       render('reason');
     } else if (action === 'cancel-exception') {
       if (exceptionKey) reasonDrafts.delete(exceptionKey);
@@ -361,7 +377,7 @@ export function mountAWSBoard(root: HTMLElement): void {
         () => exceptBoardIssue(board, issue, el<HTMLTextAreaElement>('board-reason').value),
         undefined,
         () => {
-          reasonDrafts.delete(`${issue.node}/${issue.rule}`);
+          reasonDrafts.delete(`${issue.node}/${issue.rule}/${issue.placement}`);
           exceptionKey = undefined;
         },
       );
@@ -439,23 +455,24 @@ export function mountAWSBoard(root: HTMLElement): void {
       root.querySelector<HTMLButtonElement>('[data-action="undo"]')!.click();
     }
   });
-  root.addEventListener('pointerover', (event) => {
-    hoveredIssue = (event.target as Element).closest<HTMLElement>('.issue')?.dataset.node;
-    highlightIssue();
-  });
+  for (const type of ['pointerover', 'pointermove'] as const)
+    root.addEventListener(type, (event) => {
+      hoveredIssue = (event.target as Element).closest<HTMLElement>('.issue')?.dataset.node;
+      highlightIssue('pointer');
+    });
   root.addEventListener('pointerout', (event) => {
     hoveredIssue = (event.relatedTarget as Element | null)?.closest?.<HTMLElement>('.issue')
       ?.dataset.node;
-    highlightIssue();
+    highlightIssue('pointer');
   });
   root.addEventListener('focusin', (event) => {
     focusedIssue = (event.target as Element).closest<HTMLElement>('.issue')?.dataset.node;
-    highlightIssue();
+    highlightIssue('focus');
   });
   root.addEventListener('focusout', (event) => {
     focusedIssue = (event.relatedTarget as Element | null)?.closest?.<HTMLElement>('.issue')
       ?.dataset.node;
-    highlightIssue();
+    highlightIssue('focus');
   });
   render();
 }
@@ -489,7 +506,7 @@ function drawBoard(
     const lines = boardLabelLines(node.label, b.width);
     const center = b.y + (b.height - (node.groups.length ? 24 : 0)) / 2;
     const tagSlot = (b.width - 8) / Math.max(1, node.groups.length);
-    svg += `<g class="board-node ${selected === node.id ? 'selected' : ''} ${issues.some((i) => i.node === node.id) ? 'violation' : ''}" role="button" tabindex="0" aria-label="${esc(node.label)}（${node.id}）" data-action="node:${node.id}" data-focus="node:${node.id}"><title>${esc(node.label)}</title><rect class="node-box" x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="6"/>${lines.map((line, i) => `<text class="node-name" dominant-baseline="central" x="${b.x + b.width / 2}" y="${center + (i - (lines.length - 1) / 2) * 18}">${esc(line)}</text>`).join('')}${node.groups.map((id, i) => `<g class="sg-tag"><rect x="${b.x + 4 + i * tagSlot}" y="${b.y + b.height - 20}" width="${tagSlot - 4}" height="16" rx="4"/><text x="${b.x + 4 + i * tagSlot + (tagSlot - 4) / 2}" y="${b.y + b.height - 8}">${esc(groups.find((g) => g.id === id)!.label.slice(0, Math.min(3, Math.floor((tagSlot - 4) / 11))))}</text><title>SG：${esc(groups.find((g) => g.id === id)!.label)}</title></g>`).join('')}</g>`;
+    svg += `<g class="board-node ${selected === node.id ? 'selected' : ''} ${issues.some((i) => i.node === node.id) ? 'violation' : ''}" role="button" tabindex="0" aria-label="${esc(node.label)}（${node.id}）" data-action="node:${node.id}" data-focus="node:${node.id}"><title>${esc(node.label)}</title><rect class="node-box" x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="6"/>${lines.map((line, i) => `<text class="node-name" dominant-baseline="central" x="${b.x + b.width / 2}" y="${center + (i - (lines.length - 1) / 2) * 18}">${esc(line)}</text>`).join('')}${node.groups.map((id, i) => `<g class="sg-tag"><rect x="${b.x + 4 + i * tagSlot}" y="${b.y + b.height - 20}" width="${tagSlot - 4}" height="16" rx="4"/><text x="${b.x + 4 + i * tagSlot + (tagSlot - 4) / 2}" y="${b.y + b.height - 8}">${esc([...groups.find((g) => g.id === id)!.label].slice(0, Math.min(3, Math.floor((tagSlot - 4) / 11))).join(''))}</text><title>SG：${esc(groups.find((g) => g.id === id)!.label)}</title></g>`).join('')}</g>`;
   }
   return svg;
 }

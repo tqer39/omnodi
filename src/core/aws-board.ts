@@ -319,10 +319,11 @@ export function addBoardNode(
     const vpc = draft.diagram.resources.find((r) => r.type === 'vpc')!;
     const region = draft.diagram.resources.find((r) => r.type === 'region')!;
     const id = nextId(draft, kind);
-    let ordinal = boardNodes(draft).filter((n) => n.kind === kind).length + 1;
+    const nodes = boardNodes(draft),
+      labels = new Set(nodes.map((n) => n.label));
+    let ordinal = nodes.filter((n) => n.kind === kind).length + 1;
     let label = ordinal === 1 ? boardKinds[kind].label : `${boardKinds[kind].label} ${ordinal}`;
-    while (boardNodes(draft).some((n) => n.label === label))
-      label = `${boardKinds[kind].label} ${++ordinal}`;
+    while (labels.has(label)) label = `${boardKinds[kind].label} ${++ordinal}`;
     draft.diagram.resources.push(
       resource(
         id,
@@ -373,6 +374,10 @@ export function connectBoardNodes(board: AWSBoard, source: string, target: strin
 }
 export function deleteBoardNode(board: AWSBoard, id: string): AWSBoard {
   return editAWSBoard(board, (draft) => {
+    const parent = draft.diagram.resources.find((r) => r.id === id)?.parentId;
+    // 子の SG は消さず、削除した部品の親へ戻して他の部品との関連を保つ。
+    for (const child of draft.diagram.resources)
+      if (child.type === 'sg' && child.parentId === id) child.parentId = parent;
     draft.diagram.resources = draft.diagram.resources.filter((r) => r.id !== id);
     const removed = draft.diagram.connections
       .filter((e) => e.source === id || e.target === id)
