@@ -141,21 +141,24 @@ export function mountAgreement(
     choose: (value: string) => void,
   ): void {
     const group = el(`#${id}`);
-    group.innerHTML = choices
-      .map(
-        ([value, label, selected]) =>
-          `<button data-value="${value}" aria-pressed="${selected}">${label}</button>`,
-      )
-      .join('');
-    group.querySelectorAll<HTMLButtonElement>('button').forEach(
-      (button) =>
-        (button.onclick = () => {
-          const value = button.dataset.value!;
-          choose(value);
-          draw();
-          group.querySelector<HTMLButtonElement>(`[data-value="${value}"]`)?.focus();
-        }),
-    );
+    // focusout の再描画でも、mousedown 中のボタンを置き換えて click を失わない。
+    if (!group.childElementCount)
+      group.innerHTML = choices
+        .map(
+          ([value, label, selected]) =>
+            `<button data-value="${value}" aria-pressed="${selected}">${label}</button>`,
+        )
+        .join('');
+    group.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+      const selected = choices.find(([value]) => value === button.dataset.value)?.[2] ?? false;
+      button.setAttribute('aria-pressed', String(selected));
+      button.onclick = () => {
+        const value = button.dataset.value!;
+        choose(value);
+        draw();
+        group.querySelector<HTMLButtonElement>(`[data-value="${value}"]`)?.focus();
+      };
+    });
   }
   function factList(facts: AgreementFact[], keys: string[]): string {
     return keys
@@ -537,6 +540,8 @@ export function mountAgreement(
       })
       .join('');
     content += '</g>';
+    // 新しい点を古い時刻で開始してから巻き戻すと、次の周期まで始点で待ってしまう。
+    svg.setCurrentTime(0);
     svg.innerHTML = content;
     // OS ごとの混植フォントの上下幅を測り、箱を動かさず名前と補助行を収める。
     for (const node of svg.querySelectorAll<SVGGElement>('.node')) {
@@ -582,7 +587,6 @@ export function mountAgreement(
           line.setAttribute('x', String(Number(line.getAttribute('x')) + shift));
       }
     }
-    svg.setCurrentTime(0);
     if (document.hidden) svg.pauseAnimations();
     else if (!reduced.matches) svg.unpauseAnimations();
     svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);

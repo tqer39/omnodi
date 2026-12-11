@@ -620,3 +620,134 @@ test('省略した通信方式も明示的な未定と同じ未定一覧に残�
   expect(summaries[0]).toContain('処理1：補足は未定');
   expect(summaries[0]).toEqual(summaries[1]);
 });
+
+for (const width of [1280, 375])
+  for (const label of ['くわしく', 'ネットワーク'])
+    test(`一覧のキーボード一時表示から${label}を初回クリックで切り替える（${width}px）`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 720 });
+      for (const saved of [1, 4]) {
+        await page.goto(offline);
+        for (let i = 0; i < saved; i++)
+          await page.getByRole('button', { name: '次のステップ', exact: true }).click();
+        await page.mouse.move(1, 1);
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Home');
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('ArrowDown');
+        const rows = page.locator('.step-list li');
+        await expect(rows.nth(2)).toBeFocused();
+        await expect(progress(page)).toHaveText('3 / 5');
+        await expect(rows.nth(saved - 1)).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'off');
+        const target = page.getByRole('button', { name: label, exact: true });
+        await target.click();
+        await expect(target).toHaveAttribute('aria-pressed', 'true');
+        await expect(target).toBeFocused();
+        await expect(progress(page)).toHaveText(label === 'くわしく' ? `${saved} / 5` : '0 / 5');
+        await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'polite');
+        if (label === 'くわしく')
+          await expect(rows.nth(saved - 1)).toHaveAttribute('aria-selected', 'true');
+        else await expect(page.locator('.step-list li[aria-selected="true"]')).toHaveCount(0);
+        if (saved === 1)
+          await page.screenshot({
+            path: `${shots}/toolbar-${width}-${label === 'くわしく' ? 'detail' : 'perspective'}-first-click.png`,
+          });
+        await page.locator('.canvas').focus();
+        await page.getByRole('button', { name: '次のステップ', exact: true }).click();
+        await expect(progress(page)).toHaveText(
+          label === 'くわしく' ? `${saved + 1} / 5` : '1 / 5',
+        );
+      }
+    });
+
+for (const width of [1280, 375])
+  for (const blocked of [false, true])
+    test(`切り替えた点は最初の周期から進む（${width}px・${blocked ? '遮断' : '通常'}）`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 720 });
+      await page.goto(offline);
+      if (blocked) await page.getByRole('button', { name: 'セキュリティ', exact: true }).click();
+      await page.getByRole('button', { name: '次のステップ', exact: true }).click();
+      // SVGの時刻を操作せず、前の処理を表示した後の実時間で測る。
+      await page.waitForTimeout(4000);
+      await page.getByRole('button', { name: '次のステップ', exact: true }).click();
+      if (blocked) await page.getByRole('button', { name: '次のステップ', exact: true }).click();
+      const samples = await page.locator('.edge.active').evaluate(async (edge, isBlocked) => {
+        const dot = edge.querySelector<SVGCircleElement>('.flow-dot')!;
+        const path = edge.querySelector<SVGPathElement>('path')!;
+        const svg = (edge as SVGGElement).ownerSVGElement!;
+        const length = path.getTotalLength();
+        const samples: { time: number; error: number; x: number; y: number }[] = [];
+        const started = performance.now();
+        await new Promise<void>((resolve) => {
+          const frame = () => {
+            const time = svg.getCurrentTime();
+            const box = dot.getBBox();
+            const q = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2)
+              .matrixTransform(dot.getCTM()!)
+              .matrixTransform(path.getCTM()!.inverse());
+            const fraction = isBlocked ? Math.min((time % 1.6) / 1.28, 1) : (time % 1.6) / 1.6;
+            const expected = path.getPointAtLength(length * fraction);
+            samples.push({
+              time,
+              x: q.x,
+              y: q.y,
+              error: Math.hypot(q.x - expected.x, q.y - expected.y) / length,
+            });
+            if (
+              (!isBlocked && performance.now() - started >= 450) ||
+              (isBlocked && time >= 1.3 && time <= 1.5) ||
+              performance.now() - started > 2500
+            )
+              resolve();
+            else requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+        });
+        return samples;
+      }, blocked);
+      // 描画フレームを実時間で採り、最初の周期の進みを1.6秒の経路上の位置と照合する。
+      const early = samples.filter((s) => s.time >= 0.2 && s.time <= 0.7);
+      expect(early.length, JSON.stringify(samples)).toBeGreaterThan(0);
+      for (const sample of early) expect(sample.error, JSON.stringify(sample)).toBeLessThan(0.08);
+      if (blocked) {
+        const stopped = samples.find((s) => s.time >= 1.3 && s.time <= 1.5);
+        expect(stopped, JSON.stringify(samples)).toBeDefined();
+        expect(stopped!.error).toBeLessThan(0.005);
+        await expect(page.locator('.edge.active .stop-mark')).toBeVisible();
+      }
+    });
+
+for (const label of ['くわしく', 'ネットワーク'])
+  test(`再生中の一覧プレビューから${label}へ初回で切り替える`, async ({ page }) => {
+    await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+    await page.goto(offline);
+    await page.clock.pauseAt(new Date('2026-01-01T01:00:00Z'));
+    await page.getByRole('button', { name: '再生', exact: true }).click();
+    await page.clock.runFor(1000);
+    await page.mouse.move(1, 1);
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Home');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await expect(progress(page)).toHaveText('3 / 5');
+    await page.clock.runFor(5000);
+    await expect(progress(page)).toHaveText('3 / 5');
+    const target = page.getByRole('button', { name: label, exact: true });
+    await target.click();
+    await expect(target).toHaveAttribute('aria-pressed', 'true');
+    await expect(target).toBeFocused();
+    await expect(progress(page)).toHaveText(label === 'くわしく' ? '1 / 5' : '0 / 5');
+    await expect(page.locator('#play')).toHaveAttribute(
+      'aria-pressed',
+      String(label === 'くわしく'),
+    );
+    await page.clock.runFor(2199);
+    await expect(progress(page)).toHaveText(label === 'くわしく' ? '1 / 5' : '0 / 5');
+    await page.clock.runFor(1);
+    await expect(progress(page)).toHaveText(label === 'くわしく' ? '2 / 5' : '0 / 5');
+  });
