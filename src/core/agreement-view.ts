@@ -14,6 +14,7 @@ export const perspectiveLabels: Record<AgreementPerspective, string> = {
   security: 'セキュリティ',
 };
 export const factLabels: Record<string, string> = {
+  flowStatus: '流れの状態',
   zone: '区画',
   zoneReason: '区画の理由',
   redundancy: '冗長化',

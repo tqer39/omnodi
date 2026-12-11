@@ -5,9 +5,22 @@ import path from 'node:path';
 import { parseDSL } from '../src/core/parser.ts';
 
 export async function agreementHTML(agreement, title) {
+  return bundleHTML(
+    `import { mountAgreement } from './src/agreement/view.ts'; import './src/agreement/style.css'; mountAgreement(document.querySelector('#agreement-root'), ${JSON.stringify(agreement)}, ${JSON.stringify(title)});`,
+  );
+}
+
+export async function editorHTML() {
+  return bundleHTML(
+    `import { mountAgreementEditor } from './src/agreement/editor.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; const root = document.querySelector('#agreement-root'); root.id = 'flow-editor'; mountAgreementEditor(root);`,
+    'Omnodi — 白紙から流れを書く',
+  );
+}
+
+async function bundleHTML(contents, title = 'Omnodi 合意用の図') {
   const result = await build({
     stdin: {
-      contents: `import { mountAgreement } from './src/agreement/view.ts'; import './src/agreement/style.css'; mountAgreement(document.querySelector('#agreement-root'), ${JSON.stringify(agreement)}, ${JSON.stringify(title)});`,
+      contents,
       resolveDir: process.cwd(),
       loader: 'ts',
     },
@@ -22,7 +35,7 @@ export async function agreementHTML(agreement, title) {
   const css = result.outputFiles.find((file) => file.path.endsWith('.css')).text;
   const license = (await readFile('LICENSE', 'utf8')).replace(/--/g, '—');
   const embeddedJS = js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\x21--');
-  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>Omnodi 合意用の図</title><style>${css.replace(/<\/style/gi, '<\\/style')}</style></head><body><main id="agreement-root"></main><script>${embeddedJS}</script><!-- ${license} --></body></html>`;
+  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>${title}</title><style>${css.replace(/<\/style/gi, '<\\/style')}</style></head><body><main id="agreement-root"></main><script>${embeddedJS}</script><!-- ${license} --></body></html>`;
   return { html, javascriptBytes: Buffer.byteLength(js), cssBytes: Buffer.byteLength(css) };
 }
 
@@ -37,6 +50,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   await mkdir('artifacts/agreement', { recursive: true });
   const destination = 'artifacts/agreement/order.html';
   await writeFile(destination, html);
+  const editor = await editorHTML();
+  await writeFile('artifacts/agreement/editor.html', editor.html);
+  console.log(
+    `artifacts/agreement/editor.html: ${Buffer.byteLength(editor.html)} bytes (JavaScript ${editor.javascriptBytes}, CSS ${editor.cssBytes})`,
+  );
   console.log(
     `${destination}: ${Buffer.byteLength(html)} bytes (JavaScript ${javascriptBytes}, CSS ${cssBytes})`,
   );

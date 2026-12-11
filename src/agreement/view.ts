@@ -43,22 +43,32 @@ const svgText = (
     )
     .join('')}</text>`;
 const factLabel = (key: string): string => (Object.hasOwn(factLabels, key) ? factLabels[key] : key);
-/** DOM とイベントをこの入口に閉じ、既存のビューアーを変更しない。 */
+export interface AgreementViewState {
+  chapterIndex: number;
+  perspective: AgreementPerspective;
+  detailed: boolean;
+  build: boolean;
+  free: boolean;
+  position: number;
+  camera: { x: number; y: number; scale: number };
+}
+/** DOM とイベントをこの入口に閉じ、既存の構成探索画面への影響を避ける。 */
 export function mountAgreement(
   root: HTMLElement,
   agreement: Agreement,
   title = '合意用の設計',
-): () => void {
+  initial?: AgreementViewState,
+): (() => void) & { getState: () => AgreementViewState } {
   const chapters = agreement.flows.flatMap((flow) =>
     flow.chapters.map((chapter) => ({ flow, chapter })),
   );
   let disposed = false;
-  let chapterIndex = 0;
-  let perspective: AgreementPerspective = 'process';
-  let detailed = false;
-  let build = false;
-  let free = false;
-  let position = 0;
+  let chapterIndex = Math.max(0, Math.min(initial?.chapterIndex ?? 0, chapters.length - 1));
+  let perspective: AgreementPerspective = initial?.perspective ?? 'process';
+  let detailed = initial?.detailed ?? false;
+  let build = initial?.build ?? false;
+  let free = initial?.free ?? false;
+  let position = initial?.position ?? 0;
   let playing = false;
   let hoverIndex: number | undefined, focusIndex: number | undefined;
   let remaining = 3200,
@@ -69,7 +79,7 @@ export function mountAgreement(
   let focusFirst = false;
   const preview = () => (focusFirst ? (focusIndex ?? hoverIndex) : (hoverIndex ?? focusIndex));
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let camera = { x: 0, y: 0, scale: 1 };
+  let camera = initial ? { ...initial.camera } : { x: 0, y: 0, scale: 1 };
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   root.innerHTML = `<header><h1>${escape(title)}</h1><label class="chapter-label">章<select aria-label="章"></select></label></header>
     <section class="agreement" aria-label="合意用の図">
@@ -88,6 +98,7 @@ export function mountAgreement(
     )
     .join('');
   select.disabled = !chapters.length;
+  select.value = String(chapterIndex);
   const svg = el<SVGSVGElement>('svg');
   const canvas = el<HTMLElement>('.canvas');
   const stop = (): void => {
@@ -238,7 +249,7 @@ export function mountAgreement(
       ...layout.nodes.flatMap((n) => n.component.facts),
       ...layout.steps.flatMap((s) => s.facts),
     ].filter((f) => f.state === 'tentative').length;
-    el('#tentative-count').textContent = `仮の情報：残り ${pending} 件`;
+    el('#tentative-count').textContent = `この図の仮の情報：残り ${pending} 件`;
     const seenNodes = new Set(
       layout.steps.slice(0, displayedPosition).flatMap((s) => [s.source, s.target]),
     );
@@ -959,8 +970,9 @@ export function mountAgreement(
     draw();
   };
   window.addEventListener('resize', resize);
+  position = Math.max(0, Math.min(position, map().steps.length));
   draw();
-  return () => {
+  const dispose = () => {
     disposed = true;
     stop();
     document.removeEventListener('visibilitychange', visibilityChange);
@@ -970,4 +982,15 @@ export function mountAgreement(
     window.removeEventListener('resize', resize);
     root.replaceChildren();
   };
+  return Object.assign(dispose, {
+    getState: (): AgreementViewState => ({
+      chapterIndex,
+      perspective,
+      detailed,
+      build,
+      free,
+      position,
+      camera: { ...camera },
+    }),
+  });
 }

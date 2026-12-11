@@ -1,0 +1,150 @@
+#flow-editor {
+  max-width: 1480px;
+  margin: auto;
+  padding: 18px 24px 36px;
+}
+#flow-editor #agreement-root {
+  padding: 18px 0 0;
+}
+.editor-heading {
+  align-items: start;
+}
+.editor-heading p {
+  margin: 3px 0 0;
+  color: var(--muted);
+}
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.open-draft {
+  position: relative;
+  display: inline-block;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--paper);
+  cursor: pointer;
+}
+#flow-editor .open-draft input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.open-draft:focus-within {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.writing {
+  background: var(--paper);
+  border-left: 4px solid var(--accent);
+  padding: 16px;
+}
+#flow-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.6fr;
+  gap: 12px;
+  align-items: end;
+}
+#flow-form label,
+.component-edit label,
+#written-steps label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#flow-form button {
+  justify-self: start;
+  background: var(--accent);
+  color: var(--paper);
+}
+#flow-editor input {
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 7px 9px;
+  min-width: 0;
+  width: 100%;
+}
+#flow-editor input:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.writing-help {
+  color: var(--muted);
+  max-width: 76ch;
+  margin-bottom: 0;
+}
+#editor-status:empty,
+#editor-error:empty {
+  display: none;
+}
+#editor-error {
+  color: var(--danger);
+}
+.draft-summary {
+  padding-top: 10px;
+}
+.draft-summary p {
+  margin: 4px 0;
+}
+.draft-summary summary {
+  cursor: pointer;
+}
+.draft-summary h2 {
+  font-size: 16px;
+}
+#written-steps li {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  display: list-item;
+}
+#written-steps label {
+  display: inline-flex;
+  margin-left: 12px;
+}
+.component-edit {
+  display: grid;
+  grid-template-columns: 1fr 2fr 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+}
+.empty-draft {
+  padding: 30px 16px;
+  border: 1px dashed var(--line);
+  max-width: 76ch;
+}
+.empty-draft h2 {
+  font-size: 18px;
+}
+@media (max-width: 700px) {
+  #flow-editor {
+    padding: 12px;
+  }
+  .editor-heading {
+    flex-direction: column;
+  }
+  #flow-form {
+    grid-template-columns: 1fr 1fr;
+  }
+  #flow-form .action-field {
+    grid-column: 1 / -1;
+  }
+  #flow-form select {
+    width: 100%;
+    min-width: 0;
+  }
+  .component-edit {
+    grid-template-columns: 1fr;
+  }
+  #written-steps label {
+    display: flex;
+    margin-left: 0;
+  }
+}
