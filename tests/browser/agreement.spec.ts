@@ -286,18 +286,19 @@ test('繰り返し・自己参照・共通部品・未定の境界を保持し�
   steps.push({ ...steps[0], id: 'self', target: 'a', action: '自分で確認する' });
   steps.push({ ...steps[0], id: 'block', intent: 'block', action: '止める' });
   const title = '<!-- <script> </script> & 図';
-  const html = execFileSync(
-    process.execPath,
-    [
-      '--import',
-      'tsx',
-      '--input-type=module',
-      '-e',
-      `import {agreementHTML} from './scripts/build-agreement.mjs'; const result=await agreementHTML(${JSON.stringify(data)},${JSON.stringify(title)}); process.stdout.write(result.html);`,
-    ],
-    { encoding: 'utf8' },
-  );
-  await page.setContent(html);
+  const renderHTML = () =>
+    execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        `import {agreementHTML} from './scripts/build-agreement.mjs'; const result=await agreementHTML(${JSON.stringify(data)},${JSON.stringify(title)}); process.stdout.write(result.html);`,
+      ],
+      { encoding: 'utf8' },
+    );
+  await page.setContent(renderHTML());
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
   await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
   await expect(page.locator('.edge')).toHaveCount(3);
@@ -310,6 +311,37 @@ test('繰り返し・自己参照・共通部品・未定の境界を保持し�
   for (let i = 0; i < 5; i++) await page.getByRole('button', { name: '次のステップ' }).click();
   await expect(page.locator('#explanation')).toContainText('停止する境界は未定');
   await page.screenshot({ path: `${shots}/repeated-and-undecided.png`, fullPage: true });
+  data.components[0].facts = [{ key: 'zone', state: 'confirmed', value: '外部' }];
+  data.components[1].facts = [{ key: 'zone', state: 'confirmed', value: '機密' }];
+  steps.at(-1)!.facts = [{ key: 'permission', state: 'tentative', value: '許可が必要' }];
+  await page.goto('about:blank');
+  await page.setContent(renderHTML());
+  await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+  await expect(page.locator('.stop-status')).toHaveText('仮');
+  const statusBox = await page.locator('.stop-status').boundingBox();
+  const badgeBoxes = await page.locator('.step-badge').evaluateAll((nodes) =>
+    nodes.map((n) => {
+      const r = n.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    }),
+  );
+  expect(statusBox).not.toBeNull();
+  for (const box of badgeBoxes)
+    expect(
+      statusBox!.x + statusBox!.width <= box.x ||
+        box.x + box.width <= statusBox!.x ||
+        statusBox!.y + statusBox!.height <= box.y ||
+        box.y + box.height <= statusBox!.y,
+    ).toBe(true);
+  expect(
+    await page
+      .locator('.blocked > path')
+      .first()
+      .evaluate((e) => getComputedStyle(e).strokeDasharray),
+  ).not.toBe('none');
+  for (let i = 0; i < 6; i++) await page.getByRole('button', { name: '次のステップ' }).click();
+  await expect(page.locator('[data-component="b"]')).toHaveClass(/blocked-target/);
+  await page.screenshot({ path: `${shots}/tentative-boundary-stop.png`, fullPage: true });
 });
 
 test('2 本指のピンチは固定中に効かず、自由操作の拡大とキー操作を元に戻せる', async ({

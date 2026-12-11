@@ -99,15 +99,60 @@ test('止める線は送り手の境界で終わり、機密の部品に到達�
   const source = map.nodes.find((n) => n.component.id === step.source)!;
   const target = map.nodes.find((n) => n.component.id === step.target)!;
   const boundary = map.groups.find((g) => g.id === source.group)!;
-  assert.equal(line.endX, boundary.x + boundary.width);
-  assert.equal(line.endY, boundary.y + boundary.height);
+  assert.ok(line.endX <= boundary.x + boundary.width && line.endX >= boundary.x);
+  assert.ok(
+    line.endX === boundary.x ||
+      line.endX === boundary.x + boundary.width ||
+      line.endY === boundary.y ||
+      line.endY === boundary.y + boundary.height,
+  );
   assert.ok(line.endX < target.x);
-  for (const [i, other] of map.steps.entries()) {
-    const route = routeAgreement(map, other, i);
-    assert.ok(
-      Math.hypot(route.x - line.endX, route.y - line.endY) > 24,
-      'ステップ番号を停止印と重ねない',
-    );
+});
+
+test('境界を示せる停止線は受け手がある側へ向ける', () => {
+  const data = structuredClone(agreement);
+  const c = data.flows[0].chapters[0];
+  const template = c.steps[0];
+  c.steps = [
+    {
+      ...template,
+      id: 'left',
+      source: 'api',
+      target: 'customer',
+      perspective: 'security',
+      intent: 'block',
+    },
+    {
+      ...template,
+      id: 'right',
+      source: 'api',
+      target: 'database',
+      perspective: 'security',
+      intent: 'block',
+    },
+  ];
+  const map = layoutAgreement(data, c, 'security');
+  assert.equal(routeAgreement(map, map.steps[0], 0).boundarySide, 'left');
+  assert.equal(routeAgreement(map, map.steps[1], 1).boundarySide, 'right');
+});
+
+test('375px 用の停止線も送り手の区画内に収まり、隣の信頼段階へ踏み込まない', () => {
+  const map = layoutAgreement(agreement, chapter, 'security', true);
+  const step = map.steps.find((s) => s.intent === 'block')!;
+  const line = routeAgreement(map, step, map.steps.indexOf(step));
+  const source = map.nodes.find((n) => n.component.id === step.source)!;
+  const group = map.groups.find((g) => g.id === source.group)!;
+  assert.equal(line.boundary, true);
+  const parts = line.d.match(/[MVH][^MVH]+/g)!;
+  let x = 0,
+    y = 0;
+  for (const part of parts) {
+    const values = part.slice(1).trim().split(/\s+/).map(Number);
+    if (part[0] === 'M') [x, y] = values;
+    else if (part[0] === 'V') y = values[0];
+    else x = values[0];
+    assert.ok(x >= group.x && x <= group.x + group.width);
+    assert.ok(y >= group.y && y <= group.y + group.height);
   }
 });
 

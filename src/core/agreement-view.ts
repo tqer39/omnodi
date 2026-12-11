@@ -301,6 +301,7 @@ export interface AgreementLine {
   endX: number;
   endY: number;
   boundary?: boolean;
+  boundarySide?: 'left' | 'right' | 'top' | 'bottom';
   span?: [number, number];
 }
 export const agreementLineKey = (step: AgreementStep): string =>
@@ -369,19 +370,40 @@ export function routeAgreement(
       !!targetGroup &&
       !targetGroup.undecided &&
       sourceFact?.value !== targetFact?.value;
+    const boundarySide = boundary
+      ? b.x + b.width / 2 > group.x + group.width
+        ? 'right'
+        : b.x + b.width / 2 < group.x
+          ? 'left'
+          : b.y + b.height / 2 < group.y
+            ? 'top'
+            : 'bottom'
+      : undefined;
+    const insideLane = Math.min(startY + 4, (group?.y ?? 0) + (group?.height ?? 0) - 4);
     endX = boundary
-      ? b.x > a.x
+      ? boundarySide === 'right'
         ? group.x + group.width
-        : group.x
+        : boundarySide === 'left'
+          ? group.x
+          : Math.min(group.x + group.width - 4, a.x + a.width + 4)
       : startX + (b.x < a.x ? -1 : 1) * Math.min(60, a.width / 2 + 14);
-    endY = boundary ? group.y + group.height : laneY;
+    endY = boundary
+      ? boundarySide === 'top'
+        ? group.y
+        : boundarySide === 'bottom'
+          ? group.y + group.height
+          : insideLane
+      : laneY;
     return {
-      d: `M ${startX} ${startY} V ${laneY} H ${endX} V ${endY}`,
+      d: boundary
+        ? `M ${startX} ${startY} V ${insideLane} H ${endX} V ${endY}`
+        : `M ${startX} ${startY} V ${laneY} H ${endX} V ${endY}`,
       x: (startX + endX) / 2,
       y: laneY,
       endX,
       endY,
       boundary,
+      boundarySide,
       span: [startX, endX],
     };
   }
@@ -399,15 +421,6 @@ export function routeAgreement(
     a.y === b.y
       ? `M ${startX} ${startY} V ${laneY} H ${endX} V ${endY}`
       : `M ${startX} ${startY} V ${laneY} H ${gutter} V ${destLane} H ${endX} V ${endY}`;
-  let labelX = a.y === b.y ? (startX + endX) / 2 : (startX + gutter) / 2;
-  for (const blocked of map.steps.filter((s) => s.intent === 'block')) {
-    const from = map.nodes.find((n) => n.component.id === blocked.source)!;
-    const to = map.nodes.find((n) => n.component.id === blocked.target)!;
-    const boundary = map.groups.find((g) => g.id === from.group);
-    if (!boundary || boundary.undecided || from.group === to.group) continue;
-    const stopX = to.x > from.x ? boundary.x + boundary.width : boundary.x;
-    const stopY = boundary.y + boundary.height;
-    if (Math.abs(labelX - stopX) < 26 && Math.abs(laneY - stopY) < 22) labelX -= 30;
-  }
+  const labelX = a.y === b.y ? (startX + endX) / 2 : (startX + gutter) / 2;
   return { d, x: labelX, y: laneY, endX, endY, span: [startX, a.y === b.y ? endX : gutter] };
 }

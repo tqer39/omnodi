@@ -177,6 +177,24 @@ marker path {
   stroke: var(--accent);
   stroke-width: 3;
 }
+.node.blocked-target rect {
+  stroke: var(--danger);
+  stroke-width: 3;
+}
+.edge.blocked.active .stop-mark {
+  stroke-width: 5;
+}
+.stop-status {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 4px;
+}
+.stop-status.active {
+  fill: var(--danger);
+}
 .edge.active path {
   stroke: var(--accent);
   stroke-width: 3;
