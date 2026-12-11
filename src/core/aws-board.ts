@@ -188,6 +188,13 @@ export function validateAWSBoard(board: AWSBoard): void {
       `リージョンが ${regions.length} つ、VPC が ${vpcs.length} つあります。この画面はリージョン 1 つの中の VPC 1 つを扱います。今の構成探索画面でなら開けます。`,
     );
   const subnets = d.resources.filter((r) => r.type === 'subnet');
+  const regionName = [regions[0].label, regions[0].attributes.region]
+    .filter((s) => typeof s === 'string')
+    .join(' / ');
+  if ([...regionName].length > 52 || [...vpcs[0].label].length > 40)
+    throw new Error(
+      '境界名が長いため、この画面の枠に収まりません。リージョンの表示は 52 文字、VPC 名は 40 文字までです。今の構成探索画面でなら開けます。',
+    );
   if (
     subnets.length !== 6 ||
     Object.keys(boardRows).some((row) =>
@@ -365,28 +372,40 @@ export function deleteBoardNode(board: AWSBoard, id: string): AWSBoard {
   });
 }
 function removeEdges(board: AWSBoard, ids: string[]): void {
-  const routes = new Set(
+  const routeKey = (e: AWSBoard['diagram']['connections'][number]) =>
+    JSON.stringify([e.attributes.route, e.attributes.routeDirection ?? 'forward']);
+  const affected = new Set(
     board.diagram.connections
-      .filter((e) => ids.includes(e.id))
-      .map((e) => e.attributes.route)
-      .filter((r) => r !== undefined),
+      .filter((e) => ids.includes(e.id) && e.attributes.route !== undefined)
+      .map(routeKey),
   );
   board.diagram.connections = board.diagram.connections.filter((e) => !ids.includes(e.id));
   // 削除で途切れた従来の route/step を、連続した処理として誤って残さない。
-  for (const e of board.diagram.connections)
-    if (routes.has(e.attributes.route))
-      for (const key of ['route', 'step', 'routeDirection']) delete e.attributes[key];
+  for (const key of affected) {
+    const path = board.diagram.connections
+      .filter((e) => routeKey(e) === key)
+      .sort((a, b) => Number(a.attributes.step) - Number(b.attributes.step));
+    if (
+      path.some((e, i) => e.attributes.step !== i + 1 || (i > 0 && path[i - 1].target !== e.source))
+    )
+      for (const e of path)
+        for (const attr of ['route', 'step', 'routeDirection']) delete e.attributes[attr];
+  }
   for (const r of board.diagram.resources)
     if (ids.includes(String(r.attributes.anchorEdge))) delete r.attributes.anchorEdge;
   for (const view of board.diagram.views) {
-    if (view.routes)
+    if (view.routes) {
       view.routes = view.routes.filter((route) =>
         board.diagram.connections.some((e) => e.attributes.route === route),
       );
-    if (view.purposes)
+      if (!view.routes.length) delete view.routes;
+    }
+    if (view.purposes) {
       view.purposes = view.purposes.filter((purpose) =>
         board.diagram.connections.some((e) => e.attributes.purpose === purpose),
       );
+      if (!view.purposes.length) delete view.purposes;
+    }
   }
 }
 export function deleteBoardEdge(board: AWSBoard, id: string): AWSBoard {

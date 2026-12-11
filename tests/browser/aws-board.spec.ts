@@ -7,6 +7,7 @@ import {
   emptyAWSBoard,
   connectBoardNodes,
   writeAWSBoard,
+  moveBoardNode,
 } from '../../src/core/aws-board.js';
 import { serializeDSL } from '../../src/core/serialize.js';
 
@@ -325,4 +326,68 @@ test('フリーのアプリ行にある 2 AZ の ALB は、切り替え後も動
   await expect(
     page.getByRole('heading', { name: '図から分かる違反はありません', exact: true }),
   ).toBeVisible();
+});
+
+test('拒否した SG のチェックを戻し、再描画でも書きかけの名前と例外理由を保持する', async ({
+  page,
+}) => {
+  const b = addBoardNode(emptyAWSBoard(), 'ecs', 'application', 'a');
+  b.diagram.resources.push({
+    id: 'sg5',
+    type: 'sg',
+    label: '比較用',
+    parentId: 'vpc',
+    attributes: { members: [] },
+  });
+  await page.goto(offline);
+  await page.locator('#board-open').setInputFiles({
+    name: 'groups.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(writeAWSBoard(b)),
+  });
+  await select(page, 'ecs1');
+  for (const name of ['入口', 'アプリ', 'DB', '監視'])
+    await page.getByLabel(name, { exact: true }).check();
+  await page.getByRole('textbox', { name: '部品名', exact: true }).fill('書きかけの名前');
+  await page.getByRole('button', { name: '理由を残して例外にする', exact: true }).click();
+  await page.getByRole('textbox', { name: '例外にする理由', exact: true }).fill('書きかけの理由');
+  await page.getByLabel('比較用', { exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('4 つまで');
+  await expect(page.getByLabel('比較用', { exact: true })).not.toBeChecked();
+  await expect(page.getByRole('textbox', { name: '部品名', exact: true })).toHaveValue(
+    '書きかけの名前',
+  );
+  await expect(page.getByRole('textbox', { name: '例外にする理由', exact: true })).toHaveValue(
+    '書きかけの理由',
+  );
+  await page.getByLabel('監視', { exact: true }).uncheck();
+  await expect(page.getByRole('textbox', { name: '例外にする理由', exact: true })).toHaveValue(
+    '書きかけの理由',
+  );
+  await page.getByLabel('比較用', { exact: true }).check();
+  await expect(page.getByLabel('比較用', { exact: true })).toBeChecked();
+  await expect(page.getByRole('alert')).toBeEmpty();
+});
+
+test('高さに収まらない行への移動を拒否し、用途の選択欄も元に戻す', async ({ page }) => {
+  let b = emptyAWSBoard();
+  b.mode = 'free';
+  for (let i = 0; i < 160; i++)
+    b = addBoardNode(b, 'ecs', i < 80 ? 'public' : 'application', i % 2 ? 'c' : 'a');
+  b = moveBoardNode(b, 'ecs1', 'application', 'a');
+  await page.goto(offline);
+  await page.locator('#board-open').setInputFiles({
+    name: 'height.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(writeAWSBoard(b)),
+  });
+  await select(page, 'ecs3');
+  await page
+    .getByRole('combobox', { name: 'サブネットの用途', exact: true })
+    .selectOption('application');
+  await expect(page.getByRole('alert')).toContainText('高さ');
+  await expect(page.getByRole('combobox', { name: 'サブネットの用途', exact: true })).toHaveValue(
+    'public',
+  );
+  await expect(page.locator('.board-node')).toHaveCount(160);
 });

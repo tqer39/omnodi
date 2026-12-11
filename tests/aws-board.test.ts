@@ -213,17 +213,43 @@ test('部品や線を消すと、取り込んだ参照と途切れる従来の�
   });
   const withoutEdge = deleteBoardEdge(b, 'edge1');
   assert.equal(withoutEdge.diagram.connections[0].attributes.route, undefined);
-  assert.deepEqual(withoutEdge.diagram.views[0].routes, []);
-  assert.deepEqual(withoutEdge.diagram.views[0].purposes, []);
+  assert.equal(withoutEdge.diagram.views[0].routes, undefined);
+  assert.equal(withoutEdge.diagram.views[0].purposes, undefined);
+  const withoutLast = deleteBoardEdge(b, 'edge2');
+  assert.equal(withoutLast.diagram.connections[0].attributes.route, 'request');
+  assert.deepEqual(withoutLast.diagram.views[0].routes, ['request']);
+  const withReturn = editAWSBoard(b, (d) => {
+    d.diagram.connections[2].attributes = { route: 'request', routeDirection: 'return', step: 1 };
+  });
+  const keptReturn = deleteBoardEdge(withReturn, 'edge1');
+  assert.equal(
+    keptReturn.diagram.connections.find((e) => e.id === 'edge3')!.attributes.route,
+    'request',
+  );
+  b = editAWSBoard(b, (d) => {
+    d.diagram.resources.find((r) => r.id === 'sg1')!.attributes.members = ['ecs1'];
+    d.diagram.resources.find((r) => r.id === 'ecs2')!.attributes.dependsOn = ['ecs1'];
+  });
   b = deleteBoardNode(b, 'ecs1');
   for (const r of b.diagram.resources) {
     assert.notEqual(r.attributes.logicalService, 'ecs1');
-    assert.notEqual(r.attributes.anchor, 'ecs1');
-    assert.notEqual(r.attributes.anchorEdge, 'edge3');
+    assert.equal((r.attributes.members as string[] | undefined)?.includes('ecs1') ?? false, false);
+    assert.equal(
+      (r.attributes.dependsOn as string[] | undefined)?.includes('ecs1') ?? false,
+      false,
+    );
   }
 });
 test('保存スキーマの不正な例外と、リソース・線の処理量上限を拒否する', () => {
   const b = sample();
+  assert.throws(() => readAWSBoard(' '.repeat(2_000_001)), /2 MB/);
+  assert.throws(
+    () =>
+      editAWSBoard(b, (d) => {
+        d.diagram.resources.find((r) => r.type === 'vpc')!.label = '長い境界名'.repeat(20);
+      }),
+    /境界名/,
+  );
   const saved = JSON.parse(writeAWSBoard(b));
   saved.exceptions = [null];
   assert.throws(() => readAWSBoard(JSON.stringify(saved)), /例外/);
@@ -249,6 +275,19 @@ test('保存スキーマの不正な例外と、リソース・線の処理量�
       }),
     /200/,
   );
+});
+test('密な経路の余白不足を理由として拒否し、入力の図は変えない', () => {
+  let b = emptyAWSBoard();
+  b.mode = 'free';
+  const zones = ['public', 'application', 'data'] as const;
+  for (let i = 0; i < 120; i++) b = addBoardNode(b, 'ecs', zones[i % 3], i % 2 ? 'a' : 'c');
+  for (let i = 0; i < 120; i++)
+    b = connectBoardNodes(b, `ecs${i + 1}`, `ecs${((i + 1) % 120) + 1}`);
+  for (let i = 0; i < 80; i++)
+    b = connectBoardNodes(b, `ecs${i + 1}`, `ecs${((i + 17) % 120) + 1}`);
+  const before = writeAWSBoard(b);
+  assert.throws(() => layoutAWSBoard(b), /余白がありません/);
+  assert.equal(writeAWSBoard(b), before);
 });
 test('接続口が足りない追加を描画前に断る', () => {
   let b = addBoardNode(emptyAWSBoard(), 'ecs', 'application', 'a');
