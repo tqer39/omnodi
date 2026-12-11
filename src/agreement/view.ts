@@ -1,4 +1,8 @@
-import { agreementAnnotations, shortAgreementText } from '../core/agreement-details.js';
+import {
+  agreementAnnotations,
+  shortAgreementText,
+  agreementFactDetail,
+} from '../core/agreement-details.js';
 import { agreementPerspectives } from '../core/model.js';
 import type { Agreement, AgreementPerspective, AgreementFact } from '../core/model.js';
 import {
@@ -6,7 +10,6 @@ import {
   routeAgreement,
   perspectiveLabels,
   factLabels,
-  factText,
   tentative,
   trustLabel,
   agreementLineKey,
@@ -161,7 +164,7 @@ export function mountAgreement(
           key === 'trustLevel' && fact?.state !== 'undecided' ? trustLabel(fact?.value) : undefined;
         const text = value
           ? `${value}${fact?.state === 'tentative' ? '（仮）' : ''}`
-          : factText(fact);
+          : agreementFactDetail(fact);
         return `<span class="fact ${fact?.state === 'tentative' ? 'tentative' : ''}">${escape(factLabel(key))}：${escape(text)}</span>`;
       })
       .join('');
@@ -351,11 +354,18 @@ export function mountAgreement(
             ? ['authMethod', 'tokenType', 'permissionScope']
             : ['permission', 'encryption'];
     const diagramFacts = (facts: AgreementFact[], keys: string[], includeUnknown: boolean) =>
-      keys
+      [...keys]
+        .sort(
+          (a, b) =>
+            Number(facts.some((f) => f.key === b && f.state !== 'undecided')) -
+            Number(facts.some((f) => f.key === a && f.state !== 'undecided')),
+        )
         .flatMap((key) => {
           const values = [
             ...new Set(
-              facts.filter((f) => f.key === key && f.state !== 'undecided').map((f) => factText(f)),
+              facts
+                .filter((f) => f.key === key && f.state !== 'undecided')
+                .map((f) => agreementFactDetail(f)),
             ),
           ];
           if (!values.length && includeUnknown) values.push('未定');
@@ -404,7 +414,9 @@ export function mountAgreement(
             n.component.facts.filter((f) => f.key === 'zoneReason'),
           );
           const knownReasons = [
-            ...new Set(facts.filter((f) => f.state !== 'undecided').map((f) => factText(f))),
+            ...new Set(
+              facts.filter((f) => f.state !== 'undecided').map((f) => agreementFactDetail(f)),
+            ),
           ];
           const text = knownReasons.length
             ? `理由：${knownReasons.join('／')}`
@@ -431,7 +443,7 @@ export function mountAgreement(
           if ((!fact || fact.state === 'undecided') && !current) continue;
           requests.push({
             id: `node:${n.component.id}`,
-            text: `${n.component.label}：冗長化：${factText(fact)}`,
+            text: `${n.component.label}：冗長化：${agreementFactDetail(fact)}`,
             provisional: fact?.state === 'tentative',
             anchor: { x: n.x + n.width / 2, y: n.y + n.height + 20 },
           });
@@ -494,7 +506,7 @@ export function mountAgreement(
         const subtitle = product
           ? product.state === 'undecided'
             ? c.role
-            : factText(product)
+            : agreementFactDetail(product)
           : c.product || c.role;
         const nodeCurrent = !!step && (step.source === c.id || step.target === c.id);
         const subFull = subtitle;
@@ -525,6 +537,27 @@ export function mountAgreement(
       .join('');
     content += '</g>';
     svg.innerHTML = content;
+    // OS ごとの混植フォントの上下幅を測り、箱を動かさず名前と補助行を収める。
+    for (const node of svg.querySelectorAll<SVGGElement>('.node')) {
+      const subtitle = node.querySelector<SVGTextElement>('.node-subtitle');
+      if (!subtitle) continue;
+      const name = node.querySelector<SVGTextElement>('.node-label')!;
+      const frame = node.querySelector<SVGRectElement>('rect')!.getBBox();
+      const labelBox = name.getBBox();
+      let subBox = subtitle.getBBox();
+      const available = frame.height - labelBox.height - 2;
+      if (subBox.height > available && available > 0) {
+        const font = parseFloat(getComputedStyle(subtitle).fontSize);
+        subtitle.style.fontSize = `${Math.max(10, (font * available) / subBox.height)}px`;
+        subBox = subtitle.getBBox();
+      }
+      const top = frame.y + (frame.height - labelBox.height - subBox.height - 2) / 2;
+      name.setAttribute('y', String(Number(name.getAttribute('y')) + top - labelBox.y));
+      subtitle.setAttribute(
+        'y',
+        String(Number(subtitle.getAttribute('y')) + top + labelBox.height + 2 - subBox.y),
+      );
+    }
     svg.setCurrentTime(0);
     if (document.hidden) svg.pauseAnimations();
     else if (!reduced.matches) svg.unpauseAnimations();
@@ -681,7 +714,7 @@ export function mountAgreement(
     if (pendingFacts.length)
       el('.details').insertAdjacentHTML(
         'beforeend',
-        `<section aria-label="仮の情報"><p>仮の情報 ${pendingFacts.length} 件</p><ul class="pending-facts">${pendingFacts.map(({ owner, fact }) => `<li class="fact tentative">${escape(owner)}：${escape(factLabel(fact.key))} — ${escape(factText(fact))}</li>`).join('')}</ul></section>`,
+        `<section aria-label="仮の情報"><p>仮の情報 ${pendingFacts.length} 件</p><ul class="pending-facts">${pendingFacts.map(({ owner, fact }) => `<li class="fact tentative">${escape(owner)}：${escape(factLabel(fact.key))} — ${escape(agreementFactDetail(fact))}</li>`).join('')}</ul></section>`,
       );
   }
   function go(delta: number): void {

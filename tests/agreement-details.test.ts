@@ -7,7 +7,11 @@ import {
   agreementSegmentIntersects,
   routeAgreement,
 } from '../src/core/agreement-view.js';
-import { agreementAnnotations, shortAgreementText } from '../src/core/agreement-details.js';
+import {
+  agreementAnnotations,
+  shortAgreementText,
+  agreementFactDetail,
+} from '../src/core/agreement-details.js';
 
 test('短縮しても仮と結合文字を残す', () => {
   for (const columns of [2, 4, 12]) {
@@ -47,4 +51,17 @@ test('図の注記は既存の線と部品と番号を避け、同じ入力で�
           node.y + node.height < box.y,
       );
   }
+});
+
+test('仮の許可には必要の印と候補の範囲を併記し、許可済みにはしない', () => {
+  for (const key of ['permission', 'permissionScope']) {
+    const detail = agreementFactDetail({ key, state: 'tentative', value: '注文書の保存のみ' });
+    assert.ok(detail.includes('許可が必要（仮）'));
+    assert.ok(detail.includes('注文書の保存のみ'));
+    assert.equal(
+      agreementFactDetail({ key, state: 'tentative', value: '許可が必要（仮）' }),
+      '許可が必要（仮）',
+    );
+  }
+  assert.equal(agreementFactDetail({ key: 'permissionScope', state: 'undecided' }), '未定');
 });

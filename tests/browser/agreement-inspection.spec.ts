@@ -126,6 +126,11 @@ for (const color of ['light', 'dark'] as const)
         await page.locator('h1').hover();
         await expect(progress(page)).toContainText('3 /');
         await expect(page.locator('.detail-overflow')).toHaveCount(0);
+        if (view === '認証' && detail === 'くわしく') {
+          await expect(page.locator('.diagram-detail-label')).toContainText('注文書の保存のみ');
+          await expect(page.locator('.diagram-detail-label')).toContainText('許可が必要');
+          await expect(page.locator('.step-list [aria-current]')).toContainText('注文書の保存のみ');
+        }
         await expectAgreementGeometry(page);
         expect(
           await page

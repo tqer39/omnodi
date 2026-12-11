@@ -1,5 +1,7 @@
+import type { AgreementFact } from './model.js';
 import type { AgreementMap, AgreementBox, AgreementPoint } from './agreement-view.js';
 import {
+  factText,
   agreementHeading,
   agreementLineKey,
   agreementSegmentIntersects,
@@ -7,6 +9,15 @@ import {
   routeAgreement,
   tentative,
 } from './agreement-view.js';
+
+/** 仮の許可を許可済みに見せず、候補として書かれた範囲も失わない。 */
+export function agreementFactDetail(fact?: AgreementFact): string {
+  const text = factText(fact);
+  if (fact?.state !== 'tentative' || !['permission', 'permissionScope'].includes(fact.key))
+    return text;
+  const value = Array.isArray(fact.value) ? fact.value.join('、') : String(fact.value ?? '');
+  return value && value !== text ? `${text}：${value}` : text;
+}
 
 export interface AgreementAnnotationRequest {
   id: string;

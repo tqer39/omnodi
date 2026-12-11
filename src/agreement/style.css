@@ -448,6 +448,8 @@ nav button {
   fill: var(--ink);
 }
 
-html {
-  scrollbar-gutter: stable;
+@media (min-width: 1240px) {
+  html {
+    scrollbar-gutter: stable;
+  }
 }
