@@ -561,3 +561,62 @@ test('一区画の12部品は必要時だけ折り返し、12文字名と線と�
     }
   }
 });
+
+test('フォーカスが一覧を離れてもマウスが残る間は再生を止める', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
+  await page.goto(offline);
+  await page.clock.pauseAt(new Date('2026-01-01T01:00:00Z'));
+  await page.getByRole('button', { name: '再生', exact: true }).click();
+  const rows = page.locator('.step-list li');
+  await rows.nth(3).hover();
+  await rows.nth(1).focus();
+  await expect(progress(page)).toHaveText('2 / 5');
+  await page.locator('.canvas').focus();
+  await page.clock.runFor(5000);
+  await expect(progress(page)).toHaveText('4 / 5');
+  await page.locator('h1').hover();
+  await expect(progress(page)).toHaveText('1 / 5');
+  await page.clock.runFor(3200);
+  await expect(progress(page)).toHaveText('2 / 5');
+});
+
+test('狭い画面のEndキーは画面外の最終処理を見える位置へ移す', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  await page.goto(offline);
+  const rows = page.locator('.step-list li');
+  await rows.first().focus();
+  await page.keyboard.press('End');
+  await expect(rows.last()).toBeFocused();
+  await expect(rows.last()).toBeInViewport();
+  await expect(progress(page)).toHaveText('5 / 5');
+});
+
+test('省略した通信方式も明示的な未定と同じ未定一覧に残す', async ({ page }) => {
+  const { parseDSL } = await import('../../src/core/parser.js');
+  const data = parseDSL(await readFile('examples/agreement-order.infra', 'utf8')).diagram!
+    .agreement!;
+  const steps = data.flows[0].chapters[0].steps;
+  const step = steps.find((s) => s.perspective === 'process')!;
+  step.facts = step.facts.filter((f) => f.key !== 'protocol');
+  step.facts.push({ key: '補足', state: 'undecided' });
+  const summaries: string[][] = [];
+  for (const explicit of [false, true]) {
+    if (explicit) step.facts.push({ key: 'protocol', state: 'undecided' });
+    const bundle = await build({
+      stdin: {
+        contents: `import {mountAgreement} from './src/agreement/view.ts';mountAgreement(document.querySelector('main'),${JSON.stringify(data)});`,
+        resolveDir: process.cwd(),
+        loader: 'ts',
+      },
+      bundle: true,
+      write: false,
+      format: 'iife',
+    });
+    await page.setContent('<main></main>');
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    summaries.push(await page.locator('.undecided-information li').allTextContents());
+  }
+  expect(summaries[0]).toContain('処理1：通信方式は未定');
+  expect(summaries[0]).toContain('処理1：補足は未定');
+  expect(summaries[0]).toEqual(summaries[1]);
+});

@@ -66,7 +66,8 @@ export function mountAgreement(
   let listKey = '';
   let rebuildingList = false;
   let followedKey = '';
-  const preview = () => hoverIndex ?? focusIndex;
+  let focusFirst = false;
+  const preview = () => (focusFirst ? (focusIndex ?? hoverIndex) : (hoverIndex ?? focusIndex));
   let timer: ReturnType<typeof setTimeout> | undefined;
   let camera = { x: 0, y: 0, scale: 1 };
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -707,9 +708,14 @@ export function mountAgreement(
     );
     unresolved.push(
       ...layout.steps.flatMap((s, i) =>
-        s.facts
-          .filter((f) => f.state === 'undecided')
-          .map((f) => `処理${i + 1}：${factLabel(f.key)}は未定`),
+        [
+          ...new Set([
+            ...edgeKeys,
+            ...s.facts.filter((f) => f.state === 'undecided').map((f) => f.key),
+          ]),
+        ]
+          .filter((key) => !s.facts.some((f) => f.key === key && f.state !== 'undecided'))
+          .map((key) => `処理${i + 1}：${factLabel(key)}は未定`),
       ),
     );
     if (unresolved.length)
@@ -795,6 +801,7 @@ export function mountAgreement(
   list.onpointerover = (e) => {
     if (e.pointerType === 'touch') return;
     const before = preview();
+    focusFirst = false;
     hoverIndex = rowPosition(e.target);
     if (before !== preview()) previewChanged();
   };
@@ -814,10 +821,10 @@ export function mountAgreement(
   list.addEventListener('focusin', (e) => {
     if (rebuildingList) return;
     const before = preview();
-    hoverIndex = undefined;
+    focusFirst = true;
     focusIndex = rowPosition(e.target);
     if (before !== preview()) previewChanged();
-    if (e.target instanceof HTMLElement) revealRow(e.target);
+    if (e.target instanceof HTMLElement && window.innerWidth >= 1240) revealRow(e.target);
   });
   list.addEventListener('focusout', (e) => {
     if (rebuildingList) return;
@@ -851,7 +858,9 @@ export function mountAgreement(
           : e.key === 'End'
             ? map().steps.length
             : Math.max(1, Math.min(map().steps.length, index + (e.key === 'ArrowDown' ? 1 : -1)));
-      list.querySelector<HTMLElement>(`[data-position="${next}"]`)?.focus({ preventScroll: true });
+      list
+        .querySelector<HTMLElement>(`[data-position="${next}"]`)
+        ?.focus({ preventScroll: window.innerWidth >= 1240 });
     }
   };
   const visibilityChange = () => {

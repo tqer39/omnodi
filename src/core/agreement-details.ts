@@ -51,12 +51,18 @@ export function shortAgreementText(
   const chars = [...new Intl.Segmenter('ja', { granularity: 'grapheme' }).segment(text)].map(
     (s) => s.segment,
   );
-  while (chars.length) {
-    chars.pop();
-    const lines = agreementTextLines(chars.join('') + '…' + suffix, columns);
-    if (lines.length <= maxLines) return lines;
+  let low = 0,
+    high = chars.length - 1;
+  let result = ['…' + suffix];
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const lines = agreementTextLines(chars.slice(0, middle).join('') + '…' + suffix, columns);
+    if (lines.length <= maxLines) {
+      result = lines;
+      low = middle + 1;
+    } else high = middle - 1;
   }
-  return ['…' + suffix];
+  return result;
 }
 /** 再生の線は固定し、注記だけを既存の図形と交差しない空きへ置く。 */
 export function agreementAnnotations(

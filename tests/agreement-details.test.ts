@@ -94,3 +94,8 @@ test('区画内の注記は仮を残して指定行数に短縮し、置けな�
   );
   assert.deepEqual(agreementAnnotations(map, [{ ...request, bounds: map.nodes[0]! }]), []);
 });
+
+test('長い情報も仮を保ち、短い情報と同じ接頭辞に短縮する', () => {
+  const expected = shortAgreementText('長'.repeat(80), 12, 2, true);
+  assert.deepEqual(shortAgreementText('長'.repeat(8000), 12, 2, true), expected);
+});
