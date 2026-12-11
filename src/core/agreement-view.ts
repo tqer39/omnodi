@@ -69,6 +69,8 @@ export function agreementTextLines(text: string, size: number): string[] {
   if (line) lines.push(line);
   return lines;
 }
+export const agreementHeadingColumns = (width: number): number =>
+  Math.max(2, Math.floor((width - 20) / 14));
 
 export interface AgreementNode {
   component: AgreementComponent;
@@ -226,80 +228,154 @@ export function layoutAgreement(
         columns: perspective === 'authentication' ? columnsFor(members, steps) : [members],
       });
   }
-  const count = entries.reduce((n, e) => n + e.columns.length, 0);
-  const cell = compact ? 328 : (width - 32) / count;
-  const nodeWidth = compact ? 248 : Math.min(202, cell - (count > 8 ? 56 : 66));
+  const flat = entries.flatMap((entry) => entry.columns.map((members) => ({ entry, members })));
+  const count = flat.length;
   const fontSize = components.length > 8 ? 17 : 24;
-  const chars = Math.max(2, Math.floor((nodeWidth - 16) / fontSize));
-  const maxRows = Math.max(...entries.flatMap((e) => e.columns.map((c) => c.length)));
+  const maxRows = Math.max(...flat.map((column) => column.members.length));
   const shortRows = !compact && maxRows > 4;
-  const nodeHeight = Math.max(
-    shortRows ? 30 : 76,
-    ...components.map(
-      (c) => agreementTextLines(c.label, chars).length * (fontSize + 5) + (shortRows ? 8 : 22),
+  // 狭い列の余白を長い部品名や見出しへ配分し、1 件の長名だけで全体が縮むことを防ぐ。
+  const weights = flat.map(({ entry, members }) =>
+    Math.max(
+      0,
+      ...members.map((c) => agreementTextLines(c.label, 2).length - 2),
+      entry.columns.length === 1
+        ? agreementTextLines(entry.meaning.label, agreementHeadingColumns(68)).length - 2
+        : 0,
     ),
   );
+  const totalWeight = weights.reduce((sum, value) => sum + value, 0);
+  const widths = flat.map((_, i) =>
+    compact
+      ? 328
+      : count > 8
+        ? 80 + (width - 32 - count * 80) * (totalWeight ? weights[i] / totalWeight : 1 / count)
+        : (width - 32) / count,
+  );
+  const nodeWidths = widths.map((cell) =>
+    compact ? 248 : Math.min(202, cell - (count > 8 ? 42 : 66)),
+  );
+  const heights = new Map<string, number>();
+  flat.forEach(({ members }, i) =>
+    members.forEach((c) =>
+      heights.set(
+        c.id,
+        Math.max(
+          shortRows ? 30 : 76,
+          agreementTextLines(c.label, Math.max(2, Math.floor((nodeWidths[i] - 16) / fontSize)))
+            .length *
+            (fontSize + 5) +
+            (shortRows ? 8 : 22),
+        ),
+      ),
+    ),
+  );
+  const entryWidths = new Map<(typeof entries)[number], number>();
+  let offset = 0;
+  for (const entry of entries) {
+    entryWidths.set(
+      entry,
+      compact
+        ? 344
+        : widths
+            .slice(offset, offset + entry.columns.length)
+            .reduce((sum, value) => sum + value, 0) - 12,
+    );
+    offset += entry.columns.length;
+  }
   const headerHeight =
     perspective === 'process'
       ? 0
       : Math.max(
           52,
           ...entries.map(
-            (e) =>
+            (entry) =>
               agreementTextLines(
-                e.meaning.label,
-                Math.max(2, Math.floor((cell * e.columns.length - 20) / 14)),
+                entry.meaning.label,
+                agreementHeadingColumns(entryWidths.get(entry)!),
               ).length *
                 19 +
               20,
           ),
         );
+  const sumHeight = (members: AgreementComponent[]) =>
+    members.reduce((sum, c) => sum + heights.get(c.id)!, 0);
+  const contentHeight = (members: AgreementComponent[], gap: number) =>
+    sumHeight(members) + Math.max(0, members.length - 1) * gap;
+  let gap = shortRows ? 6 : 48,
+    padding = shortRows ? 46 : 134,
+    topPadding = shortRows ? 20 : 48,
+    inset = shortRows ? 40 : 120;
+  // 1280×720 の固定枠（61vh）で、余白による縮小だけで名前が 14px を割らないようにする。
+  const maxHeight = Math.floor((438 * fontSize) / 14);
+  const bodyHeight = () => Math.max(...flat.map(({ members }) => contentHeight(members, gap)));
+  if (!compact && headerHeight + bodyHeight() + padding > maxHeight) {
+    if (!shortRows) {
+      padding = 80;
+      topPadding = 32;
+      inset = 64;
+    }
+    gap = Math.max(
+      0,
+      Math.min(
+        gap,
+        ...flat
+          .filter(({ members }) => members.length > 1)
+          .map(({ members }) =>
+            Math.floor(
+              (maxHeight - headerHeight - padding - sumHeight(members)) / (members.length - 1),
+            ),
+          ),
+      ),
+    );
+  }
   const height = compact
-    ? components.length * (nodeHeight + 86) + entries.length * headerHeight + 64
-    : Math.max(
-        420,
-        headerHeight + maxRows * (nodeHeight + (shortRows ? 6 : 48)) + (shortRows ? 40 : 86),
-      );
+    ? components.reduce((sum, c) => sum + heights.get(c.id)! + 86, 0) +
+      entries.length * headerHeight +
+      64
+    : Math.max(420, headerHeight + bodyHeight() + padding);
   const nodes: AgreementNode[] = [],
     groups: AgreementGroup[] = [];
   let column = 0,
+    x = 16,
     top = 24;
   for (const entry of entries) {
-    const groupStart = compact ? top : 16;
+    const groupWidth = entryWidths.get(entry)!;
     const groupHeight = compact
-      ? entry.columns.flat().length * (nodeHeight + 86) + headerHeight
+      ? entry.columns.flat().reduce((sum, c) => sum + heights.get(c.id)! + 86, 0) + headerHeight
       : height - 32;
     if (entry.meaning.id)
       groups.push({
         ...entry.meaning,
-        x: compact ? 24 : 16 + column * cell,
-        y: compact ? groupStart : 16,
-        width: compact ? 344 : entry.columns.length * cell - 12,
+        x: compact ? 24 : x,
+        y: compact ? top : 16,
+        width: groupWidth,
         height: groupHeight,
       });
     for (const members of entry.columns) {
-      for (const [row, component] of members.entries()) {
+      let y =
+        headerHeight +
+        topPadding +
+        (height - headerHeight - inset - contentHeight(members, gap)) / 2;
+      for (const component of members) {
+        const nodeHeight = heights.get(component.id)!;
         nodes.push({
           component,
           group: entry.meaning.id,
-          x: compact ? 72 : 16 + column * cell + (cell - 12 - nodeWidth) / 2,
-          y: compact
-            ? top + headerHeight + 28
-            : headerHeight +
-              (shortRows ? 20 : 48) +
-              ((height - headerHeight - (shortRows ? 40 : 120)) * (row + 0.5)) / members.length -
-              nodeHeight / 2,
-          width: nodeWidth,
+          x: compact ? 72 : x + (widths[column] - 12 - nodeWidths[column]) / 2,
+          y: compact ? top + headerHeight + 28 : y,
+          width: nodeWidths[column],
           height: nodeHeight,
           fontSize,
           badgeSide: shortRows
-            ? steps.filter((s) => s.source === component.id).length > 1
+            ? steps.filter((step) => step.source === component.id).length > 1
               ? 'left'
               : 'right'
             : 'top',
         });
+        y += nodeHeight + gap;
         if (compact) top += nodeHeight + 86;
       }
+      x += widths[column];
       column++;
     }
     if (compact) top += headerHeight;
@@ -467,12 +543,40 @@ function detour(
   return undefined;
 }
 
+interface StepBundle {
+  step: AgreementStep;
+  indexes: number[];
+}
+const stepIndexes = new WeakMap<
+  AgreementMap,
+  {
+    bundles: Map<string, StepBundle>;
+    outgoing: Map<string, AgreementStep[]>;
+    connections: Set<string>;
+  }
+>();
+/** 共有線の初出と端点を一度だけ数え、繰り返しが多くても接続点の計算で全走査しない。 */
+function indexedSteps(map: AgreementMap) {
+  let index = stepIndexes.get(map);
+  if (index) return index;
+  index = { bundles: new Map(), outgoing: new Map(), connections: new Set() };
+  map.steps.forEach((step, i) => {
+    const key = agreementLineKey(step),
+      bundle = index!.bundles.get(key);
+    if (bundle) bundle.indexes.push(i);
+    else {
+      index!.bundles.set(key, { step, indexes: [i] });
+      const list = index!.outgoing.get(step.source) ?? [];
+      list.push(step);
+      index!.outgoing.set(step.source, list);
+    }
+    index!.connections.add(JSON.stringify([step.source, step.target]));
+  });
+  stepIndexes.set(map, index);
+  return index;
+}
 function sourcePort(map: AgreementMap, step: AgreementStep, node: AgreementNode): number {
-  const outgoing = map.steps.filter(
-    (s, i) =>
-      map.steps.findIndex((other) => agreementLineKey(other) === agreementLineKey(s)) === i &&
-      s.source === step.source,
-  );
+  const outgoing = indexedSteps(map).outgoing.get(step.source) ?? [];
   return outgoing.length > 1
     ? ((outgoing.indexOf(step) + 0.5) / outgoing.length - 0.5) *
         (map.width < 700 ? Math.min(node.width, node.height) : node.height) *
@@ -490,9 +594,8 @@ function reciprocalPort(
     Math.min(14, a.height / 2 - Math.abs(sourcePort(map, step, a)) - 4, b.height / 2 - 6),
   );
   return map.width >= 700 &&
-    map.steps.some(
-      (s) => s.source === step.target && s.target === step.source && s.source !== s.target,
-    )
+    step.source !== step.target &&
+    indexedSteps(map).connections.has(JSON.stringify([step.target, step.source]))
     ? a.x < b.x
       ? -distance
       : distance
@@ -515,18 +618,14 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
     x: g.x + 8,
     y: g.y + 6,
     width: g.width - 16,
-    height: agreementTextLines(g.label, Math.max(2, Math.floor((g.width - 20) / 14))).length * 19,
+    height: agreementTextLines(g.label, agreementHeadingColumns(g.width)).length * 19,
   }));
 
   // 分岐の後続線も番号の候補から避け、先に置いた番号のために直接線が折れないようにする。
   const directLines = compact
     ? []
-    : map.steps.flatMap((step, i) => {
-        if (
-          step.intent === 'block' ||
-          map.steps.findIndex((s) => agreementLineKey(s) === agreementLineKey(step)) !== i
-        )
-          return [];
+    : [...indexedSteps(map).bundles.values()].flatMap(({ step }) => {
+        if (step.intent === 'block') return [];
         const a = map.nodes.find((n) => n.component.id === step.source)!,
           b = map.nodes.find((n) => n.component.id === step.target)!;
         if (b.x <= a.x) return [];
@@ -538,12 +637,17 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
         if (map.nodes.some((n) => n !== a && n !== b && pathIntersects(points, n, 3))) return [];
         return [{ key: agreementLineKey(step), points }];
       });
-  for (const [index, step] of map.steps.entries()) {
+  // 停止の番号を先に確保し、後から引く説明線に埋もれないようにする。
+  const bundles = [...indexedSteps(map).bundles.values()].sort(
+    (a, b) => Number(b.step.intent === 'block') - Number(a.step.intent === 'block'),
+  );
+  for (const { step, indexes } of bundles) {
+    const index = indexes[0];
+    const order = result.size;
     const key = agreementLineKey(step);
     if (result.has(key)) continue;
     const a = map.nodes.find((n) => n.component.id === step.source)!,
       b = map.nodes.find((n) => n.component.id === step.target)!;
-    const indexes = map.steps.flatMap((s, i) => (agreementLineKey(s) === key ? [i] : []));
     const provisional = indexes.some((i) => tentative(map.steps[i].facts));
     const badgeWidth = Math.max(22, agreementStepLabel(indexes).length * 8 + 10);
     const badgeHeight = provisional ? 44 : 26;
@@ -646,7 +750,7 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
       end = { x: b.x + b.width, y: b.y + b.height / 2 + pairOffset };
       candidates.push([start, end]);
     } else if (a === b || !forward) {
-      const lane = compact ? 30 + (index % 4) * 10 : map.height - 24 - index * 5;
+      const lane = compact ? 30 + (order % 4) * 10 : map.height - 24 - order * 5;
       if (compact) {
         start = { x: a.x, y: a.y + a.height / 2 + port };
         end = { x: b.x, y: b.y + b.height / 2 };
@@ -709,21 +813,30 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
           const from = points[i],
             length = Math.hypot(p.x - from.x, p.y - from.y),
             count = Math.floor(length / 4);
-          return Array.from({ length: count }, (_, j) => {
-            const t = (j + 0.5) / count;
-            return {
-              x: from.x + (p.x - from.x) * t,
-              y: from.y + (p.y - from.y) * t,
-              score: Math.abs(t - 0.5) + i * 0.01,
-            };
-          }).flatMap((p) => [
-            p,
-            ...[28, -28, 44, -44].map((offset) => ({
-              ...p,
-              x: p.x + offset,
-              score: p.score + 1 + Math.abs(offset) / 100,
-            })),
-          ]);
+          return [0.5, ...Array.from({ length: count }, (_, j) => (j + 0.5) / count)]
+            .map((t) => {
+              return {
+                x: from.x + (p.x - from.x) * t,
+                y: from.y + (p.y - from.y) * t,
+                score: Math.abs(t - 0.5) + i * 0.01,
+              };
+            })
+            .flatMap((p) => [
+              p,
+              ...[
+                [28, 0],
+                [-28, 0],
+                [44, 0],
+                [-44, 0],
+                [0, 28],
+                [0, -28],
+              ].map(([dx, dy]) => ({
+                ...p,
+                x: p.x + dx,
+                y: p.y + dy,
+                score: p.score + 1 + (Math.abs(dx) + Math.abs(dy)) / 100,
+              })),
+            ]);
         })
         .sort((a, b) => a.score - b.score);
       const position = positions.find((p) => {

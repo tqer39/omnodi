@@ -75,6 +75,24 @@ test('仮の部品が 12 個ある大きな分岐も、次の列へ直接つな�
     assert.equal(routeAgreement(map, step, i).points.length, 2);
 });
 
+test('12 部品の直列では 2 桁の番号も直線を迂回させない', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  data.components = Array.from({ length: 12 }, (_, i) => ({
+    id: `c${i}`,
+    label: `部品 ${i + 1}`,
+    role: 'API',
+    facts: [],
+  }));
+  c.components = data.components.map((component) => component.id);
+  c.steps = data.components
+    .slice(1)
+    .map((component, i) => ({ ...c.steps[0], id: `s${i}`, source: `c${i}`, target: component.id }));
+  const map = layoutAgreement(data, c, 'process');
+  for (const [i, step] of map.steps.entries())
+    assert.equal(routeAgreement(map, step, i).points.length, 2);
+});
+
 test('12 部品の往復する分岐でも、接続点が部品の枠から外れない', () => {
   const data = structuredClone(agreement);
   data.components = Array.from({ length: 12 }, (_, i) => ({
@@ -318,6 +336,30 @@ test('375px の自己参照も別の高さから部品へ戻る輪になる', ()
   const node = map.nodes.find((n) => n.component.id === map.steps[0].source)!;
   assert.notEqual(line.points[0].y, line.endY);
   assert.ok(line.points.some((point) => point.x < node.x));
+});
+
+test('多数の共有ステップは初出順の 2 本にまとまり、戻りの通路を図内に保つ', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  c.components = ['customer', 'entry'];
+  const template = c.steps[0];
+  c.steps = Array.from({ length: 2000 }, (_, i) => ({
+    ...template,
+    id: `s${i}`,
+    source: i < 1000 ? 'customer' : 'entry',
+    target: i < 1000 ? 'entry' : 'customer',
+  }));
+  const map = layoutAgreement(data, c, 'process');
+  const start = performance.now();
+  const forward = routeAgreement(map, map.steps[0], 0),
+    backward = routeAgreement(map, map.steps[1000], 1000);
+  assert.ok(performance.now() - start < 1000, '共有線 2 本の経路計算は 1 秒以内に終わる');
+  assert.notEqual(forward.d, backward.d);
+  assert.deepEqual(forward, routeAgreement(map, map.steps[999], 999));
+  assert.deepEqual(backward, routeAgreement(map, map.steps[1999], 1999));
+  for (const line of [forward, backward])
+    for (const point of line.points)
+      assert.ok(point.x >= 0 && point.y >= 0 && point.x <= map.width && point.y <= map.height);
 });
 
 test('結合文字を途中で切らず、長い名前に部品と区画の高さを合わせる', () => {

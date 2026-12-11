@@ -11,6 +11,7 @@ import {
   agreementLineKey,
   agreementTextLines,
   agreementStepLabel,
+  agreementHeadingColumns,
 } from '../core/agreement-view.js';
 
 const escape = (text: string): string =>
@@ -231,6 +232,8 @@ export function mountAgreement(
       el('#progress').textContent = `0 / ${layout.steps.length}`;
       for (const id of ['previous', 'next', 'play'])
         el<HTMLButtonElement>(`#${id}`).disabled = true;
+      el('#play').textContent = '再生';
+      el('#play').setAttribute('aria-pressed', 'false');
       el('.details').textContent = '';
       return;
     }
@@ -261,7 +264,7 @@ export function mountAgreement(
     content += layout.groups
       .map(
         (g) =>
-          `<g ${build && position === 0 ? 'visibility="hidden"' : ''}>${svgText(g.label, g.x + 10, g.y + 22, Math.floor((g.width - 20) / 14), 'region-label')}</g>`,
+          `<g ${build && position === 0 ? 'visibility="hidden"' : ''}>${svgText(g.label, g.x + 10, g.y + 22, agreementHeadingColumns(g.width), 'region-label')}</g>`,
       )
       .join('');
     content += layout.nodes
