@@ -84,8 +84,8 @@ for (const [width, height] of [
       await page
         .locator('#board-open')
         .setInputFiles({ name: 'exception.json', mimeType: 'application/json', buffer: saved });
-      await page.locator('[data-action="checks"]').click();
       await expect(page.locator('.exception')).toContainText('架空の社内向け');
+      await page.locator('[data-action="checks"]').click();
       await page.getByRole('button', { name: 'フリー', exact: true }).click();
       await expect(page.locator('.issue')).toHaveCount(0);
       await page.getByRole('button', { name: 'Well-Architected', exact: true }).click();
