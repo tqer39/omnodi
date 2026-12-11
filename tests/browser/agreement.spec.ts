@@ -244,6 +244,9 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
     }
     await expectAgreementGeometry(page);
     await page.screenshot({ path: `${shots}/twelve-components-${views.indexOf(view)}.png` });
+    await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+    await expectAgreementGeometry(page);
+    await page.screenshot({ path: `${shots}/twelve-full-${views.indexOf(view)}.png` });
     for (let step = 0; step < 12; step++) {
       await page.getByRole('button', { name: '次のステップ' }).click();
       await expectAgreementGeometry(page);
@@ -444,6 +447,8 @@ test('再生中に経路の描画が失敗しても、停止状態とエラー�
   await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
   await expect(page.locator('h2')).toHaveText('図を配置できませんでした');
   await expect(page.locator('.node')).toHaveCount(0);
+  await expect(page.locator('.step-list li')).toHaveCount(0);
+  await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'polite');
   await expect(page.locator('#play')).toHaveText('再生');
   await expect(page.locator('#play')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#play')).toBeDisabled();
@@ -621,6 +626,7 @@ test('12 部品の分岐・往復・停止が密な図でも番号と仮を重�
   );
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.setContent(html);
+  await page.getByRole('button', { name: 'くわしく', exact: true }).click();
   for (const [i, view] of views.entries()) {
     await page.getByRole('button', { name: view, exact: true }).click();
     await expect(page.locator('.node')).toHaveCount(12);

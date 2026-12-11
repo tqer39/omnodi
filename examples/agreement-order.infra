@@ -1,26 +1,29 @@
 diagram "架空の注文アプリ：合意用の設計" {
   agreement {
-    component customer "利用者" role="利用者" {
+    component customer "利用者" role="利用者" product="ブラウザー" {
       fact zone state=confirmed value="外部"
       fact trustLevel state=confirmed value=external
     }
     component api "注文 API" role="API" code=["module.orders.example_service.api"] {
       fact zone state=tentative value="アプリ区画"
       fact trustLevel state=tentative value=internal
+      fact product state=tentative value="コンテナー"
+      fact zoneReason state=confirmed value="外部から直接依頼を受けないため。"
       fact cidr state=undecided
-      fact redundancy state=undecided
+      fact redundancy state=tentative value="二系統"
     }
-    component database "注文データ" role="データベース" {
+    component database "注文データ" role="データベース" product="PostgreSQL" {
       fact zone state=tentative value="データ区画"
       fact trustLevel state=confirmed value=confidential
       fact zoneReason state=confirmed value="注文情報への接続元を限定するため。"
+      fact redundancy state=confirmed value="二系統"
     }
-    component files "注文書" role="ファイル保存" {
+    component files "注文書" role="ファイル保存" product="オブジェクト保存" {
       fact zone state=confirmed value="データ区画"
       fact trustLevel state=confirmed value=confidential
     }
-    component identity "本人確認" role="認証サービス"
-    component entry "注文の入口" role="入口" {
+    component identity "本人確認" role="認証サービス" product="Keycloak"
+    component entry "注文の入口" role="入口" product="NGINX" {
       fact zone state=confirmed value="公開区画"
       fact trustLevel state=confirmed value=public
     }
@@ -33,30 +36,52 @@ diagram "架空の注文アプリ：合意用の設計" {
     component authority "API の権限" role="権限"
     flow order "注文する" {
       chapter submit "注文を受け付ける" components=[customer, entry, api, database, files, identity, exit, payment, authority] {
-        step request customer -> entry perspective=process action="注文する" description="利用者が注文の入口に商品と数量を送ります。" intent=allow
+        step request customer -> entry perspective=process action="注文する" description="利用者が注文の入口に商品と数量を送ります。" intent=allow {
+          fact protocol state=confirmed value="HTTPS"
+        }
         step accept entry -> api perspective=process action="API に渡す" description="入口が注文 API に依頼を渡します。" intent=allow {
           fact protocol state=undecided
         }
-        step persist api -> database perspective=process action="注文を記録する" description="注文 API がデータベースに注文を記録します。" intent=allow
-        step receipt api -> files perspective=process action="注文書を保存する" description="注文 API がファイル保存に注文書を残します。" intent=allow
-        step respond api -> customer perspective=process action="受付を知らせる" description="注文 API が利用者へ受付結果を返します。" intent=allow
-        step inbound customer -> entry perspective=network action="公開区画で受ける" description="入口が外部からの注文を公開区画で受けます。" intent=allow
-        step app entry -> api perspective=network action="アプリ区画へ渡す" description="入口が注文 API に依頼を渡す設計です。" intent=allow
-        step outbound api -> exit perspective=network action="出口へ送る" description="注文 API が決済の依頼を外向きの出口に送ります。" intent=allow
-        step pay exit -> payment perspective=network action="外部へ出る" description="出口から架空の決済サービスへ依頼します。" intent=allow
+        step persist api -> database perspective=process action="注文を記録する" description="注文 API がデータベースに注文を記録します。" intent=allow {
+          fact protocol state=confirmed value="PostgreSQL"
+        }
+        step receipt api -> files perspective=process action="注文書を保存する" description="注文 API がファイル保存に注文書を残します。" intent=allow {
+          fact protocol state=tentative value="HTTPS"
+        }
+        step respond api -> customer perspective=process action="受付を知らせる" description="注文 API が利用者へ受付結果を返します。" intent=allow {
+          fact protocol state=confirmed value="HTTPS"
+        }
+        step inbound customer -> entry perspective=network action="公開区画で受ける" description="入口が外部からの注文を公開区画で受けます。" intent=allow {
+          fact port state=confirmed value="443"
+          fact protocol state=confirmed value="HTTPS"
+        }
+        step app entry -> api perspective=network action="アプリ区画へ渡す" description="入口が注文 API に依頼を渡す設計です。" intent=allow {
+          fact port state=confirmed value="8080"
+          fact protocol state=confirmed value="HTTP"
+        }
+        step outbound api -> exit perspective=network action="出口へ送る" description="注文 API が決済の依頼を外向きの出口に送ります。" intent=allow {
+          fact port state=confirmed value="443"
+          fact protocol state=tentative value="HTTPS"
+        }
+        step pay exit -> payment perspective=network action="外部へ出る" description="出口から架空の決済サービスへ依頼します。" intent=allow {
+          fact port state=confirmed value="443"
+          fact protocol state=confirmed value="HTTPS"
+        }
         step delivery api -> database perspective=network action="データ区画へ接続する" description="アプリ区画からデータ区画へ注文を届けます。" intent=allow {
-          fact protocol state=undecided
-          fact port state=undecided
+          fact protocol state=confirmed value="PostgreSQL"
+          fact port state=confirmed value="5432"
           fact permission state=tentative value="許可が必要（仮）"
         }
         step login customer -> identity perspective=authentication action="本人を確認する" description="認証サービスが利用者本人であることを確認します。" intent=allow {
           fact authenticationKind state=confirmed value=identity
-          fact authMethod state=undecided
-          fact tokenType state=undecided
+          fact authMethod state=confirmed value="OIDC"
+          fact tokenType state=confirmed value="ID トークン"
         }
         step authorize api -> authority perspective=authentication action="システムの権限を使う" description="注文 API が注文記録に必要な権限を要求します。" intent=allow {
           fact permission state=tentative value="許可が必要（仮）"
           fact authenticationKind state=confirmed value=system
+          fact authMethod state=confirmed value="OAuth 2.0"
+          fact tokenType state=tentative value="アクセストークン"
           fact permissionScope state=undecided
         }
         step useAuthority authority -> files perspective=authentication action="保存の権限を要求する" description="API の権限で注文書の保存を要求する設計です。" intent=allow {
@@ -64,12 +89,15 @@ diagram "架空の注文アプリ：合意用の設計" {
           fact permissionScope state=tentative value="注文書の保存のみ"
         }
         step publicEntry customer -> entry perspective=security action="入口で受ける" description="外部からの注文は入口で受ける設計です。" intent=allow {
-          fact encryption state=undecided
+          fact encryption state=confirmed value="TLS"
         }
         step internalEntry entry -> api perspective=security action="入口からだけ渡す" description="注文 API は入口からの依頼を受ける設計です。" intent=allow {
           fact permission state=tentative value="入口からの依頼"
         }
-        step protect customer -> database perspective=security action="直接接続を止める" description="利用者から注文データへの直接接続を止める設計です。" intent=block
+        step protect customer -> database perspective=security action="直接接続を止める" description="利用者から注文データへの直接接続を止める設計です。" intent=block {
+          fact permission state=confirmed value="拒否"
+          fact encryption state=confirmed value="通信しない"
+        }
         step encrypt api -> database perspective=security action="注文を保護して送る" description="注文 API とデータベース間の保護方式を確認します。" intent=allow {
           fact encryption state=undecided
         }

@@ -309,23 +309,21 @@ export function layoutAgreement(
   flat.forEach(({ members }, i) =>
     members.forEach((c) => {
       const fit = (nodeWidths[i] - 18) / agreementTextWidth(c.label);
-      nodeFonts.set(c.id, fit >= fontSize * 0.9 && fit < fontSize ? fit : fontSize);
+      nodeFonts.set(
+        c.id,
+        components.length <= 8 && fit >= fontSize * 0.9 && fit < fontSize ? fit : fontSize,
+      );
     }),
   );
   const heights = new Map<string, number>();
   flat.forEach(({ members }, i) =>
-    members.forEach((c) =>
-      heights.set(
-        c.id,
-        Math.max(
-          shortRows ? 30 : 76,
-          agreementTextLines(c.label, Math.max(2, (nodeWidths[i] - 16) / nodeFonts.get(c.id)!))
-            .length *
-            (fontSize + 5) +
-            (shortRows ? 8 : 22),
-        ),
-      ),
-    ),
+    members.forEach((c) => {
+      const font = nodeFonts.get(c.id)!;
+      const lines = agreementTextLines(c.label, Math.max(2, (nodeWidths[i] - 16) / font)).length;
+      const base = Math.max(shortRows ? 34 : 76, lines * (fontSize + 5) + (shortRows ? 8 : 22));
+      const subGap = base >= 60 ? 18 : font >= 20 ? 17 : 14;
+      heights.set(c.id, Math.max(base, font + (lines - 1) * (font + 5) + subGap + 3));
+    }),
   );
   const entryWidths = new Map<(typeof entries)[number], number>();
   let offset = 0;
@@ -346,8 +344,8 @@ export function layoutAgreement(
     members.reduce((sum, c) => sum + heights.get(c.id)!, 0);
   const contentHeight = (members: AgreementComponent[], gap: number) =>
     sumHeight(members) + Math.max(0, members.length - 1) * gap;
-  let gap = shortRows ? 6 : 48,
-    padding = shortRows ? 46 : 134,
+  let gap = shortRows ? 3 : 48,
+    padding = shortRows ? 34 : 134,
     topPadding = shortRows ? 20 : 48,
     inset = shortRows ? 40 : 120;
   // 1280×720 の固定枠（61vh）で、余白による縮小だけで名前が 14px を割らないようにする。

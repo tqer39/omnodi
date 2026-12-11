@@ -1,3 +1,4 @@
+import { agreementAnnotations, shortAgreementText } from '../core/agreement-details.js';
 import { agreementPerspectives } from '../core/model.js';
 import type { Agreement, AgreementPerspective, AgreementFact } from '../core/model.js';
 import {
@@ -48,6 +49,7 @@ export function mountAgreement(
   const chapters = agreement.flows.flatMap((flow) =>
     flow.chapters.map((chapter) => ({ flow, chapter })),
   );
+  let disposed = false;
   let chapterIndex = 0;
   let perspective: AgreementPerspective = 'process';
   let detailed = false;
@@ -55,14 +57,21 @@ export function mountAgreement(
   let free = false;
   let position = 0;
   let playing = false;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let hoverIndex: number | undefined, focusIndex: number | undefined;
+  let remaining = 3200,
+    due = 0;
+  let listKey = '';
+  let rebuildingList = false;
+  let followedKey = '';
+  const preview = () => hoverIndex ?? focusIndex;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let camera = { x: 0, y: 0, scale: 1 };
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   root.innerHTML = `<header><h1>${escape(title)}</h1><label class="chapter-label">章<select aria-label="章"></select></label></header>
     <section class="agreement" aria-label="合意用の図">
       <div class="toolbar"><div role="group" aria-label="観点" id="perspectives"></div><div role="group" aria-label="詳しさ" id="detail"></div></div>
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
-      <div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
+      <div class="diagram-layout"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div><aside class="step-panel" aria-label="処理の一覧"><ol class="step-list"></ol></aside></div>
       <footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button></nav></footer>
     </section><section class="details" aria-label="図の説明"></section>`;
   const el = <T extends Element = HTMLElement>(selector: string): T =>
@@ -79,8 +88,31 @@ export function mountAgreement(
   const canvas = el<HTMLElement>('.canvas');
   const stop = (): void => {
     playing = false;
-    clearInterval(timer);
+    clearTimeout(timer);
+    remaining = 3200;
     timer = undefined;
+  };
+  const pauseTimer = (): void => {
+    if (timer !== undefined) {
+      remaining = Math.max(0, due - performance.now());
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  function schedule(delay = remaining): void {
+    if (!playing || preview() !== undefined || document.hidden) return;
+    clearTimeout(timer);
+    due = performance.now() + delay;
+    timer = setTimeout(() => {
+      timer = undefined;
+      remaining = 3200;
+      go(1);
+      if (playing) schedule();
+    }, delay);
+  }
+  const resetPreview = () => {
+    hoverIndex = undefined;
+    focusIndex = undefined;
   };
   const resetCamera = (): void => {
     camera = { x: 0, y: 0, scale: 1 };
@@ -134,7 +166,10 @@ export function mountAgreement(
       })
       .join('');
   }
-  function draw(): void {
+  function draw(silent = false): void {
+    if (disposed) return;
+    const displayedPosition = preview() ?? position;
+    el('.caption').setAttribute('aria-live', !silent && preview() === undefined ? 'polite' : 'off');
     const focused = root.contains(document.activeElement)
       ? (document.activeElement as HTMLElement | null)
       : null;
@@ -145,13 +180,16 @@ export function mountAgreement(
       '--map-height',
       `${(layout.height * canvas.clientWidth) / layout.width}px`,
     );
-    const step = layout.steps[position - 1];
+    const step = layout.steps[displayedPosition - 1];
+    const crowded =
+      layout.nodes.length > 8 && layout.nodes.some((n) => n.height < 50 || n.width < 100);
     segments(
       'perspectives',
       agreementPerspectives.map((p) => [p, perspectiveLabels[p], perspective === p]),
       (value) => {
         perspective = value as AgreementPerspective;
         position = 0;
+        resetPreview();
         stop();
         resetCamera();
       },
@@ -188,15 +226,18 @@ export function mountAgreement(
         resetCamera();
       },
     );
+    root.classList.toggle('has-current', displayedPosition > 0);
     const pending = [
       ...layout.nodes.flatMap((n) => n.component.facts),
       ...layout.steps.flatMap((s) => s.facts),
     ].filter((f) => f.state === 'tentative').length;
     el('#tentative-count').textContent = `仮の情報：残り ${pending} 件`;
-    const seenNodes = new Set(layout.steps.slice(0, position).flatMap((s) => [s.source, s.target]));
+    const seenNodes = new Set(
+      layout.steps.slice(0, displayedPosition).flatMap((s) => [s.source, s.target]),
+    );
     const visible = (id: string) =>
       !build ||
-      (position > 0 &&
+      (displayedPosition > 0 &&
         (seenNodes.has(id) || !layout.steps.some((s) => s.source === id || s.target === id)));
     const active = new Set(
       step ? [step.source, ...(step.intent === 'block' ? [] : [step.target])] : [],
@@ -213,7 +254,7 @@ export function mountAgreement(
     content += layout.groups
       .map(
         (g) =>
-          `<g class="region ${g.tentative ? 'tentative' : ''}" ${build && position === 0 ? 'visibility="hidden"' : ''}><rect x="${g.x}" y="${g.y}" width="${g.width}" height="${g.height}" rx="8"/></g>`,
+          `<g class="region ${g.tentative ? 'tentative' : ''}" ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}><rect x="${g.x}" y="${g.y}" width="${g.width}" height="${g.height}" rx="8"/></g>`,
       )
       .join('');
     const bundles = new Map<string, { s: (typeof layout.steps)[number]; indexes: number[] }>();
@@ -238,36 +279,204 @@ export function mountAgreement(
       el('#play').textContent = '再生';
       el('#play').setAttribute('aria-pressed', 'false');
       el('.details').textContent = '';
+      position = 0;
+      resetPreview();
+      listKey = '';
+      rebuildingList = true;
+      el('.step-list').replaceChildren();
+      rebuildingList = false;
+      el('.caption').setAttribute('aria-live', 'polite');
       return;
     }
     content += [...bundles.values()]
       .sort(
         (a, b) =>
-          Number(a.indexes.includes(position - 1)) - Number(b.indexes.includes(position - 1)),
+          Number(a.indexes.includes(displayedPosition - 1)) -
+          Number(b.indexes.includes(displayedPosition - 1)),
       )
       .map(({ s, indexes }) => {
         const i = indexes[0];
         const line = routeAgreement(layout, s, i);
-        const hidden = build && (position === 0 || i >= position);
-        const active = indexes.includes(position - 1);
+        const hidden = build && (displayedPosition === 0 || i >= displayedPosition);
+        const active = indexes.includes(displayedPosition - 1);
         const status = (
           active ? tentative(step.facts) : indexes.some((j) => tentative(layout.steps[j].facts))
         )
           ? 'tentative'
           : '';
+        const arrowSegment = line.points
+          .slice(1)
+          .map((p, j) => ({
+            a: line.points[j],
+            b: p,
+            length: Math.hypot(p.x - line.points[j].x, p.y - line.points[j].y),
+          }))
+          .sort((a, b) => b.length - a.length)
+          .find(
+            ({ a, b, length }) =>
+              length > 20 &&
+              !(
+                (a.x + b.x) / 2 > line.badge.x - 10 &&
+                (a.x + b.x) / 2 < line.badge.x + line.badge.width + 10 &&
+                (a.y + b.y) / 2 > line.badge.y - 10 &&
+                (a.y + b.y) / 2 < line.badge.y + line.badge.height + 10
+              ),
+          );
+        const directionArrow =
+          active && reduced.matches && s.intent === 'block' && arrowSegment
+            ? (() => {
+                const { a, b, length } = arrowSegment;
+                const x = (a.x + b.x) / 2,
+                  y = (a.y + b.y) / 2,
+                  dx = (b.x - a.x) / length,
+                  dy = (b.y - a.y) / length;
+                return `<g mask="url(#flow-mask)"><path class="flow-direction" d="M ${x + dx * 6} ${y + dy * 6} L ${x - dx * 5 + dy * 4} ${y - dy * 5 - dx * 4} L ${x - dx * 5 - dy * 4} ${y - dy * 5 + dx * 4} Z"/></g>`;
+              })()
+            : '';
         const numbers = indexes.map((j) => j + 1);
         const all = numbers.join('・');
         const overviewLabel = agreementStepLabel(indexes);
-        const label = active ? String(position) : overviewLabel;
+        const label = active ? String(displayedPosition) : overviewLabel;
         const badgeWidth = Math.max(22, overviewLabel.length * 8 + 10);
         const badge = `<rect class="step-badge" x="${line.x - badgeWidth / 2}" y="${line.y - 11}" width="${badgeWidth}" height="22" rx="11"/><text x="${line.x}" y="${line.y + 4}">${label}</text>${status ? `<text class="provisional ${line.boundary ? 'stop-status' : ''}" x="${line.x}" y="${line.y + 27}">仮</text>` : ''}`;
-        return `<g class="edge ${status} ${s.intent === 'block' ? 'blocked' : ''} ${active ? 'active' : ''}" data-step="${escape(s.id)}" data-source="${escape(s.source)}" data-target="${escape(s.target)}" ${hidden ? 'visibility="hidden"' : ''}><title>ステップ ${all}${status ? '、仮の情報あり' : ''}</title><path d="${line.d}" ${s.intent === 'block' ? '' : 'marker-end="url(#arrow)"'}/>${s.intent === 'block' ? `<path class="stop-mark" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}${badge}</g>`;
+        return `<g class="edge ${status} ${s.intent === 'block' ? 'blocked' : ''} ${active ? 'active' : step ? 'unrelated' : ''}" data-step="${escape(s.id)}" data-source="${escape(s.source)}" data-target="${escape(s.target)}" ${hidden ? 'visibility="hidden"' : ''}><title>ステップ ${all}${status ? '、仮の情報あり' : ''}</title><path d="${line.d}" ${s.intent === 'block' ? '' : 'marker-end="url(#arrow)"'}/>${active && !reduced.matches ? `<g mask="url(#flow-mask)"><circle class="flow-dot" r="4" aria-hidden="true"><animateMotion dur="1.6s" repeatCount="indefinite" path="${line.d}" ${s.intent === 'block' ? 'keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"' : ''}/></circle></g>` : ''}${directionArrow}${s.intent === 'block' ? `<path class="stop-mark" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}${badge}</g>`;
       })
       .join('');
+    const edgeKeys =
+      perspective === 'process'
+        ? ['protocol']
+        : perspective === 'network'
+          ? ['port', 'protocol']
+          : perspective === 'authentication'
+            ? ['authMethod', 'tokenType', 'permissionScope']
+            : ['permission', 'encryption'];
+    const diagramFacts = (facts: AgreementFact[], keys: string[], includeUnknown: boolean) =>
+      keys
+        .flatMap((key) => {
+          const values = [
+            ...new Set(
+              facts.filter((f) => f.key === key && f.state !== 'undecided').map((f) => factText(f)),
+            ),
+          ];
+          if (!values.length && includeUnknown) values.push('未定');
+          const label =
+            (
+              {
+                protocol: '通信',
+                authMethod: '認証',
+                tokenType: 'トークン',
+                permissionScope: '範囲',
+                permission: '許可',
+              } as Record<string, string>
+            )[key] || factLabel(key);
+          return values.map((value) => `${label}：${value}`);
+        })
+        .join('／');
+    const requests: Parameters<typeof agreementAnnotations>[1] = [];
+    if (detailed) {
+      for (const { s, indexes } of bundles.values()) {
+        const current = indexes.includes(displayedPosition - 1);
+        if (build && (displayedPosition === 0 || indexes[0] >= displayedPosition)) continue;
+        if ((crowded || step) && !current) continue;
+        const actualFacts = current ? step.facts : indexes.flatMap((i) => layout.steps[i].facts);
+        const text = diagramFacts(actualFacts, edgeKeys, current);
+        if (text) {
+          const line = routeAgreement(layout, s, indexes[0]);
+          requests.push({
+            id: current ? step.id : s.id,
+            text: `${current ? displayedPosition : agreementStepLabel(indexes)} ${text}`,
+            provisional: actualFacts.some(
+              (f) => edgeKeys.includes(f.key) && f.state === 'tentative',
+            ),
+            anchor: { x: line.x, y: line.y },
+          });
+        }
+      }
+      if (perspective === 'network')
+        for (const g of layout.groups) {
+          const members = layout.nodes.filter((n) => n.group === g.id);
+          if (build && !members.some((n) => visible(n.component.id))) continue;
+          const current = members.some(
+            (n) => active.has(n.component.id) || step?.target === n.component.id,
+          );
+          if ((crowded || step) && !current) continue;
+          const facts = members.flatMap((n) =>
+            n.component.facts.filter((f) => f.key === 'zoneReason'),
+          );
+          const knownReasons = [
+            ...new Set(facts.filter((f) => f.state !== 'undecided').map((f) => factText(f))),
+          ];
+          const text = knownReasons.length
+            ? `理由：${knownReasons.join('／')}`
+            : step && current
+              ? '理由：未定'
+              : '';
+          if (text)
+            requests.push({
+              id: g.id,
+              text,
+              provisional: tentative(facts),
+              anchor: { x: g.x + g.width / 2, y: g.y + 54 },
+              bounds: { x: g.x + 8, y: g.y + 6, width: g.width - 16, height: g.height - 12 },
+            });
+        }
+      if (perspective === 'network')
+        for (const n of layout.nodes) {
+          if (build && !visible(n.component.id)) continue;
+          const current =
+            !!step && (step.source === n.component.id || step.target === n.component.id);
+          if ((crowded || step) && !current) continue;
+          const fact = n.component.facts.find((f) => f.key === 'redundancy');
+          if ((!fact || fact.state === 'undecided') && !current) continue;
+          requests.push({
+            id: `node:${n.component.id}`,
+            text: `${n.component.label}：冗長化：${factText(fact)}`,
+            provisional: fact?.state === 'tentative',
+            anchor: { x: n.x + n.width / 2, y: n.y + n.height + 20 },
+          });
+        }
+    }
+    const currentGroups = new Set(
+      layout.nodes
+        .filter((n) => step && (n.component.id === step.source || n.component.id === step.target))
+        .map((n) => n.group),
+    );
+    const priority = (r: { id: string }) =>
+      r.id === step?.id ||
+      currentGroups.has(r.id) ||
+      r.id === `node:${step?.source}` ||
+      r.id === `node:${step?.target}`;
+    requests.sort((a, b) => Number(priority(b)) - Number(priority(a)));
+    let annotations = agreementAnnotations(layout, requests);
+    if (layout.nodes.length > 8 && annotations.length < requests.length) {
+      annotations = agreementAnnotations(
+        layout,
+        requests.filter(
+          (r) =>
+            r.id === step?.id ||
+            currentGroups.has(r.id) ||
+            r.id === `node:${step?.source}` ||
+            r.id === `node:${step?.target}`,
+        ),
+      );
+    }
+    const overflowDetails = requests.filter((r) => !annotations.some((a) => a.id === r.id));
+    content += annotations
+      .map(
+        (a) =>
+          `<g class="diagram-annotation ${a.provisional ? 'tentative' : ''} ${step && !priority(a) ? 'unrelated' : ''}" data-detail="${escape(a.id)}"><title>${escape(a.text)}</title><rect x="${a.x}" y="${a.y}" width="${a.width}" height="${a.height}" rx="3"/><text class="diagram-detail-label" x="${a.x + 5}" y="${a.y + 16}">${a.lines.map((l, i) => `<tspan x="${a.x + 5}" dy="${i ? 18 : 0}">${escape(l)}</tspan>`).join('')}</text></g>`,
+      )
+      .join('');
+    const maskBoxes = [
+      ...layout.nodes,
+      ...[...bundles.values()].map(({ s, indexes }) => routeAgreement(layout, s, indexes[0]).badge),
+      ...annotations,
+    ];
+    content += `<defs><mask id="flow-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${layout.width}" height="${layout.height}"><rect x="0" y="0" width="${layout.width}" height="${layout.height}" fill="white"/>${maskBoxes.map((b) => `<rect x="${b.x - 2}" y="${b.y - 2}" width="${b.width + 4}" height="${b.height + 4}" fill="black"/>`).join('')}</mask></defs>`;
     content += layout.groups
       .map(
         (g) =>
-          `<g ${build && position === 0 ? 'visibility="hidden"' : ''}>${svgText(agreementHeading(g).text, g.x + 10, g.y + 22, agreementHeadingColumns(g.width), 'region-label')}</g>`,
+          `<g ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}>${svgText(agreementHeading(g).text, g.x + 10, g.y + 22, agreementHeadingColumns(g.width), 'region-label')}</g>`,
       )
       .join('');
     content += layout.nodes
@@ -276,21 +485,53 @@ export function mountAgreement(
         const provisional = tentative(c.facts);
         const labelChars = Math.max(2, (n.width - 16) / n.fontSize);
         const labelLines = wrap(c.label, labelChars);
-        const labelY = n.y + (n.height - labelLines.length * (n.fontSize + 5)) / 2 + n.fontSize;
-        return `<g class="node ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${provisional ? `<text class="node-badge" x="${n.badgeSide === 'left' ? n.x - 8 : n.x + n.width + (n.badgeSide === 'right' ? 20 : -12)}" y="${n.y - 6}">仮</text>` : ''}</g>`;
+        const product = c.facts.find((f) => f.key === 'product');
+        const subtitle = product
+          ? product.state === 'undecided'
+            ? c.role
+            : factText(product)
+          : c.product || c.role;
+        const nodeCurrent = !!step && (step.source === c.id || step.target === c.id);
+        const subFull = subtitle;
+        const subLines = shortAgreementText(
+          subFull,
+          Math.max(2, Math.floor((n.width - 12) / (n.height >= 60 ? 14 : 12))),
+          1,
+          product?.state === 'tentative',
+        );
+        const subFont = n.height >= 60 ? 14 : 12;
+        const subGap = n.height >= 60 ? 18 : n.fontSize >= 20 ? 17 : 14;
+        const showSubtitle = detailed && (!crowded || nodeCurrent);
+        const labelY = showSubtitle
+          ? n.y +
+            Math.max(
+              0,
+              (n.height - (n.fontSize + (labelLines.length - 1) * (n.fontSize + 5) + subGap + 3)) /
+                2,
+            ) +
+            n.fontSize
+          : n.y + (n.height - labelLines.length * (n.fontSize + 5)) / 2 + n.fontSize;
+        const subtitleY = Math.min(
+          n.y + n.height - 3,
+          labelY + (labelLines.length - 1) * (n.fontSize + 5) + subGap,
+        );
+        return `<g class="node ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${provisional ? `<text class="node-badge" x="${n.badgeSide === 'left' ? n.x - 8 : n.x + n.width + (n.badgeSide === 'right' ? 20 : -12)}" y="${n.y - 6}">仮</text>` : ''}</g>`;
       })
       .join('');
     content += '</g>';
     svg.innerHTML = content;
+    svg.setCurrentTime(0);
+    if (document.hidden) svg.pauseAnimations();
+    else if (!reduced.matches) svg.unpauseAnimations();
     svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
     root.classList.toggle('free', free);
     el('h2').textContent = step
-      ? `${position}. ${layout.nodes.find((n) => n.component.id === step.source)?.component.label} → ${layout.nodes.find((n) => n.component.id === step.target)?.component.label}：${step.action}${tentative(step.facts) ? '（仮）' : ''}`
+      ? `${displayedPosition}. ${layout.nodes.find((n) => n.component.id === step.source)?.component.label} → ${layout.nodes.find((n) => n.component.id === step.target)?.component.label}：${step.action}${tentative(step.facts) ? '（仮）' : ''}`
       : build
         ? '描き足し：次へ進むと図が増えます'
         : `${perspectiveLabels[perspective]}の全体像`;
     el('#explanation').textContent = step
-      ? `${step.description}${step.intent === 'block' ? (routeAgreement(layout, step, position - 1).boundary ? ` 境界で止める設計です${layout.groups.some((g) => [layout.nodes.find((n) => n.component.id === step.source)?.group, layout.nodes.find((n) => n.component.id === step.target)?.group].includes(g.id) && g.tentative) ? '（仮）' : ''}。` : ' 止める設計です。停止する境界は未定です。') : ''}${step.facts.some((f) => f.state === 'tentative' && ['permission', 'permissionScope'].includes(f.key)) ? ' 許可が必要（仮）。' : ''}`
+      ? `${step.description}${step.intent === 'block' ? (routeAgreement(layout, step, displayedPosition - 1).boundary ? ` 境界で止める設計です${layout.groups.some((g) => [layout.nodes.find((n) => n.component.id === step.source)?.group, layout.nodes.find((n) => n.component.id === step.target)?.group].includes(g.id) && g.tentative) ? '（仮）' : ''}。` : ' 止める設計です。停止する境界は未定です。') : ''}${step.facts.some((f) => f.state === 'tentative' && ['permission', 'permissionScope'].includes(f.key)) ? ' 許可が必要（仮）。' : ''}`
       : !layout.steps.length
         ? 'この章には、この観点のステップがありません。'
         : perspective === 'process'
@@ -298,9 +539,9 @@ export function mountAgreement(
             ? '上から下へ、番号の順に読みます。'
             : '番号は処理の順番です。隣の列へ進み、分岐先は縦に並びます。'
           : '番号の順に説明します。線は設計上の意図で、通信成立や実効権限を示しません。';
-    el('#progress').textContent = `${position} / ${layout.steps.length}`;
-    el<HTMLButtonElement>('#previous').disabled = position === 0;
-    el<HTMLButtonElement>('#next').disabled = position === layout.steps.length;
+    el('#progress').textContent = `${displayedPosition} / ${layout.steps.length}`;
+    el<HTMLButtonElement>('#previous').disabled = displayedPosition === 0;
+    el<HTMLButtonElement>('#next').disabled = displayedPosition === layout.steps.length;
     el<HTMLButtonElement>('#play').disabled = !layout.steps.length;
     el('#play').textContent = playing ? '一時停止' : '再生';
     el('#play').setAttribute('aria-pressed', String(playing));
@@ -320,16 +561,26 @@ export function mountAgreement(
           : perspective === 'security'
             ? ['trustLevel']
             : [];
-    const shown = layout.steps;
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
     el('.details').innerHTML =
-      `<p class="design-note">設計上の意図です。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], componentKeys)}</p>`).join('')}</div>` : ''}<ol class="step-list">${shown
+      `<p class="design-note">設計上の意図です。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
+    const newListKey = `${cachedKey}:${detailed}`;
+    if (listKey !== newListKey) {
+      listKey = newListKey;
+      rebuildingList = true;
+      el('.step-list').innerHTML = `${layout.steps
         .map(
           (s) =>
-            `<li value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(s.description)} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${
+            `<li tabindex="0" data-position="${layout.steps.indexOf(s) + 1}" value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(s.description)} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${
               detailed
                 ? factList(s.facts, keys)
-                : s.facts
+                : factList(
+                    s.facts,
+                    keys.filter(
+                      (key) => !s.facts.some((f) => f.key === key && f.state !== 'undecided'),
+                    ),
+                  ) +
+                  s.facts
                     .filter(
                       (f) =>
                         ['permission', 'permissionScope'].includes(f.key) &&
@@ -339,13 +590,74 @@ export function mountAgreement(
                     .join('')
             }</li>`,
         )
-        .join('')}</ol>`;
+        .join('')}`;
+      if (focused?.dataset.position)
+        el('.step-list')
+          .querySelector<HTMLElement>(`[data-position="${focused.dataset.position}"]`)
+          ?.focus({ preventScroll: true });
+      rebuildingList = false;
+    }
+    el('.step-list')
+      .querySelectorAll<HTMLElement>('li')
+      .forEach((row) => {
+        const current = Number(row.dataset.position) === displayedPosition;
+        if (current) row.setAttribute('aria-current', 'step');
+        else row.removeAttribute('aria-current');
+        row.classList.toggle('current', current);
+      });
+
+    if (preview() === undefined) {
+      const key = `${cachedKey}:${detailed}:${position}:${window.innerWidth >= 1240}`;
+      if (key !== followedKey && window.innerWidth >= 1240) {
+        const row = el('.step-list').querySelector<HTMLElement>('[aria-current="step"]');
+        if (row) {
+          const panel = el<HTMLElement>('.step-panel');
+          const a = row.getBoundingClientRect(),
+            b = panel.getBoundingClientRect();
+          if (a.top < b.top + 8 || a.height > b.height - 16) panel.scrollTop += a.top - b.top - 8;
+          else if (a.bottom > b.bottom - 8) panel.scrollTop += a.bottom - b.bottom + 8;
+        } else if (position === 0) el('.step-panel').scrollTop = 0;
+      }
+      followedKey = key;
+    }
+    if (overflowDetails.length)
+      el('.details').insertAdjacentHTML(
+        'beforeend',
+        `<p class="detail-overflow">図に収まらない情報：${overflowDetails.map((r) => escape(r.text)).join('／')}</p>`,
+      );
     if (focusGroup && focusValue)
       el(`#${focusGroup}`)
         .querySelector<HTMLButtonElement>(`[data-value="${focusValue}"]`)
         ?.focus({ preventScroll: true });
     else if (focused instanceof HTMLButtonElement && focused.disabled)
       canvas.focus({ preventScroll: true });
+    const unresolved = layout.nodes.flatMap((n) =>
+      [
+        ...new Set([
+          ...componentKeys,
+          'product',
+          ...n.component.facts.filter((f) => f.state === 'undecided').map((f) => f.key),
+        ]),
+      ].flatMap((key) => {
+        const fact = n.component.facts.find((f) => f.key === key);
+        if (key === 'product' && !fact && n.component.product) return [];
+        return !fact || fact.state === 'undecided'
+          ? [`${n.component.label}：${factLabel(key)}は未定`]
+          : [];
+      }),
+    );
+    unresolved.push(
+      ...layout.steps.flatMap((s, i) =>
+        s.facts
+          .filter((f) => f.state === 'undecided')
+          .map((f) => `処理${i + 1}：${factLabel(f.key)}は未定`),
+      ),
+    );
+    if (unresolved.length)
+      el('.details').insertAdjacentHTML(
+        'beforeend',
+        `<section class="undecided-information" aria-label="未定の情報"><p>未定の情報</p><ul>${unresolved.map((text) => `<li>${escape(text)}</li>`).join('')}</ul></section>`,
+      );
     const pendingFacts = [
       ...layout.nodes.flatMap((n) =>
         n.component.facts
@@ -356,6 +668,11 @@ export function mountAgreement(
         s.facts.filter((f) => f.state === 'tentative').map((f) => ({ owner: s.action, fact: f })),
       ),
     ];
+    if (silent)
+      requestAnimationFrame(() => {
+        if (!disposed && preview() === undefined)
+          el('.caption').setAttribute('aria-live', 'polite');
+      });
     if (pendingFacts.length)
       el('.details').insertAdjacentHTML(
         'beforeend',
@@ -363,6 +680,7 @@ export function mountAgreement(
       );
   }
   function go(delta: number): void {
+    resetPreview();
     position = Math.max(0, Math.min(map().steps.length, position + delta));
     if (position === map().steps.length) stop();
     draw();
@@ -381,20 +699,93 @@ export function mountAgreement(
       draw();
       return;
     }
+    resetPreview();
     if (position === map().steps.length) position = 0;
     free = false;
     resetCamera();
     playing = true;
     go(1);
-    if (playing) timer = setInterval(() => go(1), 3200);
+    if (playing) schedule(3200);
   };
   select.onchange = () => {
     stop();
+    resetPreview();
     chapterIndex = Number(select.value);
     position = 0;
     resetCamera();
     draw();
   };
+  const list = el<HTMLOListElement>('.step-list');
+  const rowPosition = (target: EventTarget | null): number | undefined => {
+    const row = target instanceof Element ? target.closest<HTMLElement>('.step-list li') : null;
+    return row && list.contains(row) ? Number(row.dataset.position) : undefined;
+  };
+  function previewChanged(): void {
+    if (preview() !== undefined) pauseTimer();
+    else if (playing && timer === undefined) schedule();
+    draw(true);
+  }
+  list.onpointerover = (e) => {
+    if (e.pointerType === 'touch') return;
+    const before = preview();
+    hoverIndex = rowPosition(e.target);
+    if (before !== preview()) previewChanged();
+  };
+  list.onpointerout = (e) => {
+    if (e.pointerType === 'touch') return;
+    const before = preview();
+    hoverIndex = rowPosition(e.relatedTarget);
+    if (before !== preview()) {
+      if (
+        preview() === undefined &&
+        !(e.relatedTarget instanceof Element && e.relatedTarget.closest('.step-panel'))
+      )
+        followedKey = '';
+      previewChanged();
+    }
+  };
+  list.addEventListener('focusin', (e) => {
+    if (rebuildingList) return;
+    const before = preview();
+    hoverIndex = undefined;
+    focusIndex = rowPosition(e.target);
+    if (before !== preview()) previewChanged();
+  });
+  list.addEventListener('focusout', (e) => {
+    if (rebuildingList) return;
+    const before = preview();
+    focusIndex = rowPosition(e.relatedTarget);
+    if (before !== preview()) {
+      if (preview() === undefined) followedKey = '';
+      previewChanged();
+    }
+  });
+  const commitRow = (target: EventTarget | null) => {
+    const next = rowPosition(target);
+    if (next !== undefined) {
+      stop();
+      resetPreview();
+      position = next;
+      draw();
+    }
+  };
+  list.onclick = (e) => commitRow(e.target);
+  list.onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitRow(e.target);
+    }
+  };
+  const visibilityChange = () => {
+    if (document.hidden) {
+      pauseTimer();
+      svg.pauseAnimations();
+    } else {
+      if (!reduced.matches) svg.unpauseAnimations();
+      if (playing && timer === undefined) schedule();
+    }
+  };
+  document.addEventListener('visibilitychange', visibilityChange);
   const keydown = (event: KeyboardEvent): void => {
     if (event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey || event.metaKey)
       return;
@@ -479,7 +870,9 @@ export function mountAgreement(
   window.addEventListener('resize', resize);
   draw();
   return () => {
+    disposed = true;
     stop();
+    document.removeEventListener('visibilitychange', visibilityChange);
     root.removeEventListener('keydown', keydown);
     canvas.removeEventListener('wheel', wheel);
     reduced.removeEventListener('change', motionChange);
