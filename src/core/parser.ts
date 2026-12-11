@@ -85,7 +85,13 @@ export function containsAgreementDeclaration(source: string): boolean {
   return false;
 }
 
-export function parseDSL(source: string): ParseResult {
+export interface ParseLimits {
+  maxResources?: number;
+  maxConnections?: number;
+  maxViews?: number;
+  allowAgreement?: boolean;
+}
+export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult {
   const diagnostics: Diagnostic[] = [];
   const tokens: Token[] = [];
   let offset = 0,
@@ -459,10 +465,18 @@ export function parseDSL(source: string): ParseResult {
       while (peek().kind !== 'eof' && peek().value !== '}') {
         const first = word('リソース種別または接続元');
         if (first.value === 'agreement' && peek().kind === 'symbol' && peek().value === '{') {
+          if (limits.allowAgreement === false)
+            fail(first, 'agreement ブロックは読み込み対象外です。', 'limit.agreement');
           if (parentId || agreement)
             fail(first, 'agreement ブロックは diagram 直下に 1 つだけ指定してください。');
           agreement = agreementBlock();
         } else if (peek().value === '->') {
+          if (connections.length >= (limits.maxConnections ?? Infinity))
+            fail(
+              first,
+              `接続の上限 ${limits.maxConnections} 本を超えています。`,
+              'limit.connections',
+            );
           take();
           const target = word('接続先');
           const parsed = attrs();
@@ -484,6 +498,8 @@ export function parseDSL(source: string): ParseResult {
             location: first,
           });
         } else if (first.value === 'view') {
+          if (views.length >= (limits.maxViews ?? Infinity))
+            fail(first, `ビューの上限 ${limits.maxViews} 件を超えています。`, 'limit.views');
           const id = word('view ID');
           register(id);
           const parsed = attrs();
@@ -503,6 +519,12 @@ export function parseDSL(source: string): ParseResult {
               : {}),
           });
         } else {
+          if (resources.length >= (limits.maxResources ?? Infinity))
+            fail(
+              first,
+              `リソースの上限 ${limits.maxResources} 個を超えています。`,
+              'limit.resources',
+            );
           const id = word('リソース ID');
           register(id);
           let label = id.value;

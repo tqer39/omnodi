@@ -17,6 +17,13 @@ export async function editorHTML() {
   );
 }
 
+export async function awsBoardHTML() {
+  return bundleHTML(
+    `import { mountAWSBoard } from './src/aws-board/view.ts'; import './src/aws-board/style.css'; const root = document.querySelector('#agreement-root'); root.id = 'aws-board'; mountAWSBoard(root);`,
+    'Omnodi — AWS 構成図',
+  );
+}
+
 async function bundleHTML(contents, title = 'Omnodi 合意用の図') {
   const result = await build({
     stdin: {
@@ -52,6 +59,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   await writeFile(destination, html);
   const editor = await editorHTML();
   await writeFile('artifacts/agreement/editor.html', editor.html);
+  const board = await awsBoardHTML();
+  await mkdir('artifacts/aws-board', { recursive: true });
+  await writeFile('artifacts/aws-board/editor.html', board.html);
+  console.log(`artifacts/aws-board/editor.html: ${Buffer.byteLength(board.html)} bytes`);
   console.log(
     `artifacts/agreement/editor.html: ${Buffer.byteLength(editor.html)} bytes (JavaScript ${editor.javascriptBytes}, CSS ${editor.cssBytes})`,
   );
