@@ -105,6 +105,7 @@ for (const [width, height] of [
     await page.locator('.board-scroll').evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
+    await page.locator('.region-frame').nth(1).scrollIntoViewIfNeeded();
     await page.screenshot({ path: `artifacts/aws-board/screenshots/level-${width}-recovery.png` });
     expect(network).toEqual([]);
   });
