@@ -10,6 +10,7 @@ export interface FlowInput {
   tentative: boolean;
 }
 export const emptyAgreement = (): Agreement => ({ components: [], flows: [] });
+export const agreementDraftMaxBytes = 2_000_000;
 const undecided = (key: string): AgreementFact => ({ key, state: 'undecided' });
 
 /** 同名の役割を再利用する。名前から区画・権限・通信方式を推測しない。 */
@@ -120,12 +121,16 @@ export function readAgreementDraft(text: string): Agreement {
   const names = agreement.components.map((c) => c.label.trim());
   if (new Set(names).size !== names.length)
     throw new Error('同じ名前の部品が複数あります。名前を区別した設計を開いてください。');
+  writeAgreementDraft(agreement);
   return agreement;
 }
 export function writeAgreementDraft(agreement: Agreement): string {
   const errors = agreementDiagnostics(agreement);
   if (errors.length) throw new Error(errors[0].message);
-  return JSON.stringify({ format: 'omnodi-agreement-1', agreement }, null, 2);
+  const text = JSON.stringify({ format: 'omnodi-agreement-1', agreement }, null, 2);
+  if (new TextEncoder().encode(text).byteLength > agreementDraftMaxBytes)
+    throw new Error('設計ファイルは 2 MB 以下にしてください。');
+  return text;
 }
 
 export function remainingAgreementFacts(agreement: Agreement): {

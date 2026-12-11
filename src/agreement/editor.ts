@@ -4,9 +4,9 @@ import {
   readAgreementDraft,
   remainingAgreementFacts,
   writeAgreementDraft,
+  agreementDraftMaxBytes,
 } from '../core/agreement-editor.js';
 import { agreementPerspectives } from '../core/model.js';
-import { agreementDiagnostics } from '../core/agreement.js';
 import type { Agreement, AgreementPerspective } from '../core/model.js';
 import { perspectiveLabels } from '../core/agreement-view.js';
 import { mountAgreement } from './view.js';
@@ -126,8 +126,8 @@ export function mountAgreementEditor(root: HTMLElement): void {
     requestedPerspective?: AgreementPerspective,
     restored?: AgreementViewState | null,
   ): void {
-    const errors = agreementDiagnostics(next);
-    if (errors.length) throw new Error(errors[0].message);
+    // 再び開ける大きさを確かめてから履歴と図を置き換える。
+    writeAgreementDraft(next);
     history.push({ agreement, viewState: dispose?.getState() });
     agreement = next;
     revision++;
@@ -245,7 +245,8 @@ export function mountAgreementEditor(root: HTMLElement): void {
     if (!file) return;
     const started = revision;
     try {
-      if (file.size > 2_000_000) throw new Error('設計ファイルは 2 MB 以下にしてください。');
+      if (file.size > agreementDraftMaxBytes)
+        throw new Error('設計ファイルは 2 MB 以下にしてください。');
       const next = readAgreementDraft(await file.text());
       if (started !== revision)
         throw new Error('読み込み中に設計が変わりました。もう一度ファイルを選んでください。');

@@ -6,10 +6,34 @@ import {
   readAgreementDraft,
   remainingAgreementFacts,
   writeAgreementDraft,
+  agreementDraftMaxBytes,
 } from '../src/core/agreement-editor.js';
 import { agreementDiagnostics } from '../src/core/agreement.js';
 import { parseDSL } from '../src/core/parser.js';
 import { readFileSync } from 'node:fs';
+
+test('保存するUTF-8の大きさで上限を検証し、境界のファイルは再読込できる', () => {
+  const agreement = addAgreementStep(emptyAgreement(), {
+    source: 'API',
+    target: '記録',
+    action: '保存する',
+    perspective: 'process',
+    intent: 'allow',
+    tentative: true,
+  });
+  const note = { key: 'notes', state: 'confirmed' as const, value: '' };
+  agreement.components[0].facts.push(note);
+  const overhead = Buffer.byteLength(writeAgreementDraft(agreement));
+  note.value = 'あ'.repeat(Math.floor((agreementDraftMaxBytes - overhead) / 3));
+  const content = writeAgreementDraft(agreement);
+  assert(Buffer.byteLength(content) <= agreementDraftMaxBytes);
+  assert.deepEqual(readAgreementDraft(content), agreement);
+  note.value += 'あ';
+  assert.throws(() => writeAgreementDraft(agreement), /2 MB 以下/);
+  const compact = JSON.stringify({ format: 'omnodi-agreement-1', agreement });
+  assert(Buffer.byteLength(compact) < agreementDraftMaxBytes);
+  assert.throws(() => readAgreementDraft(compact), /2 MB 以下/);
+});
 
 test('白紙から分岐と戻りを記述順に保存し、同じ役割を共有する', () => {
   let agreement = emptyAgreement();

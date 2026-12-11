@@ -59,7 +59,7 @@
 #flow-form button {
   justify-self: start;
   background: var(--accent);
-  color: white;
+  color: var(--paper);
 }
 #flow-editor input {
   font: inherit;

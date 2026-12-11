@@ -6,9 +6,78 @@ import {
   emptyAgreement,
   readAgreementDraft,
   writeAgreementDraft,
+  agreementDraftMaxBytes,
 } from '../../src/core/agreement-editor.js';
 
 const offline = new URL('../../artifacts/agreement/editor.html', import.meta.url).href;
+
+test('上限近くの設計を再び開けない大きさへ編集せず、保存した内容を復元できる', async ({ page }) => {
+  const agreement = addAgreementStep(emptyAgreement(), {
+    source: 'API',
+    target: '記録',
+    action: '保存する',
+    perspective: 'process',
+    intent: 'allow',
+    tentative: true,
+  });
+  const note = { key: 'notes', state: 'confirmed' as const, value: '' };
+  agreement.components[0].facts.push(note);
+  const overhead = Buffer.byteLength(writeAgreementDraft(agreement));
+  note.value = 'x'.repeat(agreementDraftMaxBytes - overhead - 10);
+  await page.goto(offline);
+  await page.locator('#open').setInputFiles({
+    name: 'near-limit.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(writeAgreementDraft(agreement)),
+  });
+  await expect(page.locator('.step-list li')).toHaveCount(1);
+  await page.getByText('書いた流れと部品を見直す', { exact: true }).click();
+  await page.getByLabel('APIの区画名', { exact: true }).fill('新しい区画名'.repeat(10));
+  await page.getByLabel('APIの区画の状態', { exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('2 MB 以下');
+  await expect(page.getByLabel('APIの区画名', { exact: true })).toHaveValue('検討中の区画');
+  const downloadEvent = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'ファイルに保存' }).click();
+  const download = await downloadEvent;
+  const saved = await readFile((await download.path())!, 'utf8');
+  expect(Buffer.byteLength(saved)).toBeLessThanOrEqual(agreementDraftMaxBytes);
+  expect(readAgreementDraft(saved)).toEqual(agreement);
+  await page.getByRole('button', { name: '変更を取り消す' }).click();
+  await expect(page.getByText('まずは、ひとつの流れから。')).toBeVisible();
+});
+
+test('追加ボタンは明色と暗色のどちらでも文字のコントラストを保つ', async ({ page }) => {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto(offline);
+    const colors = await page
+      .getByRole('button', { name: '流れを追加', exact: true })
+      .evaluate((button) => {
+        const style = getComputedStyle(button);
+        return [style.color, style.backgroundColor];
+      });
+    const luminance = (color: string) => {
+      const channels = color
+        .match(/\d+/g)!
+        .slice(0, 3)
+        .map(Number)
+        .map((value) => {
+          const channel = value / 255;
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        });
+      return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+    };
+    const [a, b] = colors.map(luminance);
+    expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(4.5);
+    if (colorScheme === 'dark') {
+      await add(page, rows[0]);
+      await page.screenshot({
+        path: 'artifacts/agreement/screenshots/editor-dark.png',
+        fullPage: true,
+      });
+    }
+  }
+});
 const rows = [
   ['利用者', '受付 API', '申し込む'],
   ['受付 API', '記録', '保存する'],
