@@ -319,11 +319,15 @@ export function addBoardNode(
     const vpc = draft.diagram.resources.find((r) => r.type === 'vpc')!;
     const region = draft.diagram.resources.find((r) => r.type === 'region')!;
     const id = nextId(draft, kind);
+    let ordinal = boardNodes(draft).filter((n) => n.kind === kind).length + 1;
+    let label = ordinal === 1 ? boardKinds[kind].label : `${boardKinds[kind].label} ${ordinal}`;
+    while (boardNodes(draft).some((n) => n.label === label))
+      label = `${boardKinds[kind].label} ${++ordinal}`;
     draft.diagram.resources.push(
       resource(
         id,
         boardKinds[kind].type,
-        boardKinds[kind].label,
+        label,
         zone === 'external' ? undefined : zone === 'service' ? region.id : vpc.id,
       ),
     );

@@ -163,7 +163,7 @@ test('同じマスの部品を重ねず、複数 AZ の部品も複製しない'
   const a = layout.boxes.get('ecs1')!,
     c = layout.boxes.get('ecs2')!;
   assert.ok(a.y + a.height < c.y);
-  assert.equal(layout.boxes.get('alb1')!.width, 544);
+  assert.ok(layout.boxes.get('alb1')!.width > a.width * 2);
   for (const path of layout.paths)
     for (let i = 1; i < path.points.length; i++) {
       const [x, y] = path.points[i],
@@ -199,7 +199,7 @@ test('つなげない変更・上限超過の追加は入力元の図を保っ�
     /40 文字/,
   );
   let large = emptyAWSBoard();
-  for (let i = 0; i < 90; i++) large = addBoardNode(large, 'ecs', 'application', 'a');
+  for (let i = 0; i < 130; i++) large = addBoardNode(large, 'ecs', 'application', 'a');
   assert.throws(() => layoutAWSBoard(large), /高さ/);
   assert.equal(writeAWSBoard(b), before);
 });
@@ -296,13 +296,13 @@ test('密な経路の余白不足を理由として拒否し、入力の図は�
   assert.throws(() => layoutAWSBoard(b), /余白がありません/);
   assert.equal(writeAWSBoard(b), before);
 });
-test('接続口が足りない追加を描画前に断る', () => {
+test('別の接続口を使って 6 本の分岐を描ける', () => {
   let b = addBoardNode(emptyAWSBoard(), 'ecs', 'application', 'a');
   for (let i = 0; i < 6; i++) b = addBoardNode(b, 's3', 'service', 'both');
   for (let i = 0; i < 5; i++) b = connectBoardNodes(b, 'ecs1', `s3${i + 1}`);
   layoutAWSBoard(b);
   const six = connectBoardNodes(b, 'ecs1', 's36');
-  assert.throws(() => layoutAWSBoard(six), /接続口/);
+  assert.equal(layoutAWSBoard(six).paths.length, 6);
 });
 
 test('大量の祖先参照を検証する前に、AWS 読み込みの宣言数上限で拒否する', () => {
@@ -327,5 +327,5 @@ test('外部と S3 も、SG がある読み込みデータで名前と印の高�
     d.diagram.resources.find((r) => r.id === 's31')!.label = 'Archive01';
   });
   b = toggleBoardGroup(b, 's31', 'sg1');
-  assert.ok(layoutAWSBoard(b).boxes.get('s31')!.height >= 86);
+  assert.ok(layoutAWSBoard(b).boxes.get('s31')!.height >= 64);
 });

@@ -259,7 +259,7 @@ test('読めない用途・複数 VPC で現在の図と履歴を保持し、理
   await page.getByRole('button', { name: '変更を取り消す', exact: true }).click();
   await expect(page.locator('.board-node')).toHaveCount(0);
 });
-test('変更のない操作で履歴を増やさず、接続口不足の変更で図と履歴を保持する', async ({ page }) => {
+test('変更のない操作で履歴を増やさず、別の接続口で追加した線を取り消せる', async ({ page }) => {
   await page.goto(offline);
   await place(page, 'ECS', 'アプリ・AZ aに置く');
   await page.getByRole('button', { name: 'Well-Architected', exact: true }).click();
@@ -278,10 +278,11 @@ test('変更のない操作で履歴を増やさず、接続口不足の変更�
   await select(page, 'ecs1');
   await page.getByRole('button', { name: 'つなぐ', exact: true }).click();
   await page.locator('[data-action="node:s36"]').click();
-  await expect(page.getByRole('alert')).toContainText('接続口がいっぱい');
-  await expect(page.locator('.board-edge')).toHaveCount(5);
+  await expect(page.getByRole('alert')).toBeEmpty();
+  await expect(page.locator('.board-edge')).toHaveCount(6);
   await page.getByRole('button', { name: '変更を取り消す', exact: true }).click();
-  await expect(page.locator('.board-node')).toHaveCount(0);
+  await expect(page.locator('.board-edge')).toHaveCount(5);
+  await expect(page.locator('.board-node')).toHaveCount(7);
 });
 test('ファイル読み込み中の編集を古いファイルで上書きしない', async ({ page }) => {
   await page.goto(offline);
@@ -372,8 +373,8 @@ test('拒否した SG のチェックを戻し、再描画でも書きかけの�
 test('高さに収まらない行への移動を拒否し、用途の選択欄も元に戻す', async ({ page }) => {
   let b = emptyAWSBoard();
   b.mode = 'free';
-  for (let i = 0; i < 160; i++)
-    b = addBoardNode(b, 'ecs', i < 80 ? 'public' : 'application', i % 2 ? 'c' : 'a');
+  for (let i = 0; i < 196; i++)
+    b = addBoardNode(b, 'ecs', i < 100 ? 'public' : 'application', i % 2 ? 'c' : 'a');
   b = moveBoardNode(b, 'ecs1', 'application', 'a');
   await page.goto(offline);
   await page.locator('#board-open').setInputFiles({
@@ -389,7 +390,7 @@ test('高さに収まらない行への移動を拒否し、用途の選択欄�
   await expect(page.getByRole('combobox', { name: 'サブネットの用途', exact: true })).toHaveValue(
     'public',
   );
-  await expect(page.locator('.board-node')).toHaveCount(160);
+  await expect(page.locator('.board-node')).toHaveCount(196);
 });
 
 test('連続してファイルを選ぶと、完了順にかかわらず最後に選んだ設計を開く', async ({ page }) => {
