@@ -166,7 +166,7 @@ marker path {
   text-anchor: middle;
 }
 .edge .provisional {
-  text-anchor: start;
+  text-anchor: middle;
   font-weight: 600;
 }
 .tentative rect,
@@ -192,7 +192,7 @@ marker path {
   stroke: var(--paper);
   stroke-width: 4px;
 }
-.stop-status.active {
+.edge.blocked.active .stop-status {
   fill: var(--danger);
 }
 .edge.active path {

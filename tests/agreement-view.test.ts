@@ -38,6 +38,113 @@ test('観点の部品は端点と共通部品だけで、同じ入力は同じ�
   }
 });
 
+test('初出の分岐先は次の列に縦積みし、隣へは右辺から左辺へ直接結ぶ', () => {
+  const map = layoutAgreement(agreement, chapter, 'process');
+  const node = (id: string) => map.nodes.find((n) => n.component.id === id)!;
+  assert.equal(node('database').x, node('files').x);
+  assert.notEqual(node('database').y, node('files').y);
+  assert.ok(node('files').x > node('api').x);
+  for (const [i, step] of map.steps.slice(0, 4).entries()) {
+    const line = routeAgreement(map, step, i);
+    assert.equal(line.points.length, 2);
+    assert.equal(line.points[0].x, node(step.source).x + node(step.source).width);
+    assert.equal(line.endX, node(step.target).x);
+    assert.deepEqual(line, routeAgreement(layoutAgreement(agreement, chapter, 'process'), step, i));
+  }
+});
+
+test('仮の部品が 12 個ある大きな分岐も、次の列へ直接つなぐ', () => {
+  const data = structuredClone(agreement);
+  data.components = Array.from({ length: 12 }, (_, i) => ({
+    id: `c${i}`,
+    label: `部品 ${i + 1}`,
+    role: 'API',
+    facts: [{ key: 'product', state: 'tentative', value: '架空の候補' }],
+  }));
+  const c = data.flows[0].chapters[0];
+  c.components = data.components.map((component) => component.id);
+  c.steps = data.components.slice(1).map((component, i) => ({
+    ...c.steps[0],
+    id: `s${i}`,
+    source: 'c0',
+    target: component.id,
+    perspective: 'process',
+  }));
+  const map = layoutAgreement(data, c, 'process');
+  for (const [i, step] of map.steps.entries())
+    assert.equal(routeAgreement(map, step, i).points.length, 2);
+});
+
+test('12 部品の往復する分岐でも、接続点が部品の枠から外れない', () => {
+  const data = structuredClone(agreement);
+  data.components = Array.from({ length: 12 }, (_, i) => ({
+    id: `c${i}`,
+    label: `部品 ${i + 1}`,
+    role: 'API',
+    facts: [],
+  }));
+  const c = data.flows[0].chapters[0];
+  c.components = data.components.map((component) => component.id);
+  const forward = data.components.slice(1).map((component, i) => ({
+    ...c.steps[0],
+    id: `s${i}`,
+    source: 'c0',
+    target: component.id,
+    perspective: 'process' as const,
+  }));
+  c.steps = [
+    ...forward,
+    ...forward.map((s, i) => ({ ...s, id: `return${i}`, source: s.target, target: s.source })),
+  ];
+  for (const compact of [false, true]) {
+    const map = layoutAgreement(data, c, 'process', compact);
+    for (const [i, step] of map.steps.entries()) {
+      const line = routeAgreement(map, step, i);
+      for (const [point, id] of [
+        [line.points[0], step.source],
+        [line.points.at(-1)!, step.target],
+      ] as const) {
+        const node = map.nodes.find((n) => n.component.id === id)!;
+        assert.ok(
+          point.x >= node.x &&
+            point.x <= node.x + node.width &&
+            point.y >= node.y &&
+            point.y <= node.y + node.height,
+        );
+      }
+    }
+  }
+});
+
+test('区画は縦長の列になり、区画内の往復を部品の側面で結ぶ', () => {
+  const map = layoutAgreement(agreement, chapter, 'network');
+  for (const group of map.groups) {
+    assert.equal(group.y, 16);
+    assert.equal(group.height, map.height - 32);
+    const members = map.nodes.filter((n) => n.group === group.id);
+    assert.equal(new Set(members.map((n) => n.x)).size, 1);
+  }
+  for (const index of [2, 3])
+    assert.equal(routeAgreement(map, map.steps[index], index).points.length, 2);
+});
+
+test('同じ区画間の行きと戻りは別の高さで、両方の番号を保つ', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  c.components = ['customer', 'entry'];
+  c.steps = [
+    { ...c.steps[0], perspective: 'network', source: 'customer', target: 'entry' },
+    { ...c.steps[0], id: 'return', perspective: 'network', source: 'entry', target: 'customer' },
+  ];
+  const map = layoutAgreement(data, c, 'network');
+  const forward = routeAgreement(map, map.steps[0], 0),
+    backward = routeAgreement(map, map.steps[1], 1);
+  assert.equal(forward.points.length, 2);
+  assert.equal(backward.points.length, 2);
+  assert.notEqual(forward.points[0].y, backward.endY);
+  assert.notEqual(forward.endY, backward.points[0].y);
+});
+
 test('信頼は役割から推測せず、仮と不明な信頼を区別する', () => {
   const data: Agreement = structuredClone(agreement);
   data.components.find((c) => c.id === 'customer')!.facts = [];
@@ -143,14 +250,7 @@ test('375px 用の停止線も送り手の区画内に収まり、隣の信頼�
   const source = map.nodes.find((n) => n.component.id === step.source)!;
   const group = map.groups.find((g) => g.id === source.group)!;
   assert.equal(line.boundary, true);
-  const parts = line.d.match(/[MVH][^MVH]+/g)!;
-  let x = 0,
-    y = 0;
-  for (const part of parts) {
-    const values = part.slice(1).trim().split(/\s+/).map(Number);
-    if (part[0] === 'M') [x, y] = values;
-    else if (part[0] === 'V') y = values[0];
-    else x = values[0];
+  for (const { x, y } of line.points) {
     assert.ok(x >= group.x && x <= group.x + group.width);
     assert.ok(y >= group.y && y <= group.y + group.height);
   }
@@ -209,6 +309,17 @@ test('同じ区画と区画なしでは停止する境界を作らず、自己�
   assert.ok(route.d.includes(`M ${node.x + node.width} ${node.y + node.height / 2}`));
 });
 
+test('375px の自己参照も別の高さから部品へ戻る輪になる', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  c.steps = [{ ...c.steps[0], target: c.steps[0].source }];
+  const map = layoutAgreement(data, c, 'process', true),
+    line = routeAgreement(map, map.steps[0], 0);
+  const node = map.nodes.find((n) => n.component.id === map.steps[0].source)!;
+  assert.notEqual(line.points[0].y, line.endY);
+  assert.ok(line.points.some((point) => point.x < node.x));
+});
+
 test('結合文字を途中で切らず、長い名前に部品と区画の高さを合わせる', () => {
   assert.deepEqual(agreementTextLines('👩‍💻が', 1), ['👩‍💻', 'が']);
   const data = structuredClone(agreement);
@@ -241,7 +352,7 @@ test('4 本以上の分岐や段をまたぐ線を別の通路と接続点にす
   const routes = map.steps.map((s, i) => routeAgreement(map, s, i));
   assert.equal(new Set(routes.map((r) => r.d)).size, routes.length);
   assert.equal(new Set(routes.map((r) => r.y)).size, routes.length);
-  assert.equal(new Set(routes.map((r) => r.d.split(' V ')[0])).size, routes.length);
+  assert.equal(new Set(routes.map((r) => JSON.stringify(r.points[0]))).size, routes.length);
 });
 
 test('認証の区分・受け手が未定・区画名が同じなら境界と断定しない', () => {

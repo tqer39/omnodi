@@ -10,6 +10,7 @@ import {
   trustLabel,
   agreementLineKey,
   agreementTextLines,
+  agreementStepLabel,
 } from '../core/agreement-view.js';
 
 const escape = (text: string): string =>
@@ -18,28 +19,24 @@ const escape = (text: string): string =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
 const wrap = agreementTextLines;
-const svgText = (text: string, x: number, y: number, size: number, className = ''): string =>
-  `<text class="${className}" x="${x}" y="${y}">${wrap(text, size)
-    .map((line, i) => `<tspan x="${x}" dy="${i ? 19 : 0}">${escape(line)}</tspan>`)
+const svgText = (
+  text: string,
+  x: number,
+  y: number,
+  size: number,
+  className = '',
+  fontSize?: number,
+): string =>
+  `<text class="${className}" x="${x}" y="${y}" ${fontSize ? `style="font-size:${fontSize}px"` : ''}>${wrap(
+    text,
+    size,
+  )
+    .map(
+      (line, i) =>
+        `<tspan x="${x}" dy="${i ? (fontSize ? fontSize + 5 : 19) : 0}">${escape(line)}</tspan>`,
+    )
     .join('')}</text>`;
 const factLabel = (key: string): string => (Object.hasOwn(factLabels, key) ? factLabels[key] : key);
-const stopLabelPoint = (line: ReturnType<typeof routeAgreement>) => ({
-  x: line.endX + (line.boundarySide === 'left' ? 14 : -26),
-  y: line.endY + 11,
-});
-const stepNumberLabel = (indexes: number[]): string => {
-  const first = indexes[0],
-    numbers = indexes.map((i) => i + 1),
-    all = numbers.join('・');
-  return indexes.length === 1
-    ? String(first + 1)
-    : indexes.every((i, k) => i === first + k)
-      ? `${first + 1}–${numbers.at(-1)}`
-      : all.length <= 13
-        ? all
-        : `${first + 1} ほか${indexes.length - 1}件`;
-};
-
 /** DOM とイベントをこの入口に閉じ、既存のビューアーを変更しない。 */
 export function mountAgreement(
   root: HTMLElement,
@@ -90,7 +87,6 @@ export function mountAgreement(
   const currentChapter = () => chapters[chapterIndex]?.chapter;
   let cachedKey = '';
   let cachedMap: ReturnType<typeof layoutAgreement> | undefined;
-  const stopTextPositions = new Map<string, { x: number; y: number }>();
   const map = () => {
     const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}`;
     if (!cachedMap || cachedKey !== key) {
@@ -209,7 +205,7 @@ export function mountAgreement(
           `${i + 1}. ${agreement.components.find((c) => c.id === s.source)?.label}から${agreement.components.find((c) => c.id === s.target)?.label}へ、${s.action}。${s.description}`,
       )
       .join(' ');
-    let content = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">${escape(description || 'この観点のステップはありません。')}</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
+    let content = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">${escape(description || 'この観点のステップはありません。')}</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
     content += layout.groups
       .map(
         (g) =>
@@ -217,54 +213,26 @@ export function mountAgreement(
       )
       .join('');
     const bundles = new Map<string, { s: (typeof layout.steps)[number]; indexes: number[] }>();
-    const stopTexts: string[] = [];
     layout.steps.forEach((s, i) => {
       const key = agreementLineKey(s);
       const bundle = bundles.get(key) ?? { s, indexes: [] };
       bundle.indexes.push(i);
       bundles.set(key, bundle);
     });
-    const badgePositions = new Map<string, { x: number; y: number }>();
-    const occupied: { left: number; right: number; top: number; bottom: number }[] = [];
-    const stopPositions = [...bundles.values()]
-      .filter((b) => b.s.intent === 'block')
-      .map((b) => routeAgreement(layout, b.s, b.indexes[0]));
-    for (const { s, indexes } of bundles.values()) {
-      const line = routeAgreement(layout, s, indexes[0]);
-      if (line.boundary) {
-        badgePositions.set(agreementLineKey(s), { x: line.x, y: line.y });
-        continue;
-      }
-      const [start, finish] = line.span!;
-      const halfWidth = Math.max(11, (stepNumberLabel(indexes).length * 8 + 10) / 2);
-      const extra = indexes.some((i) => tentative(layout.steps[i].facts)) ? 22 : 0;
-      const candidates = [0, -30, 30, -60, 60, -90, 90]
-        .map((delta) => line.x + delta)
-        .filter((x) => x >= Math.min(start, finish) + 12 && x <= Math.max(start, finish) - 12);
-      const x =
-        candidates.find(
-          (candidate) =>
-            occupied.every(
-              (p) =>
-                candidate + halfWidth + extra + 3 < p.left ||
-                candidate - halfWidth - 3 > p.right ||
-                line.y + 14 < p.top ||
-                line.y - 14 > p.bottom,
-            ) &&
-            stopPositions.every(
-              (p) =>
-                Math.abs(p.endY - line.y) >= 24 ||
-                candidate + halfWidth + extra < p.endX - 11 ||
-                candidate - halfWidth > p.endX + 11,
-            ),
-        ) ?? line.x;
-      badgePositions.set(agreementLineKey(s), { x, y: line.y });
-      occupied.push({
-        left: x - halfWidth,
-        right: x + halfWidth + extra,
-        top: line.y - 11,
-        bottom: line.y + 11,
-      });
+    try {
+      for (const { s, indexes } of bundles.values()) routeAgreement(layout, s, indexes[0]);
+    } catch {
+      stop();
+      svg.innerHTML = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">線と番号が重ならない配置を作れませんでした。</desc>`;
+      el('h2').textContent = '図を配置できませんでした';
+      el('#explanation').textContent =
+        '線と番号が重ならない配置を作れませんでした。章または観点を切り替えてください。';
+      el('#current-facts').textContent = '';
+      el('#progress').textContent = `0 / ${layout.steps.length}`;
+      for (const id of ['previous', 'next', 'play'])
+        el<HTMLButtonElement>(`#${id}`).disabled = true;
+      el('.details').textContent = '';
+      return;
     }
     content += [...bundles.values()]
       .sort(
@@ -274,24 +242,20 @@ export function mountAgreement(
       .map(({ s, indexes }) => {
         const i = indexes[0];
         const line = routeAgreement(layout, s, i);
-        line.x = badgePositions.get(agreementLineKey(s))!.x;
         const hidden = build && (position === 0 || i >= position);
         const active = indexes.includes(position - 1);
-        const status = indexes.some((j) => tentative(layout.steps[j].facts)) ? 'tentative' : '';
+        const status = (
+          active ? tentative(step.facts) : indexes.some((j) => tentative(layout.steps[j].facts))
+        )
+          ? 'tentative'
+          : '';
         const numbers = indexes.map((j) => j + 1);
         const all = numbers.join('・');
-        const overviewLabel = stepNumberLabel(indexes);
+        const overviewLabel = agreementStepLabel(indexes);
         const label = active ? String(position) : overviewLabel;
         const badgeWidth = Math.max(22, overviewLabel.length * 8 + 10);
-        const badge = line.boundary
-          ? status
-            ? (stopTexts.push(
-                `<text class="stop-status ${active ? 'active' : ''}" data-label-key="${escape(`${cachedKey}:${agreementLineKey(s)}`)}" x="${stopLabelPoint(line).x}" y="${stopLabelPoint(line).y}" ${hidden ? 'visibility="hidden"' : ''}>仮</text>`,
-              ),
-              '')
-            : ''
-          : `<rect class="step-badge" x="${line.x - badgeWidth / 2}" y="${line.y - 11}" width="${badgeWidth}" height="22" rx="11"/><text x="${line.x}" y="${line.y + 4}">${label}</text>${status ? `<text class="provisional" x="${line.x + badgeWidth / 2 + 5}" y="${line.y + 4}">仮</text>` : ''}`;
-        return `<g class="edge ${status} ${s.intent === 'block' ? 'blocked' : ''} ${active ? 'active' : ''}" data-step="${escape(s.id)}" ${hidden ? 'visibility="hidden"' : ''}><title>ステップ ${all}${status ? '、仮の情報あり' : ''}</title><path d="${line.d}" ${s.intent === 'block' ? '' : 'marker-end="url(#arrow)"'}/>${s.intent === 'block' ? `<path class="stop-mark" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}${badge}</g>`;
+        const badge = `<rect class="step-badge" x="${line.x - badgeWidth / 2}" y="${line.y - 11}" width="${badgeWidth}" height="22" rx="11"/><text x="${line.x}" y="${line.y + 4}">${label}</text>${status ? `<text class="provisional ${line.boundary ? 'stop-status' : ''}" x="${line.x}" y="${line.y + 27}">仮</text>` : ''}`;
+        return `<g class="edge ${status} ${s.intent === 'block' ? 'blocked' : ''} ${active ? 'active' : ''}" data-step="${escape(s.id)}" data-source="${escape(s.source)}" data-target="${escape(s.target)}" ${hidden ? 'visibility="hidden"' : ''}><title>ステップ ${all}${status ? '、仮の情報あり' : ''}</title><path d="${line.d}" ${s.intent === 'block' ? '' : 'marker-end="url(#arrow)"'}/>${s.intent === 'block' ? `<path class="stop-mark" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}${badge}</g>`;
       })
       .join('');
     content += layout.groups
@@ -304,61 +268,15 @@ export function mountAgreement(
       .map((n) => {
         const c = n.component;
         const provisional = tentative(c.facts);
-        const labelLines = wrap(c.label, Math.max(4, Math.floor((n.width - 16) / 17)));
-        const labelY = n.y + (n.height - labelLines.length * 19) / 2 + 15;
-        return `<g class="node ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${svgText(c.label, n.x + n.width / 2, labelY, Math.max(4, Math.floor((n.width - 16) / 17)), 'node-label')}${provisional ? `<text class="node-badge" x="${n.x + n.width - 12}" y="${n.y - 6}">仮</text>` : ''}</g>`;
+        const labelChars = Math.max(2, Math.floor((n.width - 16) / n.fontSize));
+        const labelLines = wrap(c.label, labelChars);
+        const labelY = n.y + (n.height - labelLines.length * (n.fontSize + 5)) / 2 + n.fontSize;
+        return `<g class="node ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${provisional ? `<text class="node-badge" x="${n.badgeSide === 'left' ? n.x - 8 : n.x + n.width + (n.badgeSide === 'right' ? 20 : -12)}" y="${n.y - 6}">仮</text>` : ''}</g>`;
       })
       .join('');
-    content += stopTexts.join('') + '</g>';
+    content += '</g>';
     svg.innerHTML = content;
     svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
-    // 実フォントの寸法で仮の注記を避け、線は文字の背後に通す。
-    const boxes = [
-      ...svg.querySelectorAll<SVGGraphicsElement>(
-        '.node,.region-label,.step-badge,.provisional,.stop-mark',
-      ),
-    ].map((e) => e.getBBox());
-    for (const label of svg.querySelectorAll<SVGTextElement>('.stop-status')) {
-      const key = label.dataset.labelKey!;
-      const cached = stopTextPositions.get(key);
-      if (cached) {
-        label.setAttribute('x', String(cached.x));
-        label.setAttribute('y', String(cached.y));
-        continue;
-      }
-      const box = label.getBBox(),
-        originX = Number(label.getAttribute('x')),
-        originY = Number(label.getAttribute('y'));
-      let placed = false;
-      for (let radius = 0; radius <= 160 && !placed; radius += 8) {
-        for (let dx = -radius; dx <= radius && !placed; dx += 8)
-          for (const dy of [radius - Math.abs(dx), -radius + Math.abs(dx)]) {
-            const x = box.x + dx,
-              y = box.y + dy;
-            if (
-              x < 2 ||
-              y < 2 ||
-              x + box.width > layout.width - 2 ||
-              y + box.height > layout.height - 2 ||
-              boxes.some(
-                (b) =>
-                  x < b.x + b.width + 3 &&
-                  x + box.width > b.x - 3 &&
-                  y < b.y + b.height + 3 &&
-                  y + box.height > b.y - 3,
-              )
-            )
-              continue;
-            const position = { x: originX + dx, y: originY + dy };
-            stopTextPositions.set(key, position);
-            label.setAttribute('x', String(position.x));
-            label.setAttribute('y', String(position.y));
-            boxes.push(new DOMRect(x, y, box.width, box.height));
-            placed = true;
-            break;
-          }
-      }
-    }
     root.classList.toggle('free', free);
     el('h2').textContent = step
       ? `${position}. ${layout.nodes.find((n) => n.component.id === step.source)?.component.label} → ${layout.nodes.find((n) => n.component.id === step.target)?.component.label}：${step.action}${tentative(step.facts) ? '（仮）' : ''}`
@@ -370,7 +288,9 @@ export function mountAgreement(
       : !layout.steps.length
         ? 'この章には、この観点のステップがありません。'
         : perspective === 'process'
-          ? '左から右へ、段があるときは上段から順に読みます。番号は処理の順番です。'
+          ? layout.width < 700
+            ? '上から下へ、番号の順に読みます。'
+            : '番号は処理の順番です。隣の列へ進み、分岐先は縦に並びます。'
           : '番号の順に説明します。線は設計上の意図で、通信成立や実効権限を示しません。';
     el('#progress').textContent = `${position} / ${layout.steps.length}`;
     el<HTMLButtonElement>('#previous').disabled = position === 0;

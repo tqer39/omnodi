@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { expectAgreementGeometry } from './agreement-geometry.js';
 import { mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -7,6 +8,7 @@ import type { Agreement } from '../../src/core/model.js';
 import { agreementPerspectives } from '../../src/core/model.js';
 
 const base = `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`;
+const offline = new URL('../../artifacts/agreement/order.html', import.meta.url).href;
 const shots = 'artifacts/agreement/screenshots';
 mkdirSync(shots, { recursive: true });
 const views = ['処理の流れ', 'ネットワーク', '認証', 'セキュリティ'];
@@ -16,7 +18,8 @@ for (const color of ['light', 'dark'] as const) {
     test.setTimeout(60000);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.emulateMedia({ colorScheme: color });
-    await page.goto(`${base}/agreement.html`);
+    // 撮影中の別テストの HTML 生成で Vite が再読み込みしないよう、完成した成果物を使う。
+    await page.goto(offline);
     for (const [viewIndex, view] of views.entries()) {
       for (const presentation of ['地図のまま', '描き足し']) {
         await page.getByRole('button', { name: presentation, exact: true }).click();
@@ -38,6 +41,7 @@ for (const color of ['light', 'dark'] as const) {
                 ),
             ).toEqual(coordinates);
             await expect(page.locator('#tentative-count')).toContainText('仮の情報：残り');
+            await expectAgreementGeometry(page);
             await page.screenshot({
               path: `${shots}/${color}-${viewIndex}-${detail === 'やさしく' ? 'simple' : 'full'}-${presentation === '描き足し' ? 'build-' : ''}${step}.png`,
               fullPage: true,
@@ -119,6 +123,7 @@ test('375px・ダーク・視差効果を減らす設定でも操作できる', 
       );
     expect(font).toBeGreaterThanOrEqual(14);
     await expect(page.locator('.design-note')).toContainText('動きなし');
+    await expectAgreementGeometry(page);
     await page.screenshot({ path: `${shots}/mobile-${i}.png`, fullPage: true });
   }
 });
@@ -126,7 +131,7 @@ test('375px・ダーク・視差効果を減らす設定でも操作できる', 
 test('12 部品と戻り線・複数章・未知の値でも部品名と全体を維持する', async ({ page }) => {
   const components = Array.from({ length: 12 }, (_, i) => ({
     id: `c${i}`,
-    label: `部品 ${i + 1}`,
+    label: i === 0 ? 'WWW' : `部品 ${i + 1}`,
     role: 'API',
     facts: [],
   }));
@@ -230,7 +235,24 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
       expect(metric.right).toBeLessThanOrEqual(1280);
       expect(metric.bottom).toBeLessThanOrEqual(720);
     }
+    await expectAgreementGeometry(page);
     await page.screenshot({ path: `${shots}/twelve-components-${views.indexOf(view)}.png` });
+    for (let step = 0; step < 12; step++) {
+      await page.getByRole('button', { name: '次のステップ' }).click();
+      await expectAgreementGeometry(page);
+    }
+    await page.screenshot({ path: `${shots}/twelve-playing-${views.indexOf(view)}.png` });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expectAgreementGeometry(page);
+    for (let step = 0; step < 12; step++) {
+      await page.getByRole('button', { name: '前のステップ' }).click();
+      await expectAgreementGeometry(page);
+    }
+    await page.screenshot({
+      path: `${shots}/twelve-mobile-${views.indexOf(view)}.png`,
+      fullPage: true,
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
   }
   await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
   await page.getByRole('combobox', { name: '章' }).selectOption('1');
@@ -247,6 +269,279 @@ test('単一 HTML は外部通信を試みず、file URL でも再生できる',
   await page.getByRole('button', { name: '次のステップ' }).click();
   await expect(page.locator('#progress')).toHaveText('1 / 5');
   expect(requests.filter((url) => !url.startsWith('file:'))).toEqual([]);
+});
+
+test('共有線の仮と確定は再生中のステップに合わせ、全体像には仮を残す', async ({ page }) => {
+  const data: Agreement = {
+    components: [
+      {
+        id: 'a',
+        label: '送り手',
+        role: 'API',
+        facts: [{ key: 'zone', state: 'tentative', value: '外部' }],
+      },
+      {
+        id: 'b',
+        label: '受け手',
+        role: 'API',
+        facts: [{ key: 'zone', state: 'confirmed', value: '内部' }],
+      },
+    ],
+    flows: [
+      {
+        id: 'flow',
+        label: '共有線',
+        chapters: [
+          {
+            id: 'chapter',
+            label: '章',
+            components: ['a', 'b'],
+            steps: [
+              {
+                id: 'confirmed',
+                source: 'a',
+                target: 'b',
+                perspective: 'network',
+                action: '確定した依頼',
+                description: '送り手が受け手に確定した依頼を送ります。',
+                intent: 'allow',
+                facts: [{ key: 'permission', state: 'confirmed', value: '設計上の許可' }],
+              },
+              {
+                id: 'tentative',
+                source: 'a',
+                target: 'b',
+                perspective: 'network',
+                action: '仮の依頼',
+                description: '送り手が受け手に仮の依頼を送ります。',
+                intent: 'allow',
+                facts: [{ key: 'permission', state: 'tentative', value: '許可済み' }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const html = execFileSync(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '-e',
+      `import {agreementHTML} from './scripts/build-agreement.mjs';process.stdout.write((await agreementHTML(${JSON.stringify(data)},'共有線の検証')).html);`,
+    ],
+    { encoding: 'utf8' },
+  );
+  await page.setContent(html);
+  await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+  await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+  await expect(page.locator('.edge')).toHaveCount(1);
+  await expect(page.locator('.edge')).toHaveClass(/tentative/);
+  await expect(page.locator('.edge .provisional')).toHaveText('仮');
+  await page.getByRole('button', { name: '次のステップ' }).click();
+  await expect(page.locator('.edge')).not.toHaveClass(/tentative/);
+  await expect(page.locator('.edge .provisional')).toHaveCount(0);
+  await expect(page.locator('.edge > text')).toHaveText('1');
+  await expect(page.locator('.caption')).not.toContainText('仮');
+  await expect(page.locator('[data-component="a"]')).toHaveClass(/tentative/);
+  await page.getByRole('button', { name: '次のステップ' }).click();
+  await expect(page.locator('.edge')).toHaveClass(/tentative/);
+  await expect(page.locator('.edge .provisional')).toHaveText('仮');
+  await expect(page.locator('.caption')).toContainText('許可が必要（仮）');
+  await expectAgreementGeometry(page);
+  await page.screenshot({ path: `${shots}/mixed-shared-line-tentative.png`, fullPage: true });
+  await page.getByRole('button', { name: '前のステップ' }).click();
+  await page.screenshot({ path: `${shots}/mixed-shared-line-confirmed.png`, fullPage: true });
+  await page.getByRole('button', { name: '前のステップ' }).click();
+  await expect(page.locator('.edge')).toHaveClass(/tentative/);
+});
+
+test('12 部品の分岐・往復・停止が密な図でも番号と仮を重ねない', async ({ page }) => {
+  const data: Agreement = {
+    components: Array.from({ length: 12 }, (_, i) => ({
+      id: `c${i}`,
+      label: `部品 ${i + 1}`,
+      role: 'API',
+      facts: [
+        { key: 'zone', state: 'confirmed', value: `区画 ${Math.floor(i / 3) + 1}` },
+        {
+          key: 'trustLevel',
+          state: 'confirmed',
+          value: ['external', 'public', 'internal', 'confidential'][Math.floor(i / 3)],
+        },
+      ],
+    })),
+    flows: [
+      {
+        id: 'f',
+        label: '密な図',
+        chapters: [
+          {
+            id: 'c',
+            label: '12 部品',
+            components: Array.from({ length: 12 }, (_, i) => `c${i}`),
+            steps: [],
+          },
+        ],
+      },
+    ],
+  };
+  const pairs = [
+    [0, 1],
+    [0, 2],
+    [0, 3],
+    [1, 4],
+    [2, 5],
+    [3, 6],
+    [4, 7],
+    [5, 8],
+    [6, 9],
+    [7, 10],
+    [8, 11],
+    [11, 0],
+    [4, 1],
+    [5, 2],
+    [0, 9],
+  ];
+  data.flows[0].chapters[0].steps = agreementPerspectives.flatMap((perspective) =>
+    pairs.map(([source, target], i) => ({
+      id: `${perspective}-${i}`,
+      source: `c${source}`,
+      target: `c${target}`,
+      perspective,
+      action: '依頼する',
+      description: `部品 ${source + 1} が部品 ${target + 1} に依頼します。`,
+      intent: i === 14 ? 'block' : 'allow',
+      facts: [
+        ...(i % 3 === 1
+          ? [{ key: 'permission', state: 'tentative' as const, value: '検討中' }]
+          : []),
+        ...(perspective === 'authentication'
+          ? [
+              {
+                key: 'authenticationKind',
+                state: 'confirmed' as const,
+                value: source < 6 && target < 6 ? 'identity' : 'system',
+              },
+            ]
+          : []),
+      ],
+    })),
+  );
+  const html = execFileSync(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '-e',
+      `import {agreementHTML} from './scripts/build-agreement.mjs';process.stdout.write((await agreementHTML(${JSON.stringify(data)},'密な 12 部品')).html);`,
+    ],
+    { encoding: 'utf8' },
+  );
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setContent(html);
+  for (const [i, view] of views.entries()) {
+    await page.getByRole('button', { name: view, exact: true }).click();
+    await expect(page.locator('.node')).toHaveCount(12);
+    await expectAgreementGeometry(page);
+    await page.screenshot({ path: `${shots}/dense-twelve-${i}.png`, fullPage: true });
+    for (const font of await page
+      .locator('.node-label')
+      .evaluateAll((labels) =>
+        labels.map(
+          (e) =>
+            parseFloat(getComputedStyle(e).fontSize) * (e as SVGGraphicsElement).getScreenCTM()!.a,
+        ),
+      ))
+      expect(font).toBeGreaterThanOrEqual(14);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expectAgreementGeometry(page);
+    await page.screenshot({ path: `${shots}/dense-mobile-${i}.png`, fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    for (let step = 0; step < 15; step++) {
+      await page.getByRole('button', { name: '次のステップ' }).click();
+      await expectAgreementGeometry(page);
+    }
+    await expectAgreementGeometry(page);
+  }
+});
+
+test('12 部品の大きな分岐と区画未定でも名前を 14px 以上で収める', async ({ page }) => {
+  test.setTimeout(60000);
+  const data: Agreement = {
+    components: Array.from({ length: 12 }, (_, i) => ({
+      id: `c${i}`,
+      label: `部品 ${i + 1}`,
+      role: 'API',
+      facts: [{ key: 'product', state: 'tentative', value: '架空の候補' }],
+    })),
+    flows: [
+      {
+        id: 'f',
+        label: '大きな分岐',
+        chapters: [
+          {
+            id: 'c',
+            label: '12 部品',
+            components: Array.from({ length: 12 }, (_, i) => `c${i}`),
+            steps: [],
+          },
+        ],
+      },
+    ],
+  };
+  data.flows[0].chapters[0].steps = agreementPerspectives.flatMap((perspective) =>
+    data.components.slice(1).map((component, i) => ({
+      id: `${perspective}-${i}`,
+      source: 'c0',
+      target: component.id,
+      perspective,
+      action: '依頼する',
+      description: `部品 1 が部品 ${i + 2} に依頼します。`,
+      intent: 'allow',
+      facts:
+        perspective === 'authentication'
+          ? [{ key: 'authenticationKind', state: 'confirmed', value: 'system' }]
+          : [],
+    })),
+  );
+  const html = execFileSync(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--input-type=module',
+      '-e',
+      `import {agreementHTML} from './scripts/build-agreement.mjs';process.stdout.write((await agreementHTML(${JSON.stringify(data)},'12 部品の大きな分岐')).html);`,
+    ],
+    { encoding: 'utf8' },
+  );
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setContent(html);
+  for (const [i, view] of views.entries()) {
+    await page.getByRole('button', { name: view, exact: true }).click();
+    await expect(page.locator('.node')).toHaveCount(12);
+    await expectAgreementGeometry(page);
+    for (const rect of await page.locator('.node rect').evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const r = node.getBoundingClientRect();
+        return { x: r.x, y: r.y, right: r.right, bottom: r.bottom };
+      }),
+    )) {
+      expect(rect.x).toBeGreaterThanOrEqual(0);
+      expect(rect.y).toBeGreaterThanOrEqual(0);
+      expect(rect.right).toBeLessThanOrEqual(1280);
+      expect(rect.bottom).toBeLessThanOrEqual(720);
+    }
+    await page.screenshot({ path: `${shots}/fanout-twelve-${i}.png` });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expectAgreementGeometry(page);
+    await page.screenshot({ path: `${shots}/fanout-mobile-${i}.png`, fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
 });
 
 test('繰り返し・自己参照・共通部品・未定の境界を保持し、HTML の記号を安全に表示する', async ({
