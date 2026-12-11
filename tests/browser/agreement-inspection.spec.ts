@@ -397,3 +397,167 @@ test('短い縦列の補助行と12部品の縮小境界でも名前14pxと枠�
     await page.screenshot({ path: `${shots}/inspect-boundary-${count}.png`, fullPage: true });
   }
 });
+
+test('処理の一覧は上下キーで一時表示し、確定と区別してTabで抜けられる', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(offline);
+  const rows = page.getByRole('listbox').getByRole('option');
+  await page.locator('.canvas').focus();
+  await page.keyboard.press('Tab');
+  await expect(rows.first()).toBeFocused();
+  await expect(rows.first()).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('End');
+  await expect(rows.last()).toBeFocused();
+  await expect(progress(page)).toHaveText('5 / 5');
+  await expect(rows.last().locator('.step-indicator')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: '次のステップ' })).toBeFocused();
+  await expect(progress(page)).toHaveText('0 / 5');
+  await page.keyboard.press('Shift+Tab');
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(rows.nth(1)).toBeFocused();
+  await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('Space');
+  await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: '前のステップ' })).toBeFocused();
+  await expect(progress(page)).toHaveText('2 / 5');
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('一区画の12部品は必要時だけ折り返し、12文字名と線と番号を読める', async ({ page }) => {
+  test.setTimeout(60000);
+  const names = [
+    '注文受付決済依頼処理基盤',
+    '商品在庫引当処理管理基盤',
+    '顧客情報照会処理管理基盤',
+    '請求金額計算処理管理基盤',
+    '注文情報保存処理管理基盤',
+    '支払結果確認処理管理基盤',
+    '発送通知配信処理管理基盤',
+    '返金要求受付処理管理基盤',
+    '購入履歴参照処理管理基盤',
+    '配送状況照会処理管理基盤',
+    '割引条件確認処理管理基盤',
+    '会員登録受付処理管理基盤',
+  ];
+  for (const name of names) expect([...name]).toHaveLength(12);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  for (const [longCount, returning] of [
+    [0, false],
+    [2, false],
+    [2, true],
+    [12, true],
+  ] as const) {
+    const components: Agreement['components'] = names.map((name, i) => ({
+      id: `z${i}`,
+      label: i < longCount ? name : `部品${i + 1}`,
+      role: '処理基盤',
+      product: 'PostgreSQL',
+      facts: [
+        {
+          key: 'zone',
+          state: 'confirmed',
+          value: longCount === 0 ? (i < 6 ? '前半区画' : '後半区画') : '共通区画',
+        },
+      ],
+    }));
+    const data: Agreement = {
+      components,
+      flows: [
+        {
+          id: 'f',
+          label: '一区画',
+          chapters: [
+            {
+              id: 'c',
+              label: '12部品',
+              components: components.map((c) => c.id),
+              steps: components.slice(0, returning ? 12 : 11).map((c, i) => ({
+                id: `s${i}`,
+                source: c.id,
+                target: components[(i + 1) % 12].id,
+                perspective: 'network',
+                intent: 'allow',
+                action: i === 11 ? '結果を返す' : '依頼する',
+                description: '処理基盤が次の処理基盤に依頼します。',
+                facts: [
+                  { key: 'protocol', state: 'confirmed', value: 'HTTP' },
+                  { key: 'port', state: 'confirmed', value: '8080' },
+                ],
+              })),
+            },
+          ],
+        },
+      ],
+    };
+    const bundle = await build({
+      stdin: {
+        contents: `import {mountAgreement} from './src/agreement/view.ts';mountAgreement(document.querySelector('main'),${JSON.stringify(data)},'一区画の12部品');`,
+        resolveDir: process.cwd(),
+        loader: 'ts',
+      },
+      bundle: true,
+      write: false,
+      format: 'iife',
+    });
+    await page.setContent(
+      `<html lang="ja"><style>${await readFile('src/agreement/style.css', 'utf8')}</style><body><main id="agreement-root"></main></body></html>`,
+    );
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+    const positions = await page
+      .locator('.node rect')
+      .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
+    expect(new Set(positions.map((p) => p[0])).size).toBe(2);
+    if (longCount === 0) {
+      await expect(page.locator('.region')).toHaveCount(2);
+      expect(new Set(positions.slice(0, 6).map((p) => p[0])).size).toBe(1);
+      expect(new Set(positions.slice(6).map((p) => p[0])).size).toBe(1);
+    } else await expect(page.locator('.region')).toHaveCount(1);
+    for (const color of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: color });
+      for (const detail of ['やさしく', 'くわしく']) {
+        await page.getByRole('button', { name: detail, exact: true }).click();
+        await expectAgreementGeometry(page);
+        if (longCount === 12) {
+          for (const [i, name] of names.entries()) {
+            await expect(page.locator('.node-label').nth(i)).toHaveText(name);
+            expect(
+              await page.locator('.node-label').nth(i).locator('tspan').count(),
+            ).toBeLessThanOrEqual(2);
+          }
+        }
+        await page.screenshot({
+          path: `${shots}/inspect-single-zone-${longCount}-${returning ? 'return' : 'chain'}-${color}-${detail === 'やさしく' ? 'simple' : 'full'}-overview.png`,
+        });
+        for (const step of color === 'light'
+          ? Array.from({ length: data.flows[0].chapters[0].steps.length }, (_, i) => i + 1)
+          : [1, 6, data.flows[0].chapters[0].steps.length]) {
+          await page
+            .locator('.step-list li')
+            .nth(step - 1)
+            .click();
+          await expectAgreementGeometry(page);
+          await expect(page.locator('.edge.active')).toHaveAttribute('data-source', `z${step - 1}`);
+          await expect(page.locator('.edge.active')).toHaveAttribute(
+            'data-target',
+            `z${step % 12}`,
+          );
+          await expect(page.locator('.edge.active .step-badge + text')).toHaveText(String(step));
+          expect(
+            await page
+              .locator('.node rect')
+              .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')])),
+          ).toEqual(positions);
+          if (step === 6 || step === (returning ? 12 : 11))
+            await page.screenshot({
+              path: `${shots}/inspect-single-zone-${longCount}-${returning ? 'return' : 'chain'}-${color}-${detail === 'やさしく' ? 'simple' : 'full'}-${step}.png`,
+            });
+        }
+        await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+      }
+    }
+  }
+});

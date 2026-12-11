@@ -381,6 +381,7 @@ nav button {
   padding-left: 30px;
 }
 .step-list li {
+  position: relative;
   border: 2px solid transparent;
   border-radius: 4px;
   cursor: pointer;
@@ -389,9 +390,15 @@ nav button {
   border: 2px solid var(--accent);
   background: var(--surface);
 }
-.step-list li.current::marker {
-  content: '▶ ' counter(list-item) '. ';
+.step-indicator {
+  display: none;
+  position: absolute;
+  left: -36px;
+  top: 0;
   font-weight: 700;
+}
+.current .step-indicator {
+  display: block;
 }
 .step-list li:focus-visible {
   outline: 3px solid var(--accent);

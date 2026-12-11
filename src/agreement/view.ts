@@ -74,7 +74,7 @@ export function mountAgreement(
     <section class="agreement" aria-label="合意用の図">
       <div class="toolbar"><div role="group" aria-label="観点" id="perspectives"></div><div role="group" aria-label="詳しさ" id="detail"></div></div>
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
-      <div class="diagram-layout"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div><aside class="step-panel" aria-label="処理の一覧"><ol class="step-list"></ol></aside></div>
+      <div class="diagram-layout"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div><aside class="step-panel" aria-label="処理の一覧"><ol class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
       <footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button></nav></footer>
     </section><section class="details" aria-label="図の説明"></section>`;
   const el = <T extends Element = HTMLElement>(selector: string): T =>
@@ -548,7 +548,7 @@ export function mountAgreement(
       const available = frame.height - labelBox.height - 2;
       if (subBox.height > available && available > 0) {
         const font = parseFloat(getComputedStyle(subtitle).fontSize);
-        subtitle.style.fontSize = `${Math.max(10, (font * available) / subBox.height)}px`;
+        subtitle.style.fontSize = `${Math.max(10, (font * Math.max(0, available - 0.5)) / subBox.height)}px`;
         subBox = subtitle.getBBox();
       }
       const top = frame.y + (frame.height - labelBox.height - subBox.height - 2) / 2;
@@ -578,8 +578,8 @@ export function mountAgreement(
             : '番号は処理の順番です。隣の列へ進み、分岐先は縦に並びます。'
           : '番号の順に説明します。線は設計上の意図で、通信成立や実効権限を示しません。';
     el('#progress').textContent = `${displayedPosition} / ${layout.steps.length}`;
-    el<HTMLButtonElement>('#previous').disabled = displayedPosition === 0;
-    el<HTMLButtonElement>('#next').disabled = displayedPosition === layout.steps.length;
+    el<HTMLButtonElement>('#previous').disabled = position === 0;
+    el<HTMLButtonElement>('#next').disabled = position === layout.steps.length;
     el<HTMLButtonElement>('#play').disabled = !layout.steps.length;
     el('#play').textContent = playing ? '一時停止' : '再生';
     el('#play').setAttribute('aria-pressed', String(playing));
@@ -609,7 +609,7 @@ export function mountAgreement(
       el('.step-list').innerHTML = `${layout.steps
         .map(
           (s) =>
-            `<li tabindex="0" data-position="${layout.steps.indexOf(s) + 1}" value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(s.description)} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${
+            `<li role="option" tabindex="-1" data-position="${layout.steps.indexOf(s) + 1}" value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><span class="step-indicator" aria-hidden="true">▶</span><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(s.description)} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${
               detailed
                 ? factList(s.facts, keys)
                 : factList(
@@ -642,6 +642,8 @@ export function mountAgreement(
         if (current) row.setAttribute('aria-current', 'step');
         else row.removeAttribute('aria-current');
         row.classList.toggle('current', current);
+        row.setAttribute('aria-selected', String(Number(row.dataset.position) === position));
+        row.tabIndex = Number(row.dataset.position) === (focusIndex ?? (position || 1)) ? 0 : -1;
       });
 
     if (preview() === undefined) {
@@ -649,11 +651,7 @@ export function mountAgreement(
       if (key !== followedKey && window.innerWidth >= 1240) {
         const row = el('.step-list').querySelector<HTMLElement>('[aria-current="step"]');
         if (row) {
-          const panel = el<HTMLElement>('.step-panel');
-          const a = row.getBoundingClientRect(),
-            b = panel.getBoundingClientRect();
-          if (a.top < b.top + 8 || a.height > b.height - 16) panel.scrollTop += a.top - b.top - 8;
-          else if (a.bottom > b.bottom - 8) panel.scrollTop += a.bottom - b.bottom + 8;
+          revealRow(row);
         } else if (position === 0) el('.step-panel').scrollTop = 0;
       }
       followedKey = key;
@@ -754,6 +752,14 @@ export function mountAgreement(
     draw();
   };
   const list = el<HTMLOListElement>('.step-list');
+  function revealRow(row: HTMLElement): void {
+    const panel = el<HTMLElement>('.step-panel');
+    const a = row.getBoundingClientRect(),
+      b = panel.getBoundingClientRect();
+    if (a.top < b.top + 8 || a.height > b.height - 16) panel.scrollTop += a.top - b.top - 8;
+    else if (a.bottom > b.bottom - 8) panel.scrollTop += a.bottom - b.bottom + 8;
+  }
+
   const rowPosition = (target: EventTarget | null): number | undefined => {
     const row = target instanceof Element ? target.closest<HTMLElement>('.step-list li') : null;
     return row && list.contains(row) ? Number(row.dataset.position) : undefined;
@@ -788,6 +794,7 @@ export function mountAgreement(
     hoverIndex = undefined;
     focusIndex = rowPosition(e.target);
     if (before !== preview()) previewChanged();
+    if (e.target instanceof HTMLElement) revealRow(e.target);
   });
   list.addEventListener('focusout', (e) => {
     if (rebuildingList) return;
@@ -809,9 +816,19 @@ export function mountAgreement(
   };
   list.onclick = (e) => commitRow(e.target);
   list.onkeydown = (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       commitRow(e.target);
+    } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault();
+      const index = rowPosition(e.target) ?? 1;
+      const next =
+        e.key === 'Home'
+          ? 1
+          : e.key === 'End'
+            ? map().steps.length
+            : Math.max(1, Math.min(map().steps.length, index + (e.key === 'ArrowDown' ? 1 : -1)));
+      list.querySelector<HTMLElement>(`[data-position="${next}"]`)?.focus({ preventScroll: true });
     }
   };
   const visibilityChange = () => {

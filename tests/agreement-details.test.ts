@@ -19,7 +19,8 @@ test('短縮しても仮と結合文字を残す', () => {
     assert.equal(lines.length, 1);
     assert.ok(lines[0].includes('仮'));
   }
-  assert.ok(!shortAgreementText('か\u3099'.repeat(20), 4)[0].startsWith('\u3099'));
+  const combined = shortAgreementText('か\u3099'.repeat(20), 4)[0];
+  assert.equal(combined.replaceAll('か\u3099', '').replace('…', ''), '');
 });
 test('図の注記は既存の線と部品と番号を避け、同じ入力で同じ位置になる', () => {
   const agreement = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!
@@ -64,4 +65,32 @@ test('仮の許可には必要の印と候補の範囲を併記し、許可済�
     );
   }
   assert.equal(agreementFactDetail({ key: 'permissionScope', state: 'undecided' }), '未定');
+});
+
+test('区画内の注記は仮を残して指定行数に短縮し、置けない場所は返さない', () => {
+  const agreement = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!
+    .agreement!;
+  const map = layoutAgreement(agreement, agreement.flows[0].chapters[0], 'process');
+  const bounds = { x: 8, y: 8, width: 180, height: 64 };
+  const request = {
+    id: 'bounded',
+    text: '候補の区画の理由'.repeat(12),
+    provisional: true,
+    anchor: { x: 80, y: 20 },
+    bounds,
+    maxLines: 1,
+  };
+  const labels = agreementAnnotations(map, [request]);
+  assert.equal(labels.length, 1);
+  const label = labels[0]!;
+  assert.equal(label.text, request.text);
+  assert.equal(label.lines.length, 1);
+  assert.ok(label.lines[0]!.includes('仮'));
+  assert.ok(
+    label.x >= bounds.x &&
+      label.y >= bounds.y &&
+      label.x + label.width <= bounds.x + bounds.width &&
+      label.y + label.height <= bounds.y + bounds.height,
+  );
+  assert.deepEqual(agreementAnnotations(map, [{ ...request, bounds: map.nodes[0]! }]), []);
 });
