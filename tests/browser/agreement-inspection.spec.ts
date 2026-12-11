@@ -263,6 +263,14 @@ test('375pxではタップで選び、図のすぐ下の一覧に保持する', 
     await page.getByRole('button', { name: 'くわしく', exact: true }).tap();
     await expectAgreementGeometry(page);
     await page.screenshot({ path: `${shots}/inspect-mobile.png`, fullPage: true });
+    await page.getByRole('button', { name: 'ネットワーク', exact: true }).tap();
+    await page.locator('.step-list li').nth(2).tap();
+    await expect(page.locator('.detail-overflow')).toHaveCount(0);
+    await expect(page.locator('.component-details')).toContainText(
+      '外部から直接依頼を受けないため。',
+    );
+    await expectAgreementGeometry(page);
+    await page.screenshot({ path: `${shots}/inspect-mobile-network.png`, fullPage: true });
   } finally {
     await context.close();
   }

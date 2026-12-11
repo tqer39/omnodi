@@ -14,6 +14,7 @@ export interface AgreementAnnotationRequest {
   provisional: boolean;
   anchor: AgreementPoint;
   bounds?: AgreementBox;
+  maxLines?: number;
 }
 export interface AgreementAnnotation extends AgreementBox {
   id: string;
@@ -79,7 +80,12 @@ export function agreementAnnotations(
     const columns = request.bounds
       ? Math.min(12, Math.max(2, Math.floor((request.bounds.width - 10) / 14)))
       : 12;
-    const lines = shortAgreementText(request.text, columns, 3, request.provisional);
+    const lines = shortAgreementText(
+      request.text,
+      columns,
+      request.maxLines ?? 3,
+      request.provisional,
+    );
     const width = Math.min(
       columns * 14 + 10,
       Math.max(30, ...lines.map((l) => [...l].length * 14 + 10)),

@@ -418,6 +418,7 @@ export function mountAgreement(
               provisional: tentative(facts),
               anchor: { x: g.x + g.width / 2, y: g.y + 54 },
               bounds: { x: g.x + 8, y: g.y + 6, width: g.width - 16, height: g.height - 12 },
+              maxLines: layout.width < 700 ? 1 : 3,
             });
         }
       if (perspective === 'network')
@@ -446,7 +447,11 @@ export function mountAgreement(
       currentGroups.has(r.id) ||
       r.id === `node:${step?.source}` ||
       r.id === `node:${step?.target}`;
-    requests.sort((a, b) => Number(priority(b)) - Number(priority(a)));
+    // 区画内に限る注記から場所を確保し、自由に置ける線の注記で空きを塞がない。
+    requests.sort(
+      (a, b) =>
+        Number(priority(b)) - Number(priority(a)) || Number(!!b.bounds) - Number(!!a.bounds),
+    );
     let annotations = agreementAnnotations(layout, requests);
     if (layout.nodes.length > 8 && annotations.length < requests.length) {
       annotations = agreementAnnotations(
