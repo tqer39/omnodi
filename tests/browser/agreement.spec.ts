@@ -1047,3 +1047,144 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
   await expectAgreementGeometry(page);
   await page.screenshot({ path: `${shots}/all-long-zones-playing.png`, fullPage: true });
 });
+
+test('375pxの上向きと下向きの停止線は受け手側で止まり、仮と番号を重ねない', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const direction of ['up', 'down', 'same-up', 'same-down', 'self', 'both', 'network-up']) {
+    const source = direction === 'down' || direction === 'same-down' ? 'outside' : 'inside';
+    const target = direction === 'self' ? 'inside' : source === 'inside' ? 'outside' : 'inside';
+    const data: Agreement = {
+      components: [
+        {
+          id: 'outside',
+          label: '外部',
+          role: '利用者',
+          facts: [
+            {
+              key: 'trustLevel',
+              state: 'confirmed',
+              value: direction.startsWith('same') ? 'internal' : 'external',
+            },
+          ],
+        },
+        {
+          id: 'inside',
+          label: '内部',
+          role: 'API',
+          facts: [{ key: 'trustLevel', state: 'confirmed', value: 'internal' }],
+        },
+      ],
+      flows: [
+        {
+          id: 'f',
+          label: '停止方向',
+          chapters: [
+            {
+              id: 'c',
+              label: direction,
+              components: ['outside', 'inside'],
+              steps: [
+                {
+                  id: 's',
+                  source,
+                  target,
+                  perspective: 'security',
+                  intent: 'block',
+                  action: '通信を止める',
+                  description:
+                    direction === 'self'
+                      ? '内部が自身への通信を止めます。'
+                      : `${source === 'inside' ? '内部' : '外部'}から${target === 'inside' ? '内部' : '外部'}への通信を止めます。`,
+                  facts: [{ key: 'permission', state: 'tentative', value: '許可が必要' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const chapter = data.flows[0].chapters[0];
+    if (direction === 'both')
+      chapter.steps.push({
+        ...chapter.steps[0],
+        id: 'back',
+        source: 'outside',
+        target: 'inside',
+        description: '外部から内部への通信を止めます。',
+      });
+    if (direction === 'network-up') {
+      data.components.forEach((component, i) =>
+        component.facts.push({
+          key: 'zone',
+          state: 'confirmed',
+          value: i ? '内側の長い区画名'.repeat(12) : '外側',
+        }),
+      );
+      chapter.steps[0].perspective = 'network';
+    }
+    const count = chapter.steps.length;
+    const bundle = await build({
+      stdin: {
+        contents: `import {mountAgreement} from './src/agreement/view.ts';mountAgreement(document.querySelector('main'),${JSON.stringify(data)},'停止方向の検証');`,
+        resolveDir: process.cwd(),
+        loader: 'ts',
+      },
+      bundle: true,
+      write: false,
+      format: 'iife',
+    });
+    await page.setContent(
+      `<html lang="ja"><style>${await readFile('src/agreement/style.css', 'utf8')}</style><body><main id="agreement-root"></main></body></html>`,
+    );
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page
+      .getByRole('button', {
+        name: direction === 'network-up' ? 'ネットワーク' : 'セキュリティ',
+        exact: true,
+      })
+      .click();
+    for (let step = 0; step <= count; step++) {
+      await expect(page.locator('.step-badge:visible')).toHaveCount(count);
+      await expect(page.locator('.provisional:visible')).toHaveText(Array(count).fill('仮'));
+      await expect(page.locator('.stop-mark:visible')).toHaveCount(count);
+      await expectAgreementGeometry(page);
+      const marks = await page.locator('.stop-mark').evaluateAll((nodes) =>
+        nodes.map((n) => {
+          const b = (n as SVGGraphicsElement).getBBox();
+          return { x: b.x, y: b.y, width: b.width, height: b.height };
+        }),
+      );
+      for (let i = 0; i < marks.length; i++)
+        for (const other of marks.slice(i + 1)) {
+          const mark = marks[i];
+          expect(
+            mark.x + mark.width <= other.x ||
+              other.x + other.width <= mark.x ||
+              mark.y + mark.height <= other.y ||
+              other.y + other.height <= mark.y,
+          ).toBe(true);
+        }
+      const shape = await page.locator('.edge>path:first-of-type').first().getAttribute('d');
+      const points = shape!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+      const sourceRect = await page
+        .locator(`.node[data-component="${source}"] rect`)
+        .evaluate((n) => ({
+          y: Number(n.getAttribute('y')),
+          height: Number(n.getAttribute('height')),
+        }));
+      if (direction === 'up' || direction === 'same-up' || direction === 'network-up') {
+        expect(points.at(-1)!).toBeLessThan(points[1]);
+        expect(points[1]).toBe(sourceRect.y);
+      }
+      if (direction === 'down' || direction === 'same-down') {
+        expect(points.at(-1)!).toBeGreaterThan(points[1]);
+        expect(points[1]).toBe(sourceRect.y + sourceRect.height);
+      }
+      await page.screenshot({
+        path: `${shots}/mobile-block-${direction}-${step}.png`,
+        fullPage: true,
+      });
+      if (step < count) await page.getByRole('button', { name: '次のステップ' }).click();
+    }
+  }
+});

@@ -608,3 +608,211 @@ test('12区画の見出しを120文字にしても部品の座標と文字サイ
     map.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize }));
   assert.deepEqual(geometry(after), geometry(before));
 });
+
+test('狭い画面の内部から外部への停止線は上辺から上端の境界へ向かう', () => {
+  const data: Agreement = {
+    components: [
+      {
+        id: 'outside',
+        label: '外部',
+        role: '利用者',
+        facts: [{ key: 'trustLevel', state: 'confirmed', value: 'external' }],
+      },
+      {
+        id: 'inside',
+        label: '内部',
+        role: 'API',
+        facts: [{ key: 'trustLevel', state: 'confirmed', value: 'internal' }],
+      },
+    ],
+    flows: [
+      {
+        id: 'f',
+        label: '境界',
+        chapters: [
+          {
+            id: 'c',
+            label: '止める通信',
+            components: ['outside', 'inside'],
+            steps: [
+              {
+                id: 'up',
+                source: 'inside',
+                target: 'outside',
+                perspective: 'security',
+                intent: 'block',
+                action: '通信を止める',
+                description: '内部から外部への通信を止めます。',
+                facts: [],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const c = data.flows[0].chapters[0];
+  const map = layoutAgreement(data, c, 'security', true);
+  const line = routeAgreement(map, map.steps[0], 0);
+  const source = map.nodes.find((n) => n.component.id === 'inside')!;
+  const group = map.groups.find((g) => g.id === source.group)!;
+  assert.equal(line.boundarySide, 'top');
+  assert.equal(line.points[0].y, source.y);
+  assert.equal(line.endY, group.y);
+  assert.ok(line.points[1].y < line.points[0].y);
+  for (const point of line.points) {
+    assert.ok(point.x >= group.x && point.x <= group.x + group.width);
+    assert.ok(point.y >= group.y && point.y <= group.y + group.height);
+  }
+});
+
+test('停止線の下向きと通常幅を保ち、同区画と自己参照では境界を作らない', () => {
+  const data: Agreement = {
+    components: [
+      {
+        id: 'outside',
+        label: '外部',
+        role: '利用者',
+        facts: [{ key: 'trustLevel', state: 'confirmed', value: 'external' }],
+      },
+      {
+        id: 'inside',
+        label: '内部',
+        role: 'API',
+        facts: [{ key: 'trustLevel', state: 'confirmed', value: 'internal' }],
+      },
+    ],
+    flows: [
+      {
+        id: 'f',
+        label: '境界',
+        chapters: [
+          {
+            id: 'c',
+            label: '停止',
+            components: ['outside', 'inside'],
+            steps: [
+              {
+                id: 's',
+                source: 'outside',
+                target: 'inside',
+                perspective: 'security',
+                intent: 'block',
+                action: '通信を止める',
+                description: '通信を止めます。',
+                facts: [],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const c = data.flows[0].chapters[0];
+  const route = (compact: boolean) => {
+    const m = layoutAgreement(data, c, 'security', compact);
+    return routeAgreement(m, m.steps[0], 0);
+  };
+  assert.deepEqual(route(true).points, [
+    { x: 196, y: 180 },
+    { x: 196, y: 210 },
+    { x: 344, y: 210 },
+    { x: 344, y: 238 },
+  ]);
+  assert.deepEqual(route(true).badge, { x: 257, y: 197, width: 26, height: 26 });
+  assert.deepEqual(route(false).points, [
+    { x: 292, y: 262 },
+    { x: 292, y: 376 },
+    { x: 568, y: 376 },
+    { x: 568, y: 376 },
+  ]);
+  c.steps[0].source = 'inside';
+  c.steps[0].target = 'outside';
+  assert.deepEqual(route(false).points, [
+    { x: 856, y: 262 },
+    { x: 856, y: 376 },
+    { x: 580, y: 376 },
+    { x: 580, y: 376 },
+  ]);
+  data.components[0].facts[0].value = 'internal';
+  const up = route(true);
+  assert.equal(up.boundary, false);
+  assert.ok(up.endY < up.points[0].y);
+  c.steps[0].source = 'outside';
+  c.steps[0].target = 'inside';
+  const down = route(true);
+  assert.equal(down.boundary, false);
+  assert.ok(down.endY > down.points[0].y);
+  c.steps[0].source = 'inside';
+  const self = route(true);
+  assert.equal(self.boundary, false);
+  const map = layoutAgreement(data, c, 'security', true),
+    node = map.nodes.find((n) => n.component.id === 'inside')!;
+  assert.ok(
+    self.endX < node.x ||
+      self.endX > node.x + node.width ||
+      self.endY < node.y ||
+      self.endY > node.y + node.height,
+  );
+});
+
+test('同じ境界を挟む上下の停止印を重ねず、上向きは境界へ垂直に入る', () => {
+  const data: Agreement = {
+    components: [
+      {
+        id: 'outside',
+        label: '外部',
+        role: '利用者',
+        facts: [{ key: 'trustLevel', state: 'confirmed', value: 'external' }],
+      },
+      {
+        id: 'inside',
+        label: '内部',
+        role: 'API',
+        facts: [{ key: 'trustLevel', state: 'confirmed', value: 'internal' }],
+      },
+    ],
+    flows: [
+      {
+        id: 'f',
+        label: '境界',
+        chapters: [
+          {
+            id: 'c',
+            label: '双方向の停止',
+            components: ['outside', 'inside'],
+            steps: [
+              {
+                id: 'up',
+                source: 'inside',
+                target: 'outside',
+                perspective: 'security',
+                intent: 'block',
+                action: '通信を止める',
+                description: '内部から外部への通信を止めます。',
+                facts: [],
+              },
+              {
+                id: 'down',
+                source: 'outside',
+                target: 'inside',
+                perspective: 'security',
+                intent: 'block',
+                action: '通信を止める',
+                description: '外部から内部への通信を止めます。',
+                facts: [],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const c = data.flows[0].chapters[0],
+    map = layoutAgreement(data, c, 'security', true);
+  const up = routeAgreement(map, map.steps[0], 0),
+    down = routeAgreement(map, map.steps[1], 1);
+  assert.ok(Math.abs(up.endX - down.endX) >= 20 || Math.abs(up.endY - down.endY) >= 20);
+  assert.equal(up.points.at(-2)!.x, up.endX);
+  assert.ok(up.points.at(-2)!.y > up.endY);
+});

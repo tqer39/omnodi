@@ -753,12 +753,29 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
     let boundarySide: AgreementLine['boundarySide'];
     const candidates: AgreementPoint[][] = [];
     if (step.intent === 'block') {
-      const lane = boundary ? group!.y + group!.height - 28 : a.y + a.height + 40 + index * 3;
-      start = { x: a.x + a.width / 2, y: a.y + a.height };
-      boundarySide = boundary ? (compact ? 'bottom' : b.x > a.x ? 'right' : 'left') : undefined;
+      const upward = compact && boundary && b.y < a.y;
+      const lane = boundary
+        ? upward
+          ? group!.y + Math.max(28, agreementHeading(group!).lines.length * 19 + 9)
+          : group!.y + group!.height - 28
+        : a.y + a.height + 40 + index * 3;
+      start = { x: a.x + a.width / 2, y: upward ? a.y : a.y + a.height };
+      boundarySide = boundary
+        ? compact
+          ? upward
+            ? 'top'
+            : 'bottom'
+          : b.x > a.x
+            ? 'right'
+            : 'left'
+        : undefined;
+      // 上向きは見出しの左の余白を通し、下向きの停止印と位置を分ける。
       end = boundary
         ? compact
-          ? { x: group!.x + group!.width - 24, y: group!.y + group!.height }
+          ? {
+              x: upward ? group!.x + 4 : group!.x + group!.width - 24,
+              y: upward ? group!.y : group!.y + group!.height,
+            }
           : {
               x: boundarySide === 'right' ? group!.x + group!.width : group!.x,
               y: Math.min(lane, group!.y + group!.height - 24),
