@@ -177,7 +177,7 @@ test('フリーからの切り替えで配置を保ち、キーボードで追�
   await press('ECS');
   await cell('アプリ・AZ aに置く');
   await press('つなぐ');
-  await page.locator('[data-action="node:rds1"]').focus();
+  await expect(page.locator('[data-action="node:rds1"]')).toBeFocused();
   await page.locator('[data-action="node:rds1"]').press('Enter');
   await expect(page.locator('.board-edge')).toHaveCount(1);
   await page.locator('.board-edge').focus();
@@ -390,4 +390,45 @@ test('高さに収まらない行への移動を拒否し、用途の選択欄�
     'public',
   );
   await expect(page.locator('.board-node')).toHaveCount(160);
+});
+
+test('連続してファイルを選ぶと、完了順にかかわらず最後に選んだ設計を開く', async ({ page }) => {
+  for (const order of [
+    ['A.json', 'B.json'],
+    ['B.json', 'A.json'],
+  ]) {
+    await page.goto(offline);
+    await page.evaluate(() => {
+      const pending: Record<string, (text: string) => void> = {};
+      Object.assign(window, { boardReads: pending });
+      File.prototype.text = function () {
+        return new Promise<string>((resolve) => {
+          pending[this.name] = resolve;
+        });
+      };
+    });
+    for (const name of ['A.json', 'B.json'])
+      await page
+        .locator('#board-open')
+        .setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from('{}') });
+    for (const name of order) {
+      const b = addBoardNode(
+        emptyAWSBoard(),
+        name === 'A.json' ? 'ecs' : 'rds',
+        name === 'A.json' ? 'application' : 'data',
+        'a',
+      );
+      await page.evaluate(
+        ({ name, text }) => {
+          (window as unknown as { boardReads: Record<string, (text: string) => void> }).boardReads[
+            name
+          ](text);
+        },
+        { name, text: writeAWSBoard(b) },
+      );
+    }
+    await expect(page.locator('[data-action="node:rds1"]')).toHaveCount(1);
+    await expect(page.locator('[data-action="node:ecs1"]')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toBeEmpty();
+  }
 });

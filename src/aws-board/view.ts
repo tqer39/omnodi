@@ -43,6 +43,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     selectedEdge: string | undefined;
   let exceptionKey: string | undefined;
   let revision = 0;
+  let loadGeneration = 0;
   const history: AWSBoard[] = [];
   const nameDrafts = new Map<string, string>();
   const reasonDrafts = new Map<string, string>();
@@ -214,7 +215,8 @@ export function mountAWSBoard(root: HTMLElement): void {
     } else if (action === 'connect') {
       linking = selected;
       selected = undefined;
-      render();
+      const target = boardNodes(board).find((node) => node.id !== linking);
+      render(target ? `node:${target.id}` : 'cancel');
     } else if (action === 'az' && selected) {
       const node = boardNodes(board).find((n) => n.id === selected)!;
       // 用途違反を残したまま AZ だけを直す操作も許す。
@@ -330,6 +332,7 @@ export function mountAWSBoard(root: HTMLElement): void {
       const file = target.files?.[0];
       target.value = '';
       if (!file) return;
+      const generation = ++loadGeneration;
       if (file.size > boardMaxBytes) {
         report('設計ファイルは 2 MB 以下にしてください。');
         return;
@@ -338,6 +341,7 @@ export function mountAWSBoard(root: HTMLElement): void {
       void file
         .text()
         .then((text) => {
+          if (generation !== loadGeneration) return;
           if (revision !== started) {
             report(
               '読み込み中に編集されたため、ファイルを開き直してください。現在の図を保持しました。',
@@ -353,7 +357,10 @@ export function mountAWSBoard(root: HTMLElement): void {
             },
           );
         })
-        .catch(() => report('ファイルを読めませんでした。現在の図を保持しました。'));
+        .catch(() => {
+          if (generation === loadGeneration)
+            report('ファイルを読めませんでした。現在の図を保持しました。');
+        });
     }
   });
   root.addEventListener('keydown', (event) => {

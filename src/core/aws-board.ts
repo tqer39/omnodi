@@ -43,6 +43,12 @@ export interface BoardIssue {
   placement: string;
 }
 export const boardMaxBytes = 2_000_000;
+const boardParseLimits = {
+  maxResources: 300,
+  maxConnections: 200,
+  maxViews: 300,
+  allowAgreement: false,
+};
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 const resource = (
   id: string,
@@ -174,9 +180,15 @@ export function validateAWSBoard(board: AWSBoard): void {
   if (!board || !['free', 'wa'].includes(board.mode) || !Array.isArray(board.exceptions))
     throw new Error('設計のモードか例外の形式が不正です。');
   const d = board.diagram;
-  if (!d || d.agreement || d.resources.length > 300 || d.connections.length > 200)
+  if (
+    !d ||
+    d.agreement ||
+    d.resources.length > 300 ||
+    d.connections.length > 200 ||
+    d.views.length > 300
+  )
     throw new Error(
-      'この画面で扱える構成の範囲を超えています（部品・区画・SG 合計 300、線 200 まで）。',
+      'この画面で扱える構成の範囲を超えています（部品・区画・SG 合計 300、線 200、ビュー 300 まで）。',
     );
   const parsed = parseDSL(serializeDSL(d));
   if (!parsed.diagram || parsed.diagnostics.some((d) => d.severity === 'error'))
@@ -398,13 +410,11 @@ function removeEdges(board: AWSBoard, ids: string[]): void {
       view.routes = view.routes.filter((route) =>
         board.diagram.connections.some((e) => e.attributes.route === route),
       );
-      if (!view.routes.length) delete view.routes;
     }
     if (view.purposes) {
       view.purposes = view.purposes.filter((purpose) =>
         board.diagram.connections.some((e) => e.attributes.purpose === purpose),
       );
-      if (!view.purposes.length) delete view.purposes;
     }
   }
 }
@@ -448,7 +458,9 @@ export function readAWSBoard(text: string, infra = false): AWSBoard {
     if (!saved || saved.format !== 'omnodi-aws-board-1' || typeof saved.dsl !== 'string')
       throw new Error('AWS 構成図の保存ファイルではありません。');
   }
-  const parsed = parseDSL(saved.dsl);
+  const parsed = parseDSL(saved.dsl, boardParseLimits);
+  const limit = parsed.diagnostics.find((d) => d.code.startsWith('limit.'));
+  if (limit) throw new Error(`${limit.message} この AWS 画面の読み込み上限です。`);
   if (!parsed.diagram || parsed.diagnostics.some((d) => d.severity === 'error'))
     throw new Error('DSL の構文か参照が不正です。');
   const board = { diagram: parsed.diagram, mode: saved.mode, exceptions: saved.exceptions };

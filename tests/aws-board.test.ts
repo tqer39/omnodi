@@ -20,6 +20,8 @@ import {
 } from '../src/core/aws-board.js';
 import { layoutAWSBoard } from '../src/core/aws-board-layout.js';
 import { serializeDSL } from '../src/core/serialize.js';
+import { parseDSL } from '../src/core/parser.js';
+import { buildDisplayGraph } from '../src/core/display.js';
 
 function sample(): AWSBoard {
   let b = emptyAWSBoard();
@@ -153,6 +155,10 @@ test('部品の削除は線・SG・例外を片付け、同種のほかの部品
 test('同じマスの部品を重ねず、複数 AZ の部品も複製しない', () => {
   const b = sample(),
     layout = layoutAWSBoard(b);
+  assert.deepEqual(
+    layout.paths.map((p) => p.id),
+    ['edge1', 'edge2', 'edge3', 'edge4', 'edge5'],
+  );
   assert.equal(layout.boxes.size, 6);
   const a = layout.boxes.get('ecs1')!,
     c = layout.boxes.get('ecs2')!;
@@ -213,8 +219,9 @@ test('部品や線を消すと、取り込んだ参照と途切れる従来の�
   });
   const withoutEdge = deleteBoardEdge(b, 'edge1');
   assert.equal(withoutEdge.diagram.connections[0].attributes.route, undefined);
-  assert.equal(withoutEdge.diagram.views[0].routes, undefined);
-  assert.equal(withoutEdge.diagram.views[0].purposes, undefined);
+  assert.deepEqual(withoutEdge.diagram.views[0].routes, []);
+  assert.deepEqual(withoutEdge.diagram.views[0].purposes, []);
+  assert.equal(buildDisplayGraph(withoutEdge.diagram, { view: 'routeView' }).connections.length, 0);
   const withoutLast = deleteBoardEdge(b, 'edge2');
   assert.equal(withoutLast.diagram.connections[0].attributes.route, 'request');
   assert.deepEqual(withoutLast.diagram.views[0].routes, ['request']);
@@ -296,4 +303,29 @@ test('接続口が足りない追加を描画前に断る', () => {
   layoutAWSBoard(b);
   const six = connectBoardNodes(b, 'ecs1', 's36');
   assert.throws(() => layoutAWSBoard(six), /接続口/);
+});
+
+test('大量の祖先参照を検証する前に、AWS 読み込みの宣言数上限で拒否する', () => {
+  const source = `diagram "上限の検証" {\n${Array.from({ length: 10000 }, (_, i) => `external.user n${i}${i ? ` logicalService=n${i - 1}` : ''}`).join('\n')}\n}`;
+  const limited = parseDSL(source, { maxResources: 300 });
+  assert.equal(limited.diagram, undefined);
+  assert.equal(limited.diagnostics[0].code, 'limit.resources');
+  assert.throws(() => readAWSBoard(source, true), /リソースの上限 300/);
+  const small =
+    'diagram "通常" {\nexternal.user a\nexternal.user b\na -> b\nview all level=resource\n}';
+  assert.ok(parseDSL(small).diagram);
+  assert.equal(parseDSL(small, { maxConnections: 0 }).diagnostics[0].code, 'limit.connections');
+  assert.equal(parseDSL(small, { maxViews: 0 }).diagnostics[0].code, 'limit.views');
+  assert.equal(
+    parseDSL('diagram "合意" { agreement {} }', { allowAgreement: false }).diagnostics[0].code,
+    'limit.agreement',
+  );
+});
+test('外部と S3 も、SG がある読み込みデータで名前と印の高さを確保する', () => {
+  let b = addBoardNode(emptyAWSBoard(), 's3', 'service', 'both');
+  b = editAWSBoard(b, (d) => {
+    d.diagram.resources.find((r) => r.id === 's31')!.label = 'Archive01';
+  });
+  b = toggleBoardGroup(b, 's31', 'sg1');
+  assert.ok(layoutAWSBoard(b).boxes.get('s31')!.height >= 86);
 });

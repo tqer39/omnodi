@@ -73,7 +73,8 @@ export function layoutAWSBoard(board: AWSBoard): BoardLayout {
     group.forEach((n) => {
       const height = Math.max(
         64,
-        Math.ceil((24 + Math.ceil([...n.label].length / 7) * 18) / 8) * 8,
+        Math.ceil((24 + Math.ceil([...n.label].length / 7) * 18 + (n.groups.length ? 26 : 0)) / 8) *
+          8,
       );
       boxes.set(n.id, { x: zone === 'external' ? 16 : 944, y, width: 144, height });
       y += height + 32;
