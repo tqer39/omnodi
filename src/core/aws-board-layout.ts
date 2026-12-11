@@ -46,6 +46,10 @@ const nodeHeight = (node: BoardNode, width: number) =>
 
 /** 文字を縮めず、短い名前の部品を一画面で説明できる密度にする。 */
 export function layoutAWSBoard(board: AWSBoard): BoardLayout {
+  return layoutBoard(board, 48);
+}
+
+function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
   const nodes = boardNodes(board),
     boxes = new Map<string, BoardBox>(),
     cells: BoardCell[] = [];
@@ -67,8 +71,9 @@ export function layoutAWSBoard(board: AWSBoard): BoardLayout {
         height = nodeHeight(node, width);
       const slot = node.az === 'both' ? Math.max(counts.a, counts.c) : counts[node.az];
       boxes.set(node.id, { x: node.az === 'c' ? 392 : 192, y: top + 8 + slot, width, height });
-      if (node.az === 'both') counts.a = counts.c = slot + height + 16;
-      else counts[node.az] = slot + height + 16;
+      // 矢印前の24pxと、別の線が通れる余白を部品の間に残す。
+      if (node.az === 'both') counts.a = counts.c = slot + height + gap;
+      else counts[node.az] = slot + height + gap;
     }
     const height = Math.max(64, counts.a, counts.c) + 16;
     cells.push(
@@ -82,7 +87,7 @@ export function layoutAWSBoard(board: AWSBoard): BoardLayout {
     for (const node of nodes.filter((n) => n.zone === zone)) {
       const height = nodeHeight(node, 96);
       boxes.set(node.id, { x: zone === 'external' ? 8 : 616, y, width: 96, height });
-      y += height + 16;
+      y += height + gap;
     }
     cells.push({
       zone,
@@ -94,10 +99,13 @@ export function layoutAWSBoard(board: AWSBoard): BoardLayout {
     });
   }
   const height = Math.max(top + 8, ...cells.map((c) => c.y + c.height + 16));
-  if (height > 8192)
+  if (height > 8192) {
+    // 高さの増加だけで、従来保存できた大きい図を開けなくしない。
+    if (gap > 16) return layoutBoard(board, 16);
     throw new Error(
       '部品を重ねずに表示できる高さ（8192px）を超えるため、変更を反映しませんでした。',
     );
+  }
   const layout: BoardLayout = {
     width: 720,
     height,
@@ -266,22 +274,52 @@ function routePaths(board: AWSBoard, layout: BoardLayout): void {
     if (ids.slice(-4).some((id) => usedPoints.has(id))) return;
     return ids;
   }
-  function search(from: number, to: number, approach: Set<number>): number[] | undefined {
+  function search(
+    sources: Port[],
+    targets: Port[],
+  ): { ids: number[]; s: Port; t: Port } | undefined {
+    if (!sources.length || !targets.length) return;
+    const ends = new Map(targets.map((t) => [encode(extend(t, 16)), t]));
+    const approach = new Set(targets.flatMap((t) => corridor(t, 16).slice(0, -1)));
     const cost = new Float64Array(size).fill(Infinity),
       previous = new Int32Array(size).fill(-1),
       visited = new Uint8Array(size);
+    const starts = new Map<number, Port>();
     const open = new Queue();
-    cost[from] = 0;
-    open.push([0, from]);
+    const xs = [...ends.keys()].map((i) => i % cols),
+      ys = [...ends.keys()].map((i) => Math.floor(i / cols));
+    const minX = Math.min(...xs),
+      maxX = Math.max(...xs),
+      minY = Math.min(...ys),
+      maxY = Math.max(...ys);
+    const estimate = (i: number) =>
+      Math.max(0, minX - (i % cols), (i % cols) - maxX) +
+      Math.max(0, minY - Math.floor(i / cols), Math.floor(i / cols) - maxY);
+    // 面ごとの先頭候補だけで探索を使い切らず、全ての接続口から一度に探す。
+    for (const s of sources) {
+      const from = encode(extend(s, 8));
+      if (approach.has(from) && !ends.has(from)) continue;
+      if (starts.has(from)) continue;
+      starts.set(from, s);
+      cost[from] = 0;
+      open.push([estimate(from), from]);
+    }
     while (open.data.length) {
       const [, current] = open.pop()!;
-      if (current === to) break;
       if (visited[current]) continue;
       visited[current] = 1;
       if (++expansions > 250_000)
         throw new Error(
           '線の経路計算が大きすぎるため、変更を反映しませんでした。線や部品を減らしてください。元の図を保持しました。',
         );
+      const t = ends.get(current);
+      if (t) {
+        const middle = [current];
+        while (previous[middle.at(-1)!] >= 0) middle.push(previous[middle.at(-1)!]);
+        middle.reverse();
+        const s = starts.get(middle[0])!;
+        return { ids: [encode(s.point), ...middle, ...corridor(t, 16).reverse().slice(1)], s, t };
+      }
       const x = current % cols;
       for (const next of [
         x > 1 ? current - 1 : -1,
@@ -293,7 +331,7 @@ function routePaths(board: AWSBoard, layout: BoardLayout): void {
           !inGrid(next) ||
           blocked[next] ||
           heads.has(next) ||
-          (approach.has(next) && next !== to) ||
+          (approach.has(next) && !ends.has(next)) ||
           used.has(segmentKey(current, next)) ||
           nearFrame(current, next)
         )
@@ -304,18 +342,9 @@ function routePaths(board: AWSBoard, layout: BoardLayout): void {
         if (candidate >= cost[next]) continue;
         cost[next] = candidate;
         previous[next] = current;
-        open.push([
-          candidate +
-            Math.abs((next % cols) - (to % cols)) +
-            Math.abs(Math.floor(next / cols) - Math.floor(to / cols)),
-          next,
-        ]);
+        open.push([candidate + estimate(next), next]);
       }
     }
-    if (!Number.isFinite(cost[to])) return;
-    const ids = [to];
-    while (ids.at(-1) !== from) ids.push(previous[ids.at(-1)!]);
-    return ids.reverse();
   }
   for (const edge of board.diagram.connections) {
     const sources = candidates(edge.source, edge.target),
@@ -350,26 +379,16 @@ function routePaths(board: AWSBoard, layout: BoardLayout): void {
             inGrid(id) && (i === 0 || !blocked[id]) && !heads.has(id) && !usedPoints.has(id),
         ),
       );
-      const pairs = viableS
-        .flatMap((s, i) => viableT.map((t, j) => ({ s, t, rank: i + j, i })))
-        .sort((a, b) => a.rank - b.rank || a.i - b.i)
-        .slice(0, 64);
-      for (const { s, t } of pairs) {
-        const middle = search(
-          encode(extend(s, 8)),
-          encode(extend(t, 16)),
-          new Set(corridor(t, 16)),
-        );
-        if (!middle) continue;
-        result = [encode(s.point), ...middle, ...corridor(t, 16).reverse().slice(1)];
-        chosenS = s;
-        chosenT = t;
-        break;
+      const found = search(viableS, viableT);
+      if (found) {
+        result = found.ids;
+        chosenS = found.s;
+        chosenT = found.t;
       }
     }
     if (!result || !chosenS || !chosenT)
       throw new Error(
-        '部品や既存の線を避けてつなぐ余白がありません。配置か線を見直してください。元の図を保持しました。',
+        '部品や既存の線を避けてつなぐ余白がありません。部品を別の段・AZ に動かすか、線を減らしてください。元の図を保持しました。',
       );
     for (let i = 1; i < result.length; i++) used.add(segmentKey(result[i - 1], result[i]));
     result.forEach((id) => usedPoints.add(id));

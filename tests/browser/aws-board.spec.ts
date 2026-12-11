@@ -306,7 +306,7 @@ test('ファイル読み込み中の編集を古いファイルで上書きし�
   await expect(page.locator('.board-node')).toHaveCount(1);
 });
 
-test('フリーのアプリ行にある 2 AZ の ALB は、切り替え後も動かず用途の違反にしない', async ({
+test('フリーのアプリ行にある 2 AZ の ALB は、切り替え後も動かず用途の違反を示す', async ({
   page,
 }) => {
   await page.goto(offline);
@@ -322,8 +322,9 @@ test('フリーのアプリ行にある 2 AZ の ALB は、切り替え後も動
       .locator('.node-box')
       .evaluate((box) => ['x', 'y', 'width', 'height'].map((key) => box.getAttribute(key))),
   ).toEqual(before);
-  await expect(page.locator('.issue')).toHaveCount(0);
-  await expect(page.locator('#board-checks')).toContainText('3 項目だけ');
+  await expect(page.locator('.issue')).toHaveCount(1);
+  await expect(page.locator('#board-checks')).toContainText('4 項目だけ');
+  await page.getByRole('button', { name: '公開の段に移す', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: '図から分かる違反はありません', exact: true }),
   ).toBeVisible();
