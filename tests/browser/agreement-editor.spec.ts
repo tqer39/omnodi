@@ -132,6 +132,9 @@ test('壊れたファイルで図と取り消し履歴を失わず、区画を�
   await page.getByText('書いた流れと部品を見直す', { exact: true }).click();
   await page.getByLabel('利用者の区画の状態', { exact: true }).selectOption('undecided');
   await expect(page.getByLabel('利用者の区画名', { exact: true })).toHaveValue('');
+  await page.getByLabel('利用者の区画の状態', { exact: true }).selectOption('confirmed');
+  await expect(page.getByRole('alert')).toContainText('区画名を入力してから確定');
+  await expect(page.getByLabel('利用者の区画の状態', { exact: true })).toHaveValue('undecided');
   await page.getByRole('button', { name: '変更を取り消す' }).click();
   await expect(page.getByLabel('利用者の区画名', { exact: true })).toHaveValue('検討中の区画');
   await page.getByRole('button', { name: '変更を取り消す' }).click();
@@ -174,10 +177,45 @@ test('入力後の観点・詳しさ・選択を編集で保ち、状態欄の�
   await page.getByLabel('利用者の区画の状態', { exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('区画名を入力');
   await expect(page.getByLabel('利用者の区画名', { exact: true })).toHaveValue('検討中の区画');
+  await page.getByLabel('利用者の区画名', { exact: true }).fill('利用者側の区画');
+  await page.getByLabel('利用者の区画の状態', { exact: true }).click();
   await page.getByLabel('利用者の区画の状態', { exact: true }).selectOption('confirmed');
   await page.getByLabel('利用者の区画名', { exact: true }).fill('別の区画');
   await page.getByLabel('利用者の区画の状態', { exact: true }).click();
   await expect(page.getByLabel('利用者の区画の状態', { exact: true })).toHaveValue('tentative');
+  await page.getByLabel('利用者の区画名', { exact: true }).fill(' 別の区画 ');
+  await page.getByLabel('利用者の区画の状態', { exact: true }).click();
+  await expect(page.getByLabel('利用者の区画名', { exact: true })).toHaveValue('別の区画');
+});
+
+test('外部モデルの後の章を見ながら最初の章へ黙って追加しない', async ({ page }) => {
+  const agreement = addAgreementStep(emptyAgreement(), {
+    source: 'API',
+    target: '記録',
+    action: '保存する',
+    perspective: 'process',
+    intent: 'allow',
+    tentative: true,
+  });
+  const chapter = structuredClone(agreement.flows[0].chapters[0]);
+  chapter.id = 'secondChapter';
+  chapter.label = '後の章';
+  chapter.steps[0].id = 'secondStep';
+  agreement.flows[0].chapters.push(chapter);
+  await page.goto(offline);
+  await page.locator('#open').setInputFiles({
+    name: 'chapters.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(writeAgreementDraft(agreement)),
+  });
+  await page.getByRole('combobox', { name: '章', exact: true }).selectOption('1');
+  await add(page, rows[0]);
+  await expect(page.getByRole('alert')).toContainText('追加できるのは最初の章');
+  await expect(page.getByRole('combobox', { name: '章', exact: true })).toHaveValue('1');
+  await expect(page.locator('.step-list li')).toHaveCount(1);
+  await page.getByRole('combobox', { name: '章', exact: true }).selectOption('0');
+  await page.getByRole('button', { name: '流れを追加', exact: true }).click();
+  await expect(page.locator('.step-list li')).toHaveCount(2);
 });
 
 test('別観点の追加を取り消すと前の図へ戻り、別の設計を開くと最初から表示する', async ({ page }) => {

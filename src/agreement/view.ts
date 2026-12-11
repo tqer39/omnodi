@@ -52,7 +52,7 @@ export interface AgreementViewState {
   position: number;
   camera: { x: number; y: number; scale: number };
 }
-/** DOM とイベントをこの入口に閉じ、既存のビューアーを変更しない。 */
+/** DOM とイベントをこの入口に閉じ、既存の構成探索画面への影響を避ける。 */
 export function mountAgreement(
   root: HTMLElement,
   agreement: Agreement,

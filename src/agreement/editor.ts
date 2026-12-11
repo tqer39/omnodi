@@ -62,7 +62,13 @@ export function mountAgreementEditor(root: HTMLElement): void {
       requestedPerspective &&
       (viewState.perspective !== requestedPerspective || viewState.chapterIndex !== 0)
     )
-      viewState = { ...viewState, chapterIndex: 0, perspective: requestedPerspective, position: 0 };
+      viewState = {
+        ...viewState,
+        chapterIndex: 0,
+        perspective: requestedPerspective,
+        position: 0,
+        camera: { x: 0, y: 0, scale: 1 },
+      };
     dispose?.();
     const preview = el('#agreement-root');
     if (agreement.flows.length)
@@ -101,11 +107,15 @@ export function mountAgreementEditor(root: HTMLElement): void {
           .find((s) => s.id === select.dataset.editorStep)
           ?.facts.find((f) => f.key === 'flowStatus')?.state ?? 'undecided';
     }
+    const componentRows = new Map(
+      Array.from(
+        root.querySelectorAll<HTMLElement>('[data-component-id]'),
+        (row) => [row.dataset.componentId, row] as const,
+      ),
+    );
     for (const component of agreement.components) {
       const fact = component.facts.find((f) => f.key === 'zone');
-      const row = Array.from(root.querySelectorAll<HTMLElement>('[data-component-id]')).find(
-        (n) => n.dataset.componentId === component.id,
-      )!;
+      const row = componentRows.get(component.id)!;
       row.querySelector<HTMLInputElement>('input')!.value = String(fact?.value ?? '');
       row.querySelector<HTMLSelectElement>('select')!.value = fact?.state ?? 'undecided';
     }
@@ -127,6 +137,10 @@ export function mountAgreementEditor(root: HTMLElement): void {
     event.preventDefault();
     const fields = new FormData(form);
     try {
+      if ((dispose?.getState().chapterIndex ?? 0) !== 0)
+        throw new Error(
+          '追加できるのは最初の章です。図の「章」で最初の章を選んでください。章の編集は次の段階で追加します。',
+        );
       change(
         addAgreementStep(agreement, {
           source: String(fields.get('source')),
@@ -190,10 +204,18 @@ export function mountAgreementEditor(root: HTMLElement): void {
             return;
           }
           const value = target.value.trim();
-          if (fact.value === value && fact.state !== 'undecided') return;
+          if (fact.value === value && fact.state !== 'undecided') {
+            target.value = value;
+            return;
+          }
           fact.value = value;
           fact.state = 'tentative';
         } else {
+          if (
+            target.value === 'confirmed' &&
+            (fact.value === undefined || fact.value === '検討中の区画')
+          )
+            throw new Error('仮置きした区画は、区画名を入力してから確定してください。');
           fact.state = target.value as 'tentative' | 'confirmed' | 'undecided';
           if (fact.state === 'undecided') delete fact.value;
           else if (fact.value === undefined) fact.value = '検討中の区画';
