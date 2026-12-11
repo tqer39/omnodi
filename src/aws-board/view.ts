@@ -293,8 +293,11 @@ export function mountAWSBoard(root: HTMLElement): void {
       let az = node.az;
       if (['both', 'ab', 'bc', 'all'].includes(az) && node.zone in boardRows) {
         if (event.detail === 0) {
+          const cell = layout.cells.find((c) => c.region === node.region && c.zone === node.zone)!;
           root
-            .querySelector<SVGElement>(`[data-action="place:${node.zone}"][data-az="a"]`)
+            .querySelector<SVGElement>(
+              `[data-action="place:${node.zone}"][data-region="${CSS.escape(node.region)}"][data-az="${cell.az}"]`,
+            )
             ?.focus();
           return;
         }

@@ -57,7 +57,7 @@
 ## セキュリティの段階
 
 [AWS Cloud Security Maturity Model v3][maturity]の 4 段階を名称として使う。
-旧 v2 のモデルから v3 への案内は [AWS Security Maturity Model の入口][maturity-home]で確認できる。
+[AWS Security Maturity Model の入口][maturity-home]から Cloud 版を開ける。
 2026-12-12 に v3 の公開ページを確認。段階は組織の能力と対策の成熟の道筋で、単一の構成図や業種の格付けではない。
 
 | 条件             | 勧める検討の到達点                            | AWS の根拠と Omnodi の判断                                                                                                                                  |

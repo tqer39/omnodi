@@ -1,8 +1,66 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { writeAWSBoard, readAWSBoard, boardNodes } from '../../src/core/aws-board.js';
+import {
+  writeAWSBoard,
+  readAWSBoard,
+  boardNodes,
+  boardRegions,
+  configureBoard,
+  emptyAWSBoard,
+  addBoardNode,
+} from '../../src/core/aws-board.js';
 import { levelBoard, levelEdges } from '../aws-board-level-fixture.js';
 const offline = new URL('../../artifacts/aws-board/editor.html', import.meta.url).href;
+
+for (const azCount of [2, 3] as const)
+  for (const [width, height] of [
+    [1280, 720],
+    [760, 900],
+    [375, 812],
+  ]) {
+    test(`複数 AZ の部品からキーボードで配置してもリージョンを保つ (${azCount} AZ, ${width})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      let board = configureBoard(emptyAWSBoard(), azCount, 2);
+      const [primary, recovery] = boardRegions(board);
+      const wide = azCount === 3 ? 'all' : 'both';
+      board = addBoardNode(board, 'ecs', 'application', wide, primary.id);
+      board = addBoardNode(board, 'ecs', 'application', wide, recovery.id);
+      await page.goto(offline);
+      await page.locator('#board-open').setInputFiles({
+        name: 'keyboard.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(writeAWSBoard(board)),
+      });
+      for (const [node, region, az, addedId] of [
+        ['ecs2', recovery.id, wide, 'ecs3'],
+        ['ecs1', primary.id, 'a', 'ecs4'],
+      ]) {
+        await page.getByRole('button', { name: 'ECS', exact: true }).focus();
+        await page.keyboard.press('Enter');
+        await page.locator(`[data-action="node:${node}"]`).focus();
+        await page.keyboard.press('Enter');
+        await expect(
+          page.locator(
+            `[data-action="place:application"][data-region="${region}"][data-az="${az}"]`,
+          ),
+        ).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('alert')).toBeEmpty();
+        const download = page.waitForEvent('download');
+        await page.getByRole('button', { name: 'ファイルに保存', exact: true }).focus();
+        await page.keyboard.press('Enter');
+        const saved = readAWSBoard(await readFile((await (await download).path())!, 'utf8'));
+        const nodes = boardNodes(saved);
+        expect(nodes.find((n) => n.id === addedId)!.region).toBe(region);
+        expect(nodes.find((n) => n.id === addedId)!.az).toBe(az);
+        expect(nodes.filter((n) => n.region === recovery.id)).toHaveLength(2);
+        expect(nodes.filter((n) => n.region === primary.id)).toHaveLength(node === 'ecs1' ? 2 : 1);
+        await page.keyboard.press('Escape');
+      }
+    });
+  }
 
 for (const [width, height] of [
   [1280, 720],
