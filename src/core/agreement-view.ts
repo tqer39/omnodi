@@ -246,6 +246,55 @@ export function layoutAgreement(
   perspective: AgreementPerspective,
   compact = false,
 ): AgreementMap {
+  const first = layoutAgreementColumns(agreement, chapter, perspective, compact, new Set());
+  if (compact || !['network', 'security'].includes(perspective) || !first.nodes.length)
+    return first;
+  const maxHeight = Math.floor((438 * Math.min(...first.nodes.map((n) => n.fontSize))) / 14);
+  const folded = new Set(
+    first.groups
+      .filter((g) => {
+        const members = first.nodes.filter((n) => n.group === g.id);
+        return (
+          members.length > 1 &&
+          members.reduce((sum, n) => sum + n.height, 0) + (members.length - 1) * 3 + 52 + 26 >
+            maxHeight
+        );
+      })
+      .map((g) => g.id),
+  );
+  if (folded.size) return layoutAgreementColumns(agreement, chapter, perspective, false, folded);
+  const canRoute = (map: AgreementMap): boolean => {
+    try {
+      routeAgreement(map, map.steps[0], 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (canRoute(first)) return first;
+  // 密な縦列で戻り線を通せない場合も、大きな区画だけを分けて再確認する。
+  for (const group of first.groups) {
+    if (first.nodes.filter((n) => n.group === group.id).length <= 6) continue;
+    const candidate = layoutAgreementColumns(
+      agreement,
+      chapter,
+      perspective,
+      false,
+      new Set([group.id]),
+    );
+    if (candidate.height <= maxHeight && canRoute(candidate)) return candidate;
+  }
+  return first;
+}
+
+/** 名前の高さで収まらない区画だけを、元の順番を保つ二つの縦列へ分ける。 */
+function layoutAgreementColumns(
+  agreement: Agreement,
+  chapter: AgreementChapter,
+  perspective: AgreementPerspective,
+  compact: boolean,
+  folded: ReadonlySet<string>,
+): AgreementMap {
   const width = compact ? 392 : 1160;
   const steps = chapter.steps.filter((s) => s.perspective === perspective);
   const components = agreementParticipants(agreement, chapter, perspective);
@@ -269,7 +318,14 @@ export function layoutAgreement(
     for (const { meaning, members } of groups)
       entries.push({
         meaning,
-        columns: perspective === 'authentication' ? columnsFor(members, steps) : [members],
+        columns: folded.has(meaning.id)
+          ? [
+              members.slice(0, Math.ceil(members.length / 2)),
+              members.slice(Math.ceil(members.length / 2)),
+            ]
+          : perspective === 'authentication'
+            ? columnsFor(members, steps)
+            : [members],
       });
   }
   // 長い一直線は隣接する二部品ずつ縦に読み、次の列へ進む。名前を細い枠へ押し込めない。
@@ -290,6 +346,7 @@ export function layoutAgreement(
   const fontSize = components.length > 8 ? 17 : 24;
   const maxRows = Math.max(...flat.map((column) => column.members.length));
   const shortRows = !compact && maxRows > 4;
+  const reserveStacked = shortRows && ['network', 'security'].includes(perspective);
   // 狭い列の余白を長い部品名へ配分し、1 件の長名だけで全体が縮むことを防ぐ。
   const weights = flat.map(({ members }) =>
     Math.max(0, ...members.map((c) => agreementTextLines(c.label, 2).length - 2)),
@@ -309,23 +366,24 @@ export function layoutAgreement(
   flat.forEach(({ members }, i) =>
     members.forEach((c) => {
       const fit = (nodeWidths[i] - 18) / agreementTextWidth(c.label);
-      nodeFonts.set(c.id, fit >= fontSize * 0.9 && fit < fontSize ? fit : fontSize);
+      nodeFonts.set(
+        c.id,
+        components.length <= 8 && fit >= fontSize * 0.9 && fit < fontSize ? fit : fontSize,
+      );
     }),
   );
   const heights = new Map<string, number>();
-  flat.forEach(({ members }, i) =>
-    members.forEach((c) =>
-      heights.set(
-        c.id,
-        Math.max(
-          shortRows ? 30 : 76,
-          agreementTextLines(c.label, Math.max(2, (nodeWidths[i] - 16) / nodeFonts.get(c.id)!))
-            .length *
-            (fontSize + 5) +
-            (shortRows ? 8 : 22),
-        ),
-      ),
-    ),
+  flat.forEach(({ entry, members }, i) =>
+    members.forEach((c) => {
+      const font = nodeFonts.get(c.id)!;
+      const lines = agreementTextLines(c.label, Math.max(2, (nodeWidths[i] - 16) / font)).length;
+      // 折り返し後の二行名には、製品名も読める補助行の高さを残す。
+      const minimum = folded.has(entry.meaning.id) ? 64 : reserveStacked ? 37 : shortRows ? 34 : 76;
+      const base = Math.max(minimum, lines * (fontSize + 5) + (shortRows ? 8 : 22));
+      const subGap =
+        base >= 60 ? 18 : font >= 20 ? (reserveStacked ? 21 : 17) : reserveStacked ? 17 : 14;
+      heights.set(c.id, Math.max(base, font + (lines - 1) * (font + 5) + subGap + 3));
+    }),
   );
   const entryWidths = new Map<(typeof entries)[number], number>();
   let offset = 0;
@@ -346,8 +404,8 @@ export function layoutAgreement(
     members.reduce((sum, c) => sum + heights.get(c.id)!, 0);
   const contentHeight = (members: AgreementComponent[], gap: number) =>
     sumHeight(members) + Math.max(0, members.length - 1) * gap;
-  let gap = shortRows ? 6 : 48,
-    padding = shortRows ? 46 : 134,
+  let gap = shortRows ? 3 : 48,
+    padding = shortRows ? 34 : 134,
     topPadding = shortRows ? 20 : 48,
     inset = shortRows ? 40 : 120;
   // 1280×720 の固定枠（61vh）で、余白による縮小だけで名前が 14px を割らないようにする。
@@ -372,6 +430,11 @@ export function layoutAgreement(
           ),
       ),
     );
+  }
+  // 行間をゼロにしても僅かに超える場合は、見出しと枠内の余白から収める。
+  if (!compact && shortRows && headerHeight + bodyHeight() + padding > maxHeight) {
+    padding = Math.max(26, Math.min(padding, maxHeight - headerHeight - bodyHeight()));
+    topPadding = 17;
   }
   const height = compact
     ? components.reduce((sum, c) => sum + heights.get(c.id)! + 86, 0) +

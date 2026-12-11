@@ -368,3 +368,95 @@ nav button {
 .heading-details {
   overflow-wrap: anywhere;
 }
+.diagram-layout {
+  display: grid;
+  min-width: 0;
+}
+.step-panel {
+  border-top: 1px solid var(--line);
+  padding: 8px 10px;
+}
+.step-panel .step-list {
+  margin: 0;
+  padding-left: 30px;
+}
+.step-list li {
+  position: relative;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.step-list li.current {
+  border: 2px solid var(--accent);
+  background: var(--surface);
+}
+.step-indicator {
+  display: none;
+  position: absolute;
+  left: -36px;
+  top: 0;
+  font-weight: 700;
+}
+.current .step-indicator {
+  display: block;
+}
+.step-list li:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+.node-subtitle {
+  text-anchor: middle;
+  fill: var(--muted);
+  font-size: 12px;
+}
+.diagram-annotation rect {
+  fill: var(--paper);
+  stroke: var(--line);
+  stroke-width: 0.5;
+}
+.diagram-detail-label {
+  fill: var(--ink);
+  font-size: 14px;
+}
+.flow-dot {
+  fill: var(--accent);
+  stroke: var(--paper);
+  stroke-width: 1.5;
+}
+.blocked .flow-dot {
+  fill: var(--danger);
+}
+.edge .flow-direction {
+  fill: var(--danger);
+  stroke: none;
+}
+.unrelated {
+  opacity: 0.66;
+}
+@media (min-width: 1240px) {
+  .diagram-layout {
+    grid-template-columns: minmax(0, 1fr) 220px;
+  }
+  .step-panel {
+    border-top: 0;
+    border-left: 1px solid var(--line);
+    height: clamp(310px, 61vh, 500px);
+    overflow-y: auto;
+  }
+}
+
+.step-list li.tentative {
+  border-style: dashed;
+  border-width: 2px;
+}
+
+.node.unrelated .node-subtitle,
+.node.unrelated .node-badge {
+  fill: var(--ink);
+}
+
+@media (min-width: 1240px) {
+  html {
+    scrollbar-gutter: stable;
+  }
+}

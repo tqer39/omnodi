@@ -403,16 +403,20 @@ test('重複・入れ子の agreement と閉じ忘れを拒否する', () => {
 });
 
 test('構文の記号・キーワードを引用文字列で代用できない', () => {
+  const componentBlock = source.match(/component database[^\n]*\{/u)![0];
   for (const [from, to] of [
     ['agreement {', 'agreement "{"'],
-    ['role="データベース" {', 'role="データベース" "{"'],
+    [componentBlock, componentBlock.slice(0, -1) + '"{"'],
     ['step request', '"step" request'],
     ['fact zone', '"fact" zone'],
     ['role="利用者"', 'role "=" "利用者"'],
     ['[customer, entry', '[customer "," entry'],
     ['\n  }\n}', '\n  "}"\n}'],
-  ])
-    assert.equal(parseDSL(source.replace(from!, to!)).diagram, undefined);
+  ]) {
+    const changed = source.replace(from!, to!);
+    assert.notEqual(changed, source);
+    assert.equal(parseDSL(changed).diagram, undefined);
+  }
 });
 
 test('既存リソース・接続・ビューとの併記と再出力した位置を保持する', () => {

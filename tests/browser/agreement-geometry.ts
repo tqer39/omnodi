@@ -9,7 +9,8 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
     'viewBox',
     new RegExp(`^0 0 ${page.viewportSize()!.width <= 700 ? 392 : 1160} `),
   );
-  const collisions = await page.locator('.world').evaluate((world) => {
+  const collisions = await page.locator('.canvas svg').evaluate((svg) => {
+    const world = svg.querySelector('.world')!;
     type Box = { x: number; y: number; width: number; height: number };
     type Point = { x: number; y: number };
     const visible = (element: Element) => getComputedStyle(element).visibility !== 'hidden';
@@ -40,9 +41,9 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
       }
       return lo < hi && hi > 0 && lo < 1;
     };
-    const labels = [...world.querySelectorAll('.step-badge,.provisional,.node-badge')].filter(
-      visible,
-    );
+    const labels = [
+      ...world.querySelectorAll('.step-badge,.provisional,.node-badge,.diagram-annotation rect'),
+    ].filter(visible);
     const nodes = [...world.querySelectorAll('.node rect')].filter(visible);
     const headings = [...world.querySelectorAll('.region-label')].filter(visible);
     const paths = [...world.querySelectorAll<SVGPathElement>('.edge > path:first-of-type')]
@@ -88,7 +89,7 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
       for (const mark of [...world.querySelectorAll('.stop-mark')].filter(visible))
         if (overlap(bounds, box(mark))) failures.push(`${identify(label)} × 停止印`);
     }
-    const area = (world as SVGGraphicsElement).ownerSVGElement!.viewBox.baseVal;
+    const area = (svg as SVGSVGElement).viewBox.baseVal;
     for (const line of paths) {
       if (line.points.some((p) => p.x < 0 || p.y < 0 || p.x > area.width || p.y > area.height))
         failures.push(`線 ${identify(line.element)} が図の外`);
@@ -129,6 +130,32 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         text.y + text.height > frame.y + frame.height
       )
         failures.push(`部品名 ${label.textContent} が枠の外`);
+    }
+    for (const subtitle of [...world.querySelectorAll('.node-subtitle')].filter(visible)) {
+      const bounds = box(subtitle),
+        frame = box(subtitle.closest('.node')!.querySelector('rect')!);
+      if (
+        bounds.x < frame.x ||
+        bounds.x + bounds.width > frame.x + frame.width ||
+        bounds.y < frame.y ||
+        bounds.y + bounds.height > frame.y + frame.height
+      )
+        failures.push('箱内の補助行が枠の外');
+      if (overlap(bounds, box(subtitle.closest('.node')!.querySelector('.node-label')!)))
+        failures.push('名前と補助行の交差');
+    }
+    for (const text of [...world.querySelectorAll('.diagram-detail-label')].filter(visible)) {
+      const bounds = box(text),
+        frame = box(text.closest('.diagram-annotation')!.querySelector('rect')!);
+      if (
+        bounds.x < frame.x ||
+        bounds.x + bounds.width > frame.x + frame.width ||
+        bounds.y < frame.y ||
+        bounds.y + bounds.height > frame.y + frame.height
+      )
+        failures.push(
+          `図内の詳細文字が枠の外：${svg.querySelector('#map-title')?.textContent} ${JSON.stringify({ bounds, frame })}`,
+        );
     }
     return failures;
   });

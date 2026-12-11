@@ -816,3 +816,54 @@ test('同じ境界を挟む上下の停止印を重ねず、上向きは境界�
   assert.equal(up.points.at(-2)!.x, up.endX);
   assert.ok(up.points.at(-2)!.y > up.endY);
 });
+
+test('12文字名が縦に収まらない区画だけを二列にし、他の区画と入力順を保つ', () => {
+  const components: Agreement['components'] = Array.from({ length: 12 }, (_, i) => ({
+    id: `g${i}`,
+    label: i < 10 ? '注文受付決済依頼処理基盤' : `部品${i}`,
+    role: '処理基盤',
+    facts: [
+      { key: 'zone', state: 'confirmed', value: i < 10 ? '内側' : '外側' },
+      { key: 'trustLevel', state: 'confirmed', value: i < 10 ? 'internal' : 'external' },
+    ],
+  }));
+  const data: Agreement = {
+    components,
+    flows: [
+      {
+        id: 'f',
+        label: '区画',
+        chapters: [{ id: 'c', label: '章', components: components.map((c) => c.id), steps: [] }],
+      },
+    ],
+  };
+  const chapter = data.flows[0].chapters[0];
+  for (const perspective of ['network', 'security'] as const) {
+    chapter.steps = components.map((c, i) => ({
+      id: `s${i}`,
+      source: c.id,
+      target: components[(i + 1) % 12].id,
+      perspective,
+      intent: 'allow',
+      action: '依頼する',
+      description: '部品が次の部品へ依頼します。',
+      facts: [],
+    }));
+    const map = layoutAgreement(data, chapter, perspective);
+    assert.deepEqual(map, layoutAgreement(data, chapter, perspective));
+    assert.equal(
+      new Set(map.nodes.filter((n) => Number(n.component.id.slice(1)) < 10).map((n) => n.x)).size,
+      2,
+    );
+    assert.equal(
+      new Set(map.nodes.filter((n) => Number(n.component.id.slice(1)) >= 10).map((n) => n.x)).size,
+      1,
+    );
+    assert.deepEqual(
+      map.nodes.filter((n) => Number(n.component.id.slice(1)) < 10).map((n) => n.component.id),
+      components.slice(0, 10).map((c) => c.id),
+    );
+    for (const [i, step] of map.steps.entries())
+      assert.doesNotThrow(() => routeAgreement(map, step, i));
+  }
+});
