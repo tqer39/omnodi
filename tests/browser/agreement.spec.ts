@@ -26,6 +26,11 @@ for (const color of ['light', 'dark'] as const) {
         for (const detail of ['やさしく', 'くわしく']) {
           await page.getByRole('button', { name: view, exact: true }).click();
           await page.getByRole('button', { name: detail, exact: true }).click();
+          if (view === '認証') {
+            await expect(
+              page.locator('.node-label').filter({ hasText: 'API の権限' }).locator('tspan'),
+            ).toHaveCount(1);
+          }
           const coordinates = await page
             .locator('.node rect')
             .evaluateAll((nodes) => nodes.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
@@ -855,4 +860,71 @@ test('2 本指のピンチは固定中に効かず、自由操作の拡大とキ
   await page.getByRole('button', { name: '説明（固定）', exact: true }).click();
   await expect(world).toHaveAttribute('transform', original!);
   await context.close();
+});
+
+test('12 個の普通の日本語名を二行以内で読み、線と番号を避ける', async ({ page }) => {
+  const names = [
+    '利用者の端末',
+    '公開側の入口',
+    '注文受付サービス',
+    '注文処理機能',
+    '在庫確認機能',
+    '配送手配機能',
+    '外向きの出口',
+    '決済サービス',
+    '注文保存機能',
+    '通知配信機能',
+    '監査記録サービス',
+    '結果表示画面',
+  ];
+  const components = names.map((label, i) => ({ id: `j${i}`, label, role: 'API', facts: [] }));
+  const data: Agreement = {
+    components,
+    flows: [
+      {
+        id: 'f',
+        label: '日本語名',
+        chapters: [
+          {
+            id: 'c',
+            label: '12 部品',
+            components: components.map((c) => c.id),
+            steps: components.slice(1).map((c, i) => ({
+              id: `s${i}`,
+              source: `j${i}`,
+              target: c.id,
+              perspective: 'process',
+              action: '依頼する',
+              description: `${names[i]}が${c.label}に依頼します。`,
+              intent: 'allow',
+              facts: [],
+            })),
+          },
+        ],
+      },
+    ],
+  };
+  const bundle = await build({
+    stdin: {
+      contents: `import {mountAgreement} from './src/agreement/view.ts';mountAgreement(document.querySelector('main'),${JSON.stringify(data)},'日本語名');`,
+      resolveDir: process.cwd(),
+      loader: 'ts',
+    },
+    bundle: true,
+    write: false,
+    format: 'iife',
+  });
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setContent(
+    `<html lang="ja"><style>${await readFile('src/agreement/style.css', 'utf8')}</style><body><main id="agreement-root"></main></body></html>`,
+  );
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  for (let step = 0; step <= 11; step++) {
+    await expectAgreementGeometry(page);
+    for (const label of await page.locator('.node-label').all())
+      expect(await label.locator('tspan').count()).toBeLessThanOrEqual(2);
+    if (step === 0 || step === 6)
+      await page.screenshot({ path: `${shots}/japanese-twelve-${step}.png` });
+    if (step < 11) await page.getByRole('button', { name: '次のステップ' }).click();
+  }
 });

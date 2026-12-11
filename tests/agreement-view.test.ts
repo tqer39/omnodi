@@ -420,3 +420,114 @@ test('認証の区分・受け手が未定・区画名が同じなら境界と�
     /未定.*配置に使えない値/,
   );
 });
+
+test('認証の名前は一文字だけを残さず、語の切れ目で折り返す', () => {
+  assert.deepEqual(agreementTextLines('API の権限', 5), ['API の', '権限']);
+  const map = layoutAgreement(agreement, chapter, 'authentication');
+  const node = map.nodes.find((n) => n.component.label === 'API の権限')!;
+  assert.ok(node);
+  assert.equal(
+    agreementTextLines(node.component.label, (node.width - 16) / node.fontSize).length,
+    1,
+  );
+  assert.ok(node.fontSize >= 21.6);
+});
+
+test('同じ辺への接続点は送り手と受け手を合わせて相手の高さ順に並ぶ', () => {
+  for (const perspective of agreementPerspectives) {
+    const map = layoutAgreement(agreement, chapter, perspective);
+    for (const node of map.nodes)
+      for (const side of [-1, 1]) {
+        const contacts = map.steps
+          .flatMap((step, i) => {
+            if (
+              step.intent === 'block' ||
+              (step.source !== node.component.id && step.target !== node.component.id)
+            )
+              return [];
+            const source = step.source === node.component.id;
+            const other = map.nodes.find(
+              (n) => n.component.id === (source ? step.target : step.source),
+            )!;
+            const line = routeAgreement(map, step, i);
+            const point = source ? line.points[0] : line.points.at(-1)!;
+            if (
+              point.x !== node.x + (side > 0 ? node.width : 0) ||
+              Math.sign(other.x - node.x) !== side
+            )
+              return [];
+            return [{ height: other.y + other.height / 2, port: point.y }];
+          })
+          .sort((a, b) => a.height - b.height);
+        for (let i = 1; i < contacts.length; i++)
+          if (contacts[i].height > contacts[i - 1].height)
+            assert.ok(
+              contacts[i].port > contacts[i - 1].port,
+              `${perspective} ${node.component.id}`,
+            );
+      }
+  }
+});
+
+test('ネットワークの入口と出口は API の左辺で上下の順を逆転させない', () => {
+  const map = layoutAgreement(agreement, chapter, 'network');
+  const inbound = routeAgreement(map, map.steps[1], 1);
+  const outbound = routeAgreement(map, map.steps[2], 2);
+  assert.equal(inbound.endX, outbound.points[0].x);
+  assert.ok(inbound.endY < outbound.points[0].y);
+});
+
+test('空白を伴う語の移動で空行を作らない', () => {
+  assert.deepEqual(agreementTextLines('ああああ サービス', 4), ['ああああ', 'サービス']);
+});
+
+test('短名が混ざる一直線も折り返し、同じ列の縦の連鎖は中央でつなぐ', () => {
+  const data = structuredClone(agreement);
+  data.components = Array.from({ length: 12 }, (_, i) => ({
+    id: `j${i}`,
+    label: i === 0 ? 'DB' : '注文受付サービス',
+    role: 'API',
+    facts: [],
+  }));
+  const c = data.flows[0].chapters[0];
+  c.components = data.components.map((n) => n.id);
+  c.steps = data.components.slice(1).map((n, i) => ({
+    id: `s${i}`,
+    source: `j${i}`,
+    target: n.id,
+    perspective: 'process',
+    action: '依頼する',
+    description: '注文を依頼します。',
+    intent: 'allow',
+    facts: [],
+  }));
+  const map = layoutAgreement(data, c, 'process');
+  assert.equal(new Set(map.nodes.map((n) => n.x)).size, 6);
+  assert.ok(map.nodes.every((n) => n.width > 120));
+  const vertical = routeAgreement(map, map.steps[0], 0);
+  assert.equal(vertical.points[0].x, vertical.endX);
+});
+
+test('区画内で縦に三部品が続いても途中の送り手を斜めにずらさない', () => {
+  const data = structuredClone(agreement);
+  data.components = data.components.slice(0, 3);
+  const c = data.flows[0].chapters[0];
+  c.components = data.components.map((n) => n.id);
+  c.steps = data.components.slice(1).map((n, i) => ({
+    id: `v${i}`,
+    source: data.components[i].id,
+    target: n.id,
+    perspective: 'network',
+    action: '依頼する',
+    description: '処理を依頼します。',
+    intent: 'allow',
+    facts: [],
+  }));
+  data.components.forEach(
+    (n) => (n.facts = [{ key: 'zone', state: 'confirmed', value: '共通区画' }]),
+  );
+  const map = layoutAgreement(data, c, 'network');
+  const line = routeAgreement(map, map.steps[1], 1);
+  assert.equal(line.points[0].x, line.endX);
+  assert.equal(line.points[0].x, map.nodes[1].x + map.nodes[1].width / 2);
+});

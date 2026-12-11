@@ -271,7 +271,7 @@ export function mountAgreement(
       .map((n) => {
         const c = n.component;
         const provisional = tentative(c.facts);
-        const labelChars = Math.max(2, Math.floor((n.width - 16) / n.fontSize));
+        const labelChars = Math.max(2, (n.width - 16) / n.fontSize);
         const labelLines = wrap(c.label, labelChars);
         const labelY = n.y + (n.height - labelLines.length * (n.fontSize + 5)) / 2 + n.fontSize;
         return `<g class="node ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${provisional ? `<text class="node-badge" x="${n.badgeSide === 'left' ? n.x - 8 : n.x + n.width + (n.badgeSide === 'right' ? 20 : -12)}" y="${n.y - 6}">仮</text>` : ''}</g>`;
