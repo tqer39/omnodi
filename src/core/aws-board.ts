@@ -14,7 +14,29 @@ export type BoardKind = keyof typeof boardKinds;
 export const boardRows = { public: '公開', application: 'アプリ', data: 'データ' } as const;
 export type BoardRow = keyof typeof boardRows;
 export type BoardZone = BoardRow | 'external' | 'service';
-export type BoardAZ = 'a' | 'c' | 'both';
+export type BoardAZ = 'a' | 'b' | 'c' | 'ab' | 'bc' | 'both' | 'all';
+export const boardStates = {
+  active: '稼働',
+  stopped: '止めておく',
+  scaled: '少数で稼働',
+  replica: '複製',
+  backup: 'バックアップ',
+} as const;
+export const boardRegions = (board: AWSBoard) =>
+  board.diagram.resources.filter((r) => r.type === 'region');
+export const boardAZs = (
+  board: AWSBoard,
+  region = boardRegions(board)[0].id,
+): ('a' | 'b' | 'c')[] => {
+  const vpc = board.diagram.resources.find((r) => r.type === 'vpc' && r.parentId === region);
+  return board.diagram.resources.some(
+    (r) => r.type === 'subnet' && r.parentId === vpc?.id && r.attributes.az === 'b',
+  )
+    ? ['a', 'b', 'c']
+    : ['a', 'c'];
+};
+const azValues = (az: BoardAZ): string[] =>
+  az === 'both' ? ['a', 'c'] : az === 'all' ? ['a', 'b', 'c'] : [...az];
 export type BoardRule = 'rds-row' | 'compute-row' | 'alb-row' | 'single-az';
 export interface BoardException {
   node: string;
@@ -34,6 +56,8 @@ export interface BoardNode {
   zone: BoardZone;
   az: BoardAZ;
   groups: string[];
+  region: string;
+  state?: keyof typeof boardStates;
 }
 export interface BoardIssue {
   node: string;
@@ -69,7 +93,7 @@ export function emptyAWSBoard(): AWSBoard {
       views: [],
       diagnostics: [],
       resources: [
-        resource('region', 'region', 'リージョン（未指定）'),
+        resource('region', 'region', 'リージョン 1'),
         resource('vpc', 'vpc', 'VPC', 'region'),
         ...Object.keys(boardRows).flatMap((row) =>
           ['a', 'c'].map((az) =>
@@ -107,7 +131,19 @@ export function boardNodes(board: AWSBoard): BoardNode[] {
         kind,
         label: r.label,
         zone,
-        az: subnets.length === 2 ? 'both' : ((subnets[0]?.attributes.az as BoardAZ) ?? 'both'),
+        az: (subnets
+          .map((s) => s.attributes.az)
+          .sort()
+          .join('')
+          .replace('ac', 'both')
+          .replace('abc', 'all') || 'both') as BoardAZ,
+        region:
+          board.diagram.resources.find((v) => v.id === r.parentId && v.type === 'vpc')?.parentId ??
+          r.parentId ??
+          boardRegions(board)[0].id,
+        ...(typeof r.attributes.role === 'string' && Object.hasOwn(boardStates, r.attributes.role)
+          ? { state: r.attributes.role as keyof typeof boardStates }
+          : {}),
         groups: boardGroups(board)
           .filter(
             (g) =>
@@ -125,8 +161,9 @@ export function canPlace(board: AWSBoard, kind: BoardKind, zone: BoardZone): boo
     ? zone === wanted
     : zone in boardRows && (board.mode === 'free' || zone === wanted);
 }
-function placement(node: BoardNode): string {
-  return `${node.zone}:${node.az}`;
+function placement(node: BoardNode, board: AWSBoard): string {
+  // 旧保存の主リージョンの例外キーは、境界の ID によらず維持する。
+  return `${node.zone}:${node.az}${node.region === boardRegions(board)[0].id ? '' : ':' + node.region}`;
 }
 export function boardIssues(board: AWSBoard, includeExcepted = false): BoardIssue[] {
   if (board.mode === 'free' && !includeExcepted) return [];
@@ -139,7 +176,7 @@ export function boardIssues(board: AWSBoard, includeExcepted = false): BoardIssu
         rule,
         message: `${node.label}：${message}`,
         fix,
-        placement: placement(node),
+        placement: placement(node, board),
       });
     if (node.kind === 'alb' && node.zone !== 'public')
       add('alb-row', '公開用のサブネットにありません', '公開の段に移す');
@@ -147,7 +184,8 @@ export function boardIssues(board: AWSBoard, includeExcepted = false): BoardIssu
       add('rds-row', 'データ用のサブネットにありません', 'データの段に移す');
     if ((node.kind === 'ecs' || node.kind === 'ec2') && node.zone !== 'application')
       add('compute-row', 'アプリ用のサブネットにありません', 'アプリの段に移す');
-    if (node.az !== 'both') add('single-az', '1 つの AZ にしかありません', '2 つの AZ に広げる');
+    if (azValues(node.az).length === 1)
+      add('single-az', '1 つの AZ にしかありません', '2 つの AZ に広げる');
   }
   return includeExcepted
     ? issues
@@ -168,15 +206,30 @@ function nextId(board: AWSBoard, prefix: string): string {
   while (ids.has(`${prefix}${i}`)) i++;
   return `${prefix}${i}`;
 }
-function setPlacement(board: AWSBoard, id: string, zone: BoardZone, az: BoardAZ): void {
+function setPlacement(
+  board: AWSBoard,
+  id: string,
+  zone: BoardZone,
+  az: BoardAZ,
+  region?: string,
+): void {
   const r = board.diagram.resources.find((r) => r.id === id)!;
   if (!(zone in boardRows)) return;
-  r.attributes.subnets = (az === 'both' ? ['a', 'c'] : [az]).map(
-    (a) =>
-      board.diagram.resources.find(
-        (s) => s.type === 'subnet' && s.attributes.role === zone && s.attributes.az === a,
-      )!.id,
-  );
+  const owner = region ?? boardNodes(board).find((n) => n.id === id)!.region;
+  const vpc = board.diagram.resources.find((v) => v.type === 'vpc' && v.parentId === owner)!;
+  r.parentId = vpc.id;
+  r.attributes.subnets = azValues(az).map((a) => {
+    const subnet = board.diagram.resources.find(
+      (s) =>
+        s.type === 'subnet' &&
+        s.parentId === vpc.id &&
+        s.attributes.role === zone &&
+        s.attributes.az === a,
+    );
+    if (!subnet)
+      throw new Error('移動先に所属する AZ がありません。先に AZ 数を変更してください。');
+    return subnet.id;
+  });
 }
 export function validateAWSBoard(board: AWSBoard): void {
   if (!board || !['free', 'wa'].includes(board.mode) || !Array.isArray(board.exceptions))
@@ -197,32 +250,42 @@ export function validateAWSBoard(board: AWSBoard): void {
     throw new Error('構成の参照か DSL が不正です。');
   const regions = d.resources.filter((r) => r.type === 'region');
   const vpcs = d.resources.filter((r) => r.type === 'vpc');
-  if (regions.length !== 1 || vpcs.length !== 1 || vpcs[0].parentId !== regions[0].id)
-    throw new Error(
-      `リージョンが ${regions.length} つ、VPC が ${vpcs.length} つあります。この画面はリージョン 1 つの中の VPC 1 つを扱います。今の構成探索画面でなら開けます。`,
-    );
-  const subnets = d.resources.filter((r) => r.type === 'subnet');
-  const regionName = [regions[0].label, regions[0].attributes.region]
-    .filter((s) => typeof s === 'string')
-    .join(' / ');
-  if ([...regionName].length > 52 || [...vpcs[0].label].length > 40)
-    throw new Error(
-      '境界名が長いため、この画面の枠に収まりません。リージョンの表示は 52 文字、VPC 名は 40 文字までです。今の構成探索画面でなら開けます。',
-    );
   if (
-    subnets.length !== 6 ||
-    Object.keys(boardRows).some((row) =>
-      ['a', 'c'].some(
-        (az) =>
-          subnets.filter(
-            (s) => s.parentId === vpcs[0].id && s.attributes.role === row && s.attributes.az === az,
-          ).length !== 1,
-      ),
-    )
+    ![1, 2].includes(regions.length) ||
+    vpcs.length !== regions.length ||
+    regions.some((region) => vpcs.filter((v) => v.parentId === region.id).length !== 1)
   )
     throw new Error(
-      'サブネットの用途か AZ の対応が書かれていないか、この画面の範囲と異なります。公開・アプリ・データ（role=public/application/data）と論理 AZ a/c を各 1 つ指定してください。今の構成探索画面でなら開けます。',
+      `リージョンが ${regions.length} つ、VPC が ${vpcs.length} つあります。この画面はリージョン 1〜2 つ、各リージョンの VPC 1 つを扱います。今の構成探索画面でなら開けます。`,
     );
+  const subnets = d.resources.filter((r) => r.type === 'subnet');
+  for (const region of regions) {
+    const vpc = vpcs.find((v) => v.parentId === region.id)!;
+    const regionName = [region.label, region.attributes.region]
+      .filter((s) => typeof s === 'string')
+      .join(' / ');
+    if ([...regionName].length > 52 || [...vpc.label].length > 40)
+      throw new Error(
+        '境界名が長いため、この画面の枠に収まりません。リージョンの表示は 52 文字、VPC 名は 40 文字までです。',
+      );
+    const azs = boardAZs(board, region.id);
+    if (
+      subnets.filter((s) => s.parentId === vpc.id).length !== azs.length * 3 ||
+      Object.keys(boardRows).some((row) =>
+        azs.some(
+          (az) =>
+            subnets.filter(
+              (s) => s.parentId === vpc.id && s.attributes.role === row && s.attributes.az === az,
+            ).length !== 1,
+        ),
+      )
+    )
+      throw new Error(
+        'サブネットの用途か AZ の対応が書かれていないか、この画面の範囲と異なります。公開・アプリ・データと論理 AZ a/c または a/b/c のサブネットを各 1 つ指定してください。今の構成探索画面でなら開けます。',
+      );
+  }
+  if (subnets.some((s) => !vpcs.some((v) => v.id === s.parentId)))
+    throw new Error('サブネットは VPC に所属させてください。');
   const allowed = new Set([
     'region',
     'vpc',
@@ -241,20 +304,22 @@ export function validateAWSBoard(board: AWSBoard): void {
     if (boardKinds[n.kind].zone === 'external' || boardKinds[n.kind].zone === 'service') {
       if (
         r.attributes.subnets !== undefined ||
-        (n.kind === 's3' ? r.parentId !== regions[0].id : r.parentId !== undefined)
+        (n.kind === 's3'
+          ? !regions.some((region) => region.id === r.parentId)
+          : r.parentId !== undefined)
       )
         throw new Error('利用者はリージョン外、S3 はリージョン内の VPC 外に置いてください。');
     } else {
       const refs = r.attributes.subnets;
       if (
-        r.parentId !== vpcs[0].id ||
+        !vpcs.some((v) => v.id === r.parentId) ||
         !Array.isArray(refs) ||
-        ![1, 2].includes(refs.length) ||
+        ![1, 2, 3].includes(refs.length) ||
         new Set(refs).size !== refs.length ||
-        refs.some((id) => !subnets.some((s) => s.id === id)) ||
+        refs.some((id) => !subnets.some((s) => s.id === id && s.parentId === r.parentId)) ||
         refs.some((id) => subnets.find((s) => s.id === id)!.attributes.role !== n.zone)
       )
-        throw new Error('部品の所属先は同じ用途のサブネット 1 つか 2 つにしてください。');
+        throw new Error('部品の所属先は同じ用途・VPC のサブネット 1〜3 つにしてください。');
     }
     if (n.groups.length > 4)
       throw new Error('部品に付ける SG は、印を読めるよう 4 つまでにしてください。');
@@ -315,11 +380,12 @@ export function addBoardNode(
   kind: BoardKind,
   zone: BoardZone,
   az: BoardAZ,
+  regionId = boardRegions(board)[0].id,
 ): AWSBoard {
   if (!canPlace(board, kind, zone)) throw new Error('このモードではその場所に置けません。');
   return editAWSBoard(board, (draft) => {
-    const vpc = draft.diagram.resources.find((r) => r.type === 'vpc')!;
-    const region = draft.diagram.resources.find((r) => r.type === 'region')!;
+    const region = boardRegions(draft).find((r) => r.id === regionId)!;
+    const vpc = draft.diagram.resources.find((r) => r.type === 'vpc' && r.parentId === region.id)!;
     const id = nextId(draft, kind);
     const nodes = boardNodes(draft),
       labels = new Set(nodes.map((n) => n.label));
@@ -334,7 +400,7 @@ export function addBoardNode(
         zone === 'external' ? undefined : zone === 'service' ? region.id : vpc.id,
       ),
     );
-    setPlacement(draft, id, zone, az);
+    setPlacement(draft, id, zone, az, regionId);
   });
 }
 export function moveBoardNode(board: AWSBoard, id: string, zone: BoardZone, az: BoardAZ): AWSBoard {
@@ -485,4 +551,71 @@ export function readAWSBoard(text: string, infra = false): AWSBoard {
   if (bytes(writeAWSBoard(board)) > boardMaxBytes)
     throw new Error('保存する形式で 2 MB を超えるため開けません。');
   return board;
+}
+
+/** 既存部品を失わず、既存 DSL の境界と所属参照だけで枠を変更する。 */
+export function configureBoard(board: AWSBoard, azCount: 2 | 3, regionCount: 1 | 2): AWSBoard {
+  return editAWSBoard(board, (draft) => {
+    const regions = boardRegions(draft);
+    if (regionCount === 1 && regions.length === 2) {
+      const removed = regions[1].id;
+      if (boardNodes(draft).some((n) => n.region === removed))
+        throw new Error('リージョン 2 の部品を消してから枠を減らしてください。');
+      const vpc = draft.diagram.resources.find((r) => r.type === 'vpc' && r.parentId === removed)!;
+      draft.diagram.resources = draft.diagram.resources.filter(
+        (r) => r.id !== removed && r.id !== vpc.id && r.parentId !== vpc.id,
+      );
+    }
+    if (regionCount === 2 && regions.length === 1) {
+      const region = nextId(draft, 'region');
+      draft.diagram.resources.push(resource(region, 'region', 'リージョン 2'));
+      const vpc = nextId(draft, 'vpc');
+      draft.diagram.resources.push(resource(vpc, 'vpc', 'VPC 2', region));
+    }
+    for (const region of boardRegions(draft)) {
+      const vpc = draft.diagram.resources.find(
+        (r) => r.type === 'vpc' && r.parentId === region.id,
+      )!;
+      if (azCount === 2) {
+        for (const node of boardNodes(draft).filter(
+          (n) => n.region === region.id && n.zone in boardRows,
+        ))
+          if (azValues(node.az).includes('b'))
+            setPlacement(draft, node.id, node.zone, node.az === 'b' ? 'a' : 'both');
+        draft.diagram.resources = draft.diagram.resources.filter(
+          (r) => !(r.type === 'subnet' && r.parentId === vpc.id && r.attributes.az === 'b'),
+        );
+      }
+      for (const row of Object.keys(boardRows))
+        for (const az of azCount === 3 ? ['a', 'b', 'c'] : ['a', 'c'])
+          if (
+            !draft.diagram.resources.some(
+              (r) =>
+                r.type === 'subnet' &&
+                r.parentId === vpc.id &&
+                r.attributes.role === row &&
+                r.attributes.az === az,
+            )
+          )
+            draft.diagram.resources.push(
+              resource(
+                nextId(draft, 'subnet'),
+                'subnet',
+                `${boardRows[row as BoardRow]}・AZ ${az}`,
+                vpc.id,
+                { az, role: row, subnetType: row === 'public' ? 'public' : 'private' },
+              ),
+            );
+    }
+  });
+}
+export function changeBoardRegion(board: AWSBoard, id: string, region: string): AWSBoard {
+  return editAWSBoard(board, (draft) => {
+    const n = boardNodes(draft).find((n) => n.id === id)!;
+    const r = draft.diagram.resources.find((r) => r.id === id)!;
+    if (!boardRegions(draft).some((r) => r.id === region) || n.zone === 'external')
+      throw new Error('所属できるリージョンを選んでください。');
+    if (n.zone === 'service') r.parentId = region;
+    else setPlacement(draft, id, n.zone, n.az, region);
+  });
 }

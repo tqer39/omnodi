@@ -150,7 +150,7 @@ footer span,
   display: block;
   width: 100%;
   height: 100%;
-  min-width: 630px;
+  min-width: calc(var(--board-width) * 0.875px);
   min-height: calc(var(--board-height) * 0.875px);
   user-select: none;
 }
@@ -380,7 +380,7 @@ footer {
   #board-svg {
     width: 100%;
     height: auto;
-    min-width: 720px;
+    min-width: calc(var(--board-width) * 1px);
     min-height: 0;
   }
   .board-side {
@@ -398,4 +398,17 @@ footer {
   #board-inspector {
     padding: 8px 10px;
   }
+}
+
+#board-boundaries {
+  margin: 0;
+}
+.node-state {
+  fill: var(--muted);
+  font-size: 12px;
+  text-anchor: middle;
+}
+.board-node.stopped .node-box,
+.board-edge.replication .edge-line {
+  stroke-dasharray: 6 4;
 }

@@ -1,6 +1,11 @@
 import {
   addBoardNode,
   boardGroups,
+  boardAZs,
+  boardRegions,
+  boardStates,
+  configureBoard,
+  changeBoardRegion,
   boardIssues,
   boardKinds,
   boardMaxBytes,
@@ -51,7 +56,7 @@ export function mountAWSBoard(root: HTMLElement): void {
   const history: AWSBoard[] = [];
   const nameDrafts = new Map<string, string>();
   const reasonDrafts = new Map<string, string>();
-  root.innerHTML = `<header><div><span class="brand">Omnodi</span><h1>AWS 構成図</h1></div><div class="tools">${button('取り消す', 'undo', 'aria-label="変更を取り消す"')}${button('保存', 'save', 'aria-label="ファイルに保存"')}${button('開く', 'open', 'aria-label="保存した設計を開く"')}${button('違反 0 件', 'checks', 'aria-controls="board-checks"')}<input id="board-open" type="file" accept=".json,.infra" hidden /></div></header><div id="board-message" role="alert"></div><section id="board-modes" class="modes" aria-label="設計の自由度"></section><div class="board-workbench"><section class="workspace"><div id="board-palette" class="palette" aria-label="置く部品"></div><p id="board-guide" role="status"></p><div class="board-scroll" tabindex="0" aria-label="図のスクロール領域"><svg id="board-svg" role="group" aria-label="AWS 構成図"></svg></div></section><aside id="board-side" class="board-side"><section id="board-inspector" aria-label="選んだ部品の編集"></section><section id="board-checks" aria-label="図から分かる違反の点検"></section></aside></div><footer>${button('悪い例を入れる', 'example')}${button('白紙に戻す', 'clear')}<span>保存していない設計は、再読み込みすると失われます。</span></footer>`;
+  root.innerHTML = `<header><div><span class="brand">Omnodi</span><h1>AWS 構成図</h1></div><section id="board-boundaries" class="tools" aria-label="構成の枠"></section><div class="tools">${button('取り消す', 'undo', 'aria-label="変更を取り消す"')}${button('保存', 'save', 'aria-label="ファイルに保存"')}${button('開く', 'open', 'aria-label="保存した設計を開く"')}${button('違反 0 件', 'checks', 'aria-controls="board-checks"')}<input id="board-open" type="file" accept=".json,.infra" hidden /></div></header><div id="board-message" role="alert"></div><section id="board-modes" class="modes" aria-label="設計の自由度"></section><div class="board-workbench"><section class="workspace"><div id="board-palette" class="palette" aria-label="置く部品"></div><p id="board-guide" role="status"></p><div class="board-scroll" tabindex="0" aria-label="図のスクロール領域"><svg id="board-svg" role="group" aria-label="AWS 構成図"></svg></div></section><aside id="board-side" class="board-side"><section id="board-inspector" aria-label="選んだ部品の編集"></section><section id="board-checks" aria-label="図から分かる違反の点検"></section></aside></div><footer>${button('悪い例を入れる', 'example')}${button('白紙に戻す', 'clear')}<span>状態と破線の複製は設計上の意図です。保存していない設計は、再読み込みすると失われます。</span></footer>`;
   const el = <T extends Element = HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!;
   function report(message: string): void {
     el('board-message').textContent = message;
@@ -139,6 +144,9 @@ export function mountAWSBoard(root: HTMLElement): void {
       `${board.mode === 'free' ? '点検しない' : `違反 ${issues.length} 件`}・例外 ${board.exceptions.length}`;
     root.dataset.panel = selected || selectedEdge ? 'edit' : showChecks ? 'checks' : 'none';
     root.style.setProperty('--board-height', String(layout.height));
+    root.style.setProperty('--board-width', String(layout.width));
+    el('board-boundaries').innerHTML =
+      `<label>AZ 数<select id="board-az-count" data-focus="az-count"><option value="2" ${boardAZs(board).length === 2 ? 'selected' : ''}>2 AZ</option><option value="3" ${boardAZs(board).length === 3 ? 'selected' : ''}>3 AZ</option></select></label><label>リージョン数<select id="board-region-count" data-focus="region-count"><option value="1" ${boardRegions(board).length === 1 ? 'selected' : ''}>1 リージョン</option><option value="2" ${boardRegions(board).length === 2 ? 'selected' : ''}>2 リージョン</option></select></label>`;
     el('board-modes').innerHTML = [
       ['free', 'フリー', 'どのサブネットにも置ける。設計の点検はしない'],
       ['wa', 'Well-Architected', '置ける場所を絞り、図から分かる違反を点検する'],
@@ -176,19 +184,43 @@ export function mountAWSBoard(root: HTMLElement): void {
               `<option value="${id}" ${node.zone === id ? 'selected' : ''} ${!canPlace(board, node.kind, id as BoardZone) ? 'disabled' : ''}>${label}</option>`,
           )
           .join('')}</select></label><div role="group" aria-label="AZ の変更">${[
-          ['a', 'AZ a'],
-          ['c', 'AZ c'],
-          ['both', '2 つの AZ'],
+          ...boardAZs(board, node.region).map((az) => [az, `AZ ${az}`]),
+          ['both', boardAZs(board, node.region).length === 3 ? 'AZ a/c' : '2 つの AZ'],
+          ...(boardAZs(board, node.region).length === 3
+            ? [
+                ['ab', 'AZ a/b'],
+                ['bc', 'AZ b/c'],
+                ['all', '3 つの AZ'],
+              ]
+            : []),
         ]
           .map(([id, label]) => button(label, `az:${id}`, `aria-pressed="${node.az === id}"`))
           .join('')}</div>`;
       }
+      if (node.zone !== 'external')
+        inspector += `<label>リージョン<select id="board-node-region" data-focus="node-region">${boardRegions(
+          board,
+        )
+          .map(
+            (r) =>
+              `<option value="${esc(r.id)}" ${r.id === node.region ? 'selected' : ''}>${esc(r.label)}</option>`,
+          )
+          .join(
+            '',
+          )}</select></label><label>状態（設計上の意図）<select id="board-state" data-focus="state"><option value="">未指定</option>${Object.entries(
+          boardStates,
+        )
+          .map(
+            ([id, label]) =>
+              `<option value="${id}" ${node.state === id ? 'selected' : ''}>${label}</option>`,
+          )
+          .join('')}</select></label>`;
       inspector += `${button('つなぐ', 'connect')}${button('部品を消す', 'delete-node')}${button('選択をやめる', 'cancel')}</div>`;
       if (node.zone in boardRows)
         inspector += `<fieldset><legend>セキュリティグループ（複数選択）</legend>${groups.map((g) => `<label><input data-focus="sg:${g.id}" data-group="${g.id}" type="checkbox" ${node.groups.includes(g.id) ? 'checked' : ''} />${esc(g.label)}</label>`).join('')}</fieldset>`;
     } else if (selectedEdge) {
       const edge = board.diagram.connections.find((e) => e.id === selectedEdge)!;
-      inspector = `<p>${esc(nodes.find((n) => n.id === edge.source)!.label)} → ${esc(nodes.find((n) => n.id === edge.target)!.label)}</p>${button('線を消す', 'delete-edge')}${button('選択をやめる', 'cancel')}`;
+      inspector = `<p>${esc(nodes.find((n) => n.id === edge.source)!.label)} → ${esc(nodes.find((n) => n.id === edge.target)!.label)}</p><label><input id="board-replication" data-focus="replication" type="checkbox" ${edge.attributes.purpose === 'replication' ? 'checked' : ''}/>複製の線（設計上の意図）</label>${button('線を消す', 'delete-edge')}${button('選択をやめる', 'cancel')}`;
     } else inspector = '<p class="muted">部品を押すと、名前、AZ、SG、接続を変更できます。</p>';
     el('board-inspector').innerHTML = inspector;
     if (selected !== renderedSelection) el('board-side').scrollTop = 0;
@@ -235,7 +267,13 @@ export function mountAWSBoard(root: HTMLElement): void {
       let added: string | undefined;
       apply(
         () => {
-          const next = addBoardNode(board, kind, value as BoardZone, target.dataset.az as BoardAZ);
+          const next = addBoardNode(
+            board,
+            kind,
+            value as BoardZone,
+            target.dataset.az as BoardAZ,
+            target.dataset.region,
+          );
           added = boardNodes(next).at(-1)!.id;
           return next;
         },
@@ -253,7 +291,7 @@ export function mountAWSBoard(root: HTMLElement): void {
       const node = boardNodes(board).find((n) => n.id === value)!;
       if (!canPlace(board, picked, node.zone)) return;
       let az = node.az;
-      if (az === 'both' && node.zone in boardRows) {
+      if (['both', 'ab', 'bc', 'all'].includes(az) && node.zone in boardRows) {
         if (event.detail === 0) {
           root
             .querySelector<SVGElement>(`[data-action="place:${node.zone}"][data-az="a"]`)
@@ -263,12 +301,19 @@ export function mountAWSBoard(root: HTMLElement): void {
         const svg = el<SVGSVGElement>('board-svg'),
           matrix = svg.getScreenCTM();
         const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix!.inverse());
-        az = point.x < 372 ? 'a' : 'c';
+        az =
+          layout.cells.find(
+            (c) =>
+              c.region === node.region &&
+              c.zone === node.zone &&
+              point.x >= c.x &&
+              point.x <= c.x + c.width,
+          )?.az ?? 'a';
       }
       let added: string | undefined;
       apply(
         () => {
-          const next = addBoardNode(board, picked!, node.zone, az);
+          const next = addBoardNode(board, picked!, node.zone, az, node.region);
           added = boardNodes(next).at(-1)!.id;
           return next;
         },
@@ -398,7 +443,33 @@ export function mountAWSBoard(root: HTMLElement): void {
   });
   root.addEventListener('change', (event) => {
     const target = event.target as HTMLInputElement;
-    if (target.dataset.group && selected)
+    if (target.id === 'board-replication' && selectedEdge)
+      apply(() =>
+        editAWSBoard(board, (d) => {
+          const edge = d.diagram.connections.find((e) => e.id === selectedEdge)!;
+          if (target.checked) edge.attributes.purpose = 'replication';
+          else delete edge.attributes.purpose;
+        }),
+      );
+    else if (target.id === 'board-az-count' || target.id === 'board-region-count')
+      apply(() =>
+        configureBoard(
+          board,
+          Number(el<HTMLSelectElement>('board-az-count').value) as 2 | 3,
+          Number(el<HTMLSelectElement>('board-region-count').value) as 1 | 2,
+        ),
+      );
+    else if (target.id === 'board-node-region' && selected)
+      apply(() => changeBoardRegion(board, selected!, target.value));
+    else if (target.id === 'board-state' && selected)
+      apply(() =>
+        editAWSBoard(board, (d) => {
+          const r = d.diagram.resources.find((r) => r.id === selected)!;
+          if (target.value) r.attributes.role = target.value;
+          else delete r.attributes.role;
+        }),
+      );
+    else if (target.dataset.group && selected)
       apply(() => toggleBoardGroup(board, selected!, target.dataset.group!));
     else if (target.id === 'board-row' && selected) {
       const node = boardNodes(board).find((n) => n.id === selected)!;
@@ -487,26 +558,51 @@ function drawBoard(
   const nodes = boardNodes(board),
     issues = boardIssues(board),
     groups = boardGroups(board);
-  const { header } = layout;
-  let svg = `<defs>${colors.map((color, i) => `<marker id="board-arrow-${i}" viewBox="0 0 10 10" refX="10" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${color}" /></marker>`).join('')}</defs><rect class="region-frame" x="112" y="8" width="600" height="${layout.height - 16}" rx="10"/>${header.regionLines.map((line, i) => `<text class="boundary-label" x="128" y="${20 + i * 16}">${esc(line)}</text>`).join('')}<rect class="vpc-frame" x="120" y="${header.vpcY}" width="480" height="${layout.height - header.vpcY - 16}" rx="8"/>${header.vpcLines.map((line, i) => `<text class="boundary-label" x="128" y="${header.vpcY + 16 + i * 16}">${esc(line)}</text>`).join('')}<text class="boundary-label" x="256" y="${header.azY}">AZ a</text><text class="boundary-label" x="456" y="${header.azY}">AZ c</text><text class="boundary-label" x="8" y="${header.azY}">インターネット</text><text class="boundary-label" x="616" y="${header.azY}">VPC の外</text>`;
+  const primary = layout.regions[0];
+  let svg = `<defs>${colors.map((color, i) => `<marker id="board-arrow-${i}" viewBox="0 0 10 10" refX="10" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${color}" /></marker>`).join('')}</defs>`;
+  for (const frame of layout.regions) {
+    svg += `<rect class="region-frame" x="${frame.x}" y="${frame.y}" width="${frame.width}" height="${frame.height}" rx="10"/>${frame.label.map((line, i) => `<text class="boundary-label" x="128" y="${frame.y + 12 + i * 16}">${esc(line)}</text>`).join('')}<rect class="vpc-frame" x="120" y="${frame.vpcY}" width="${layout.width - 240}" height="${frame.y + frame.height - frame.vpcY - 8}" rx="8"/>${frame.vpcLabel.map((line, i) => `<text class="boundary-label" x="128" y="${frame.vpcY + 16 + i * 16}">${esc(line)}</text>`).join('')}`;
+    if (frame.compact)
+      svg += `<text class="boundary-label" x="192" y="${frame.azY}">復旧先・${frame.azs.length} AZ（所属は部品で確認）</text>`;
+    else
+      svg += frame.azs
+        .map(
+          (az, i) =>
+            `<text class="boundary-label" x="${256 + i * 200}" y="${frame.azY}">AZ ${az}</text>`,
+        )
+        .join('');
+  }
+  svg += `<text class="boundary-label" x="8" y="${primary.azY}">インターネット</text><text class="boundary-label" x="${layout.width - 104}" y="${primary.azY}">VPC の外</text>`;
   for (const cell of layout.cells) {
     const allowed = picked && canPlace(board, picked, cell.zone);
     const label = `${cell.zone in boardRows ? boardRows[cell.zone as keyof typeof boardRows] : cell.zone === 'external' ? '外部' : 'VPC の外'}${cell.az === 'both' ? '' : `・AZ ${cell.az}`}に置く`;
-    svg += `<rect class="board-cell ${allowed ? 'placeable' : ''}" x="${cell.x}" y="${cell.y}" width="${cell.width}" height="${cell.height}" rx="8" ${allowed ? `role="button" tabindex="0" aria-label="${label}" data-action="place:${cell.zone}" data-az="${cell.az}" data-focus="place:${cell.zone}:${cell.az}"` : ''}/>`;
+    svg += `<rect class="board-cell ${allowed ? 'placeable' : ''}" x="${cell.x}" y="${cell.y}" width="${cell.width}" height="${cell.height}" rx="8" ${allowed ? `role="button" tabindex="0" aria-label="${label}${cell.region === primary.id ? '' : '（リージョン 2）'}" data-action="place:${cell.zone}" data-az="${cell.az}" data-region="${esc(cell.region)}" data-focus="place:${cell.zone}:${cell.az}${cell.region === primary.id ? '' : ':' + esc(cell.region)}"` : ''}/>`;
+    if (cell.region !== primary.id)
+      svg += `<text class="boundary-label" x="${cell.x + 8}" y="${cell.y + 16}">${cell.zone in boardRows ? boardRows[cell.zone as keyof typeof boardRows] : 'VPC の外'}</text>`;
     if (cell.az === 'a')
       svg += `<text class="boundary-label" x="128" y="${cell.y + 24}">${boardRows[cell.zone as keyof typeof boardRows]}</text>`;
   }
   for (const [i, path] of layout.paths.entries()) {
     const edge = board.diagram.connections.find((e) => e.id === path.id)!;
     const label = `${nodes.find((n) => n.id === edge.source)!.label}から${nodes.find((n) => n.id === edge.target)!.label}への線`;
-    svg += `<g class="board-edge ${selectedEdge === edge.id ? 'selected' : ''}" role="button" tabindex="0" aria-label="${esc(label)}" data-action="edge:${esc(edge.id)}" data-focus="edge:${esc(edge.id)}"><path class="edge-halo" d="${path.d}"/><path class="edge-line" stroke="${colors[i % colors.length]}" d="${path.d}" marker-end="url(#board-arrow-${i % colors.length})"/><path class="edge-hit" d="${path.d}"/></g>`;
+    svg += `<g class="board-edge ${edge.attributes.purpose === 'replication' ? 'replication' : ''} ${selectedEdge === edge.id ? 'selected' : ''}" role="button" tabindex="0" aria-label="${esc(label)}" data-action="edge:${esc(edge.id)}" data-focus="edge:${esc(edge.id)}"><path class="edge-halo" d="${path.d}"/><path class="edge-line" stroke="${colors[i % colors.length]}" d="${path.d}" marker-end="url(#board-arrow-${i % colors.length})"/><path class="edge-hit" d="${path.d}"/></g>`;
   }
   for (const node of nodes) {
     const b = layout.boxes.get(node.id)!;
     const lines = boardLabelLines(node.label, b.width);
-    const center = b.y + (b.height - (node.groups.length ? 24 : 0)) / 2;
+    const compact = node.region !== primary.id;
+    const azLabel =
+      node.zone in boardRows
+        ? `AZ ${node.az === 'both' ? 'a/c' : node.az === 'all' ? 'a/b/c' : [...node.az].join('/')}`
+        : '';
+    const detailLines = compact
+      ? [boardStates[node.state!] ?? '状態未指定', azLabel].filter(Boolean)
+      : [node.state ? boardStates[node.state] : '', primary.azs.length === 3 ? azLabel : ''].filter(
+          Boolean,
+        );
+    const center = b.y + (b.height - (node.groups.length ? 24 : 0) - detailLines.length * 16) / 2;
     const tagSlot = (b.width - 8) / Math.max(1, node.groups.length);
-    svg += `<g class="board-node ${selected === node.id ? 'selected' : ''} ${issues.some((i) => i.node === node.id) ? 'violation' : ''}" role="button" tabindex="0" aria-label="${esc(node.label)}（${node.id}）" data-action="node:${node.id}" data-focus="node:${node.id}"><title>${esc(node.label)}</title><rect class="node-box" x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="6"/>${lines.map((line, i) => `<text class="node-name" dominant-baseline="central" x="${b.x + b.width / 2}" y="${center + (i - (lines.length - 1) / 2) * 18}">${esc(line)}</text>`).join('')}${node.groups.map((id, i) => `<g class="sg-tag"><rect x="${b.x + 4 + i * tagSlot}" y="${b.y + b.height - 20}" width="${tagSlot - 4}" height="16" rx="4"/><text x="${b.x + 4 + i * tagSlot + (tagSlot - 4) / 2}" y="${b.y + b.height - 8}">${esc([...groups.find((g) => g.id === id)!.label].slice(0, Math.min(3, Math.floor((tagSlot - 4) / 11))).join(''))}</text><title>SG：${esc(groups.find((g) => g.id === id)!.label)}</title></g>`).join('')}</g>`;
+    svg += `<g class="board-node ${node.state === 'stopped' ? 'stopped' : ''} ${selected === node.id ? 'selected' : ''} ${issues.some((i) => i.node === node.id) ? 'violation' : ''}" role="button" tabindex="0" aria-label="${esc(node.label)}（${node.id}）" data-action="node:${node.id}" data-focus="node:${node.id}"><title>${esc(node.label)}</title><rect class="node-box" x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="6"/>${lines.map((line, i) => `<text class="node-name" dominant-baseline="central" x="${b.x + b.width / 2}" y="${center + (i - (lines.length - 1) / 2) * 18}">${esc(line)}</text>`).join('')}${detailLines.map((line, i) => `<text class="node-state" x="${b.x + b.width / 2}" y="${b.y + b.height - (node.groups.length ? 28 : 8) - (detailLines.length - 1 - i) * 16}">${esc(line)}</text>`).join('')}${node.groups.map((id, i) => `<g class="sg-tag"><rect x="${b.x + 4 + i * tagSlot}" y="${b.y + b.height - 20}" width="${tagSlot - 4}" height="16" rx="4"/><text x="${b.x + 4 + i * tagSlot + (tagSlot - 4) / 2}" y="${b.y + b.height - 8}">${esc([...groups.find((g) => g.id === id)!.label].slice(0, Math.min(3, Math.floor((tagSlot - 4) / 11))).join(''))}</text><title>SG：${esc(groups.find((g) => g.id === id)!.label)}</title></g>`).join('')}</g>`;
   }
   return svg;
 }
