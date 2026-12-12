@@ -70,7 +70,6 @@ export const requirementSources = {
     'https://docs.aws.amazon.com/whitepapers/latest/disaster-recovery-workloads-on-aws/disaster-recovery-options-in-the-cloud.html',
   classification:
     'https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/data-classification.html',
-  maturity: 'https://cloud.smm.security.aws.dev/',
 };
 // 2026-12-12 に Available AWS Regions 表の Geography を確認した公開一覧。
 // 中国・GovCloud はアカウント体系が異なるため、この候補に混ぜない。

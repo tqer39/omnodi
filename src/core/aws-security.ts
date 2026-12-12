@@ -43,9 +43,14 @@ export function securityControls(
     'at-rest': [
       'https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html',
       'https://docs.aws.amazon.com/aws-backup/latest/devguide/create-a-vault.html',
+      'https://docs.aws.amazon.com/aws-backup/latest/devguide/cross-region-backup.html',
     ],
     strength: ['https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html'],
     rotation: ['https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html'],
+    backup: [
+      'https://docs.aws.amazon.com/aws-backup/latest/devguide/rds-backup.html',
+      'https://docs.aws.amazon.com/aws-backup/latest/devguide/backup-feature-availability.html',
+    ],
   };
   const control = (
     id: string,
@@ -71,7 +76,7 @@ export function securityControls(
     control(
       'at-rest',
       '保存時の暗号化と鍵',
-      `DB・S3・バックアップ・秘密を暗号化。${level > 0 ? '利用者が管理する KMS 鍵を用途別に分離し、鍵管理者と利用者を分ける。' : 'AWS 管理の KMS 鍵を基本とし、S3 も SSE-KMS を選ぶ。'}復旧先の鍵と復元権限も確保する。`,
+      `DB・S3・バックアップ・秘密を暗号化。${level > 0 ? '利用者が管理する KMS 鍵を用途別に分離し、鍵管理者と利用者を分ける。' : 'AWS 管理の KMS 鍵を基本とし、S3 も SSE-KMS を選ぶ。'}${regions === 2 ? 'リージョン全体の障害を選んだ場合は、水準にかかわらずバックアップコピー先の保管庫に利用者管理 KMS 鍵を使う。' : ''}復旧先の鍵と復元権限も確保する。`,
       'https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html',
     ),
     control(
@@ -101,14 +106,14 @@ export function securityControls(
     control(
       'backup',
       'DB のバックアップ',
-      `DB の日次自動バックアップと PITR を有効にし ${days} 日保持。バックアップ保管は同一リージョン内の複数 AZ に分散。${regions === 2 ? `全 DR 型で別リージョンの保管庫へ日次コピーを ${days} 日保持。${drNames[dr]}の複製に加えて保管する。` : '別リージョンへのコピーは自動では勧めず、リージョン障害は対象外と明示する。'}数分・ほぼなしの RPO は日次コピーで満たせないため継続複製等を別途検証し、復元訓練を行う。`,
+      `DB の日次自動バックアップと PITR を有効にし ${days} 日保持。別途 AWS Backup で日次の復旧ポイントを作る。バックアップ保管は同一リージョン内の複数 AZ に分散。${regions === 2 ? `全 DR 型で別リージョンの保管庫へ日次コピーを ${days} 日保持。${drNames[dr]}の複製に加えて保管する。RDS Multi-AZ DB クラスター等のコピー非対応の構成は、方式を確定する前に見直す。` : '別リージョンへのコピーは自動では勧めず、リージョン障害は対象外と明示する。'}数分・ほぼなしの RPO は日次コピーで満たせないため継続複製等を別途検証し、復元訓練を行う。`,
       'https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_WorkingWithAutomatedBackups.html',
       `${basis} 保持 ${days} 日は独自判断。障害「${requirementQuestions.failure.options[a.failure]}」、RTO・RPO からコピー先と復旧型を揃える。`,
     ),
     control(
       'immutable',
       'イミュータブルバックアップ',
-      `全保管先に AWS Backup Vault Lock のコンプライアンスモードを計画し、日次の復旧ポイントを少なくとも ${days} 日削除・保持短縮から守る。猶予期間後はロック変更不可のため試験してから確定。対象 DB エンジン・コピー対応と復元を確認。図の「ロック予定」は実設定の確認ではない。`,
+      `全保管先に AWS Backup Vault Lock のコンプライアンスモードを計画し、AWS Backup が作成・保管する日次の復旧ポイントを少なくとも ${days} 日削除・保持短縮から守る。RDS 本体の自動バックアップをロックする意味ではない。猶予期間後はロック変更不可のため試験してから確定。対象 DB エンジン・コピー対応と復元を確認。図の「ロック予定」は実設定の確認ではない。`,
       'https://docs.aws.amazon.com/aws-backup/latest/devguide/vault-lock.html',
     ),
     control(
@@ -138,11 +143,26 @@ export function securityIssues(board: AWSBoard): BoardIssue[] {
     board.diagram.connections.some(
       (e) => e.source === from && e.target === to && e.attributes.purpose === undefined,
     );
+  const backupEdge = (from: string, to: string) =>
+    board.diagram.connections.some(
+      (e) =>
+        e.source === from &&
+        e.target === to &&
+        (e.attributes.purpose === undefined || e.attributes.purpose === 'replication'),
+    );
   for (const to of nodes.filter(
-    (n) => n.kind === 'ecs' || n.kind === 'ec2' || (n.kind === 'alb' && n.zone !== 'public'),
+    (n) =>
+      n.kind === 'ecs' ||
+      n.kind === 'ec2' ||
+      n.kind === 'rds' ||
+      (n.kind === 'alb' && n.zone !== 'public'),
   )) {
     const sources = nodes
-      .filter((n) => n.kind === 'user' && edge(n.id, to.id))
+      .filter(
+        (n) =>
+          n.kind === 'user' &&
+          board.diagram.connections.some((e) => e.source === n.id && e.target === to.id),
+      )
       .map((n) => n.id)
       .sort();
     if (sources.length)
@@ -175,7 +195,7 @@ export function securityIssues(board: AWSBoard): BoardIssue[] {
     }
     const vaults = local.filter((n) => n.kind === 'vault' || n.kind === 'lockedvault');
     for (const db of local.filter((n) => n.kind === 'rds')) {
-      const targets = vaults.filter((n) => edge(db.id, n.id));
+      const targets = vaults.filter((n) => backupEdge(db.id, n.id));
       if (!targets.length)
         add(
           db.id,
@@ -183,7 +203,7 @@ export function securityIssues(board: AWSBoard): BoardIssue[] {
           `${db.label}：バックアップの保管先への線がありません。直し方：VPC 外に保管庫を置き、この DB から線をつないでください。`,
           [region.id, db.id],
         );
-      else if (!targets.some((n) => n.kind === 'lockedvault'))
+      if (!targets.some((n) => n.kind === 'lockedvault'))
         add(
           db.id,
           'security-immutable',
@@ -207,13 +227,11 @@ export function securityIssues(board: AWSBoard): BoardIssue[] {
     const copies = nodes.filter((n) => n.region === regions[1]?.id && n.kind === 'lockedvault');
     const primaryDBs = nodes.filter((n) => n.region === regions[0]?.id && n.kind === 'rds');
     if (
-      copies.length > 0 &&
       primaryDBs.some(
         (db) =>
-          primaryVaults.some((v) => edge(db.id, v.id)) &&
           !primaryVaults.some(
             (v) =>
-              edge(db.id, v.id) &&
+              backupEdge(db.id, v.id) &&
               board.diagram.connections.some(
                 (e) =>
                   e.source === v.id &&

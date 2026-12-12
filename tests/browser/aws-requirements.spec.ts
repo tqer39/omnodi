@@ -5,6 +5,29 @@ import { deleteBoardNode, readAWSBoard, writeAWSBoard } from '../../src/core/aws
 import { generateAWSRequirements, initialAnswers } from '../../src/core/aws-requirements.js';
 const offline = `file://${path.resolve('artifacts/aws-board/editor.html')}`;
 
+test('保存ファイルの過去の記載を、現在の推奨と区別する', async ({ page }) => {
+  const saved = JSON.parse(writeAWSBoard(generateAWSRequirements(initialAnswers())));
+  saved.requirements.recommendation.controls = [
+    { ...saved.requirements.recommendation.controls[0], action: 'MFA は不要（架空の過去の記載）' },
+  ];
+  await page.goto(offline);
+  await page.locator('#board-open').setInputFiles({
+    name: 'historical.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(saved)),
+  });
+  await page.getByText('答えと勧めた水準', { exact: true }).click();
+  const current = page.locator('#board-saved-requirements .security-controls').first();
+  await expect(current.locator('article')).toHaveCount(10);
+  await expect(current).toContainText('管理者・ルートは MFA 必須');
+  await expect(current).not.toContainText('MFA は不要');
+  await page.getByText('保存時の対策（ファイル記載）', { exact: true }).click();
+  await expect(page.locator('#board-saved-requirements')).toContainText(
+    '現在の対応表による推奨は上の一覧',
+  );
+  await expect(page.getByText('MFA は不要（架空の過去の記載）', { exact: true })).toBeVisible();
+});
+
 for (const [width, height] of [
   [1280, 720],
   [760, 900],
@@ -180,7 +203,9 @@ for (const [width, height] of [
     });
     await page.getByText('セキュリティ対策の部品', { exact: true }).click();
     await page.getByRole('button', { name: 'WAF', exact: true }).click();
-    await page.locator('[data-action="place:service"][data-region="region"]').click();
+    await page
+      .locator('[data-action="place:service"][data-region="region"]')
+      .click({ position: { x: 4, y: 4 } });
     await page.getByRole('button', { name: 'つなぐ', exact: true }).click();
     await page.locator('[data-action="node:alb1"]').click();
     await page.locator('[data-action="checks"]').click();

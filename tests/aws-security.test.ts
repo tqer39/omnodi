@@ -71,6 +71,12 @@ test('全 DR 型にロック予定の写しを加え、VPC 外の右側に重な
       const controls = b.requirements!.recommendation.controls;
       assert.equal(
         controls
+          .find((c) => c.id === 'at-rest')!
+          .action.includes('バックアップコピー先の保管庫に利用者管理 KMS 鍵'),
+        failure === 2,
+      );
+      assert.equal(
+        controls
           .find((c) => c.id === 'backup')!
           .action.includes('別リージョンの保管庫へ日次コピー'),
         failure === 2,
@@ -231,6 +237,10 @@ test('v3 の対策文言は保存時の内容を保ち、スナップショッ�
       restored.requirements!.recommendation,
     ).includes('以前に勧めた認証の説明'),
   );
+  assert.match(
+    recommendationHTML(restored.requirements!.answers, restored.requirements!.recommendation),
+    /保存時の対策（ファイル記載）/,
+  );
   assert.equal(boardIssues(restored).length, 0);
   saved.requirements.recommendation.controls[0].source = 'javascript:alert(1)';
   assert.throws(() => readAWSBoard(JSON.stringify(saved)), /一致/);
@@ -258,8 +268,71 @@ test('公開入口を外した利用者からの直結線を点検し、DB な�
   const noVault = deleteBoardNode(generateAWSRequirements(initialAnswers()), 'lockedvault1');
   assert.deepEqual(
     boardIssues(noVault).map((i) => i.rule),
-    ['security-backup'],
+    ['security-backup', 'security-immutable'],
   );
+});
+
+test('直結線の複製指定で入口の点検を回避せず、保管先への複製線は受け入れる', () => {
+  for (const target of ['ecs1', 'rds1']) {
+    let b = connectBoardNodes(generateAWSRequirements(initialAnswers()), 'user1', target);
+    b = editAWSBoard(b, (d) => {
+      d.mode = 'free';
+      d.diagram.connections.at(-1)!.attributes.purpose = 'replication';
+    });
+    assert.ok(boardIssues(b).some((i) => i.rule === 'security-entry' && i.node === target));
+    b = editAWSBoard(b, (d) => {
+      d.diagram.connections.find(
+        (e) => e.source === 'rds1' && e.target === 'lockedvault1',
+      )!.attributes.purpose = 'replication';
+    });
+    assert.equal(
+      boardIssues(b).some((i) => i.rule === 'security-backup'),
+      false,
+    );
+  }
+});
+
+test('保管先を例外にしても、ロックと別リージョンの写しを独立に点検する', () => {
+  let b = deleteBoardNode(
+    generateAWSRequirements({ ...initialAnswers(), failure: 2, rto: 1 }),
+    'lockedvault1',
+  );
+  const missing = boardIssues(b).find((i) => i.node === 'rds1' && i.rule === 'security-backup')!;
+  b = exceptBoardIssue(b, missing, '架空の設計：バックアップ先を検討中');
+  assert.ok(boardIssues(b).some((i) => i.rule === 'security-immutable' && i.node === 'rds1'));
+  assert.ok(boardIssues(b).some((i) => i.node === 'security-copy'));
+  b = readAWSBoard(writeAWSBoard(b));
+  assert.ok(boardIssues(b).some((i) => i.node === 'security-copy'));
+});
+
+test('v3 の不正な対策構造と改変された水準を拒否する', () => {
+  const good = JSON.parse(writeAWSBoard(generateAWSRequirements(initialAnswers())));
+  for (const mutate of [
+    (s: typeof good) => {
+      delete s.requirements.recommendation.controls;
+    },
+    (s: typeof good) => {
+      s.requirements.recommendation.controls = [];
+    },
+    (s: typeof good) => {
+      s.requirements.recommendation.controls[1].id = s.requirements.recommendation.controls[0].id;
+    },
+    (s: typeof good) => {
+      s.requirements.recommendation.controls = Array(31).fill(
+        s.requirements.recommendation.controls[0],
+      );
+    },
+    (s: typeof good) => {
+      s.requirements.recommendation.controls[0].additionalSources = '不正な配列';
+    },
+    (s: typeof good) => {
+      s.requirements.recommendation.security = 2;
+    },
+  ]) {
+    const saved = structuredClone(good);
+    mutate(saved);
+    assert.throws(() => readAWSBoard(JSON.stringify(saved)), /一致/);
+  }
 });
 
 test('各 DR 図の追加対策へ個別に線を足しても既存経路を保つ', () => {
