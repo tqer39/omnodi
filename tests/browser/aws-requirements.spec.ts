@@ -1,7 +1,14 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { deleteBoardNode, readAWSBoard, writeAWSBoard } from '../../src/core/aws-board.js';
+import {
+  boardIssues,
+  deleteBoardEdge,
+  deleteBoardNode,
+  exceptBoardIssue,
+  readAWSBoard,
+  writeAWSBoard,
+} from '../../src/core/aws-board.js';
 import { generateAWSRequirements, initialAnswers } from '../../src/core/aws-requirements.js';
 const offline = `file://${path.resolve('artifacts/aws-board/editor.html')}`;
 
@@ -33,6 +40,34 @@ for (const [width, height] of [
   [760, 900],
   [375, 812],
 ]) {
+  test(`古い v3 の例外だけを外し、通知と現在の違反を表示する (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    let b = generateAWSRequirements({ ...initialAnswers(), failure: 2, rto: 1 });
+    const copy = b.diagram.connections.find(
+      (e) => e.source === 'lockedvault1' && e.target === 'lockedvault2',
+    )!;
+    b = deleteBoardEdge(b, copy.id);
+    b = exceptBoardIssue(
+      b,
+      boardIssues(b).find((i) => i.node === 'security-copy')!,
+      '架空の旧版の例外',
+    );
+    const saved = JSON.parse(writeAWSBoard(b));
+    saved.exceptions[0].placement = JSON.stringify([['rds1'], ['lockedvault1'], ['lockedvault2']]);
+    await page.goto(offline);
+    await page.locator('#board-open').setInputFiles({
+      name: 'old-v3.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(saved)),
+    });
+    await expect(page.getByRole('alert')).toContainText('例外 1 件を外して開きました');
+    await expect(page.locator('.board-node')).toHaveCount(17);
+    await page.locator('[data-action="checks"]').click();
+    await expect(page.locator('#board-checks')).toContainText(
+      '別リージョンのロック予定保管庫までのバックアップ経路がありません',
+    );
+    await expect(page.locator('#board-checks')).toContainText('理由付きの例外 0 件');
+  });
   test(`要件の入口・国内衝突・生成・編集・例外・保存再読込 (${width})`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const network: string[] = [];

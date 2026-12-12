@@ -595,8 +595,12 @@ export function mountAWSBoard(root: HTMLElement): void {
             );
             return;
           }
+          let discardedExceptions = 0;
           const opened = apply(
-            () => readAWSBoard(text, file.name.toLowerCase().endsWith('.infra')),
+            () =>
+              readAWSBoard(text, file.name.toLowerCase().endsWith('.infra'), (count) => {
+                discardedExceptions = count;
+              }),
             undefined,
             () => {
               requirementsOpen = false;
@@ -611,6 +615,10 @@ export function mountAWSBoard(root: HTMLElement): void {
           )
             report(
               'v2 の回答を保ち、セキュリティを最優先にする新しい推奨へ移行しました。図は補完していません。追加対策との差を点検してください。',
+            );
+          if (opened && discardedExceptions)
+            report(
+              `現在の図と点検に合わない例外 ${discardedExceptions} 件を外して開きました。点検結果を確認してください。`,
             );
         })
         .catch(() => {

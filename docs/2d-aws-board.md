@@ -32,6 +32,7 @@ WAF・KMS・Secrets Manager・ロック予定のバックアップ保管庫は V
 
 保存は `omnodi-aws-board-3` とし、既存の DSL・モード・例外に加え、`requirements.answers` と具体策を含む `requirements.recommendation`、点検結果の `inspection` を含めます。
 v2 は旧推奨との整合を確認してから新推奨へ移行し、図は自動で補完せず不足を点検します。v1 も開けます。保存された点検結果は読み込み時に図から再計算します。
+v3 では現在の図・点検に合わない例外だけを外して開き、外した件数を通知します。図・回答や例外自体の構造が不正な場合は従来どおり拒否します。
 水準のない従来の `omnodi-aws-board-1` もそのまま開けます。`.infra` には要件や例外を埋め込みません。
 生成物は従来と同じ `mise run agreement:preview` の `artifacts/aws-board/editor.html` で、通信なしに試せます。
 

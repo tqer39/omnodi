@@ -93,6 +93,29 @@ export interface BoardIssue {
   fix: string;
   placement: string;
 }
+function validateExceptionShapes(value: unknown): asserts value is BoardException[] {
+  if (!Array.isArray(value)) throw new Error('例外の形式が不正です。');
+  const keys = new Set<string>();
+  for (const e of value) {
+    if (!e || typeof e !== 'object') throw new Error('例外の形式が不正です。');
+    const key = `${e.node}/${e.rule}`;
+    if (
+      typeof e.node !== 'string' ||
+      !e.node.trim() ||
+      typeof e.rule !== 'string' ||
+      !e.rule.trim() ||
+      typeof e.placement !== 'string' ||
+      !e.placement ||
+      typeof e.reason !== 'string' ||
+      !e.reason.trim() ||
+      e.reason.length > 1000 ||
+      Object.keys(e).some((key) => !['node', 'rule', 'reason', 'placement'].includes(key)) ||
+      keys.has(key)
+    )
+      throw new Error('例外は部品・違反種別・配置と、1〜1000 文字の理由を指定してください。');
+    keys.add(key);
+  }
+}
 export const boardMaxBytes = 2_000_000;
 const boardParseLimits = {
   maxResources: 300,
@@ -377,22 +400,12 @@ export function validateAWSBoard(board: AWSBoard): void {
     )
       throw new Error('SG の名前は 1〜12 文字、所属先は図の部品にしてください。');
   const issueList = boardIssues(board, true);
-  const keys = new Set<string>();
+  validateExceptionShapes(board.exceptions);
   for (const e of board.exceptions) {
-    if (!e || typeof e !== 'object') throw new Error('例外の形式が不正です。');
-    const key = `${e.node}/${e.rule}`;
     if (
-      typeof e.reason !== 'string' ||
-      Object.keys(e).some((key) => !['node', 'rule', 'reason', 'placement'].includes(key)) ||
-      !e.reason.trim() ||
-      e.reason.length > 1000 ||
-      !issueList.some(
-        (i) => i.node === e.node && i.rule === e.rule && i.placement === e.placement,
-      ) ||
-      keys.has(key)
+      !issueList.some((i) => i.node === e.node && i.rule === e.rule && i.placement === e.placement)
     )
       throw new Error('例外は現在の違反と、1〜1000 文字の理由を指定してください。');
-    keys.add(key);
   }
 }
 export function editAWSBoard(board: AWSBoard, edit: (draft: AWSBoard) => void): AWSBoard {
@@ -573,7 +586,11 @@ export function writeAWSBoard(board: AWSBoard): string {
     2,
   );
 }
-export function readAWSBoard(text: string, infra = false): AWSBoard {
+export function readAWSBoard(
+  text: string,
+  infra = false,
+  onDiscardedExceptions?: (count: number) => void,
+): AWSBoard {
   if (bytes(text) > boardMaxBytes) throw new Error('設計ファイルは 2 MB 以下にしてください。');
   let saved;
   if (infra) saved = { dsl: text, mode: 'free', exceptions: [] };
@@ -611,9 +628,22 @@ export function readAWSBoard(text: string, infra = false): AWSBoard {
     validateRequirements(board.requirements, true);
     board.requirements.recommendation = recommendAWS(board.requirements.answers);
   }
+  let discarded = 0;
+  if (saved.format === 'omnodi-aws-board-3') {
+    // 図と例外の構造は従来どおり検証し、現在の違反に合わない例外だけを失効させる。
+    validateAWSBoard({ ...board, exceptions: [] });
+    validateExceptionShapes(board.exceptions);
+    const issues = boardIssues(board, true);
+    const kept = board.exceptions.filter((e) =>
+      issues.some((i) => i.node === e.node && i.rule === e.rule && i.placement === e.placement),
+    );
+    discarded = board.exceptions.length - kept.length;
+    board.exceptions = kept;
+  }
   validateAWSBoard(board);
   if (bytes(writeAWSBoard(board)) > boardMaxBytes)
     throw new Error('保存する形式で 2 MB を超えるため開けません。');
+  onDiscardedExceptions?.(discarded);
   return board;
 }
 

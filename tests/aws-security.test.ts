@@ -48,6 +48,66 @@ test('写しの例外は同じ DB の失敗なら保ち、別の DB の経路喪
   assert.ok(boardIssues(b).some((i) => i.node === 'security-copy'));
 });
 
+test('5fda408 形式の古い例外だけを外して v3 の図を開き、現在の欠落を点検する', () => {
+  let b = generateAWSRequirements({ ...initialAnswers(), failure: 2, rto: 1 });
+  const edge = b.diagram.connections.find(
+    (e) => e.source === 'lockedvault1' && e.target === 'lockedvault2',
+  )!;
+  b = deleteBoardEdge(b, edge.id);
+  b = deleteBoardNode(b, 'waf1');
+  b = exceptBoardIssue(
+    b,
+    boardIssues(b).find((i) => i.rule === 'security-waf')!,
+    '架空の入口保護を検討中',
+  );
+  const saved = JSON.parse(writeAWSBoard(b));
+  saved.exceptions.push({
+    node: 'security-copy',
+    rule: 'security-backup',
+    reason: '以前の形式で保存した写しの例外',
+    placement: JSON.stringify([['rds1'], ['lockedvault1'], ['lockedvault2']]),
+  });
+  let removed = 0;
+  const restored = readAWSBoard(JSON.stringify(saved), false, (count) => {
+    removed = count;
+  });
+  assert.equal(removed, 1);
+  assert.equal(restored.exceptions.length, 1);
+  assert.equal(restored.exceptions[0].rule, 'security-waf');
+  assert.equal(JSON.parse(writeAWSBoard(restored)).dsl, saved.dsl);
+  assert.ok(boardIssues(restored).some((i) => i.node === 'security-copy'));
+  assert.ok(
+    boardIssues(readAWSBoard(writeAWSBoard(restored))).some((i) => i.node === 'security-copy'),
+  );
+  const gone = structuredClone(saved);
+  gone.exceptions[1].node = 'removed-db';
+  assert.equal(readAWSBoard(JSON.stringify(gone)).exceptions.length, 1);
+  for (const mutate of [
+    (s: typeof saved) => {
+      s.mode = '不正なモード';
+    },
+    (s: typeof saved) => {
+      s.requirements.recommendation.security = 2;
+    },
+    (s: typeof saved) => {
+      s.dsl += '\n不正な構文';
+    },
+    (s: typeof saved) => {
+      s.exceptions[1].reason = '';
+    },
+    (s: typeof saved) => {
+      s.exceptions[1].placement = null;
+    },
+    (s: typeof saved) => {
+      s.exceptions[1].extra = '未知の属性';
+    },
+  ]) {
+    const invalid = structuredClone(saved);
+    mutate(invalid);
+    assert.throws(() => readAWSBoard(JSON.stringify(invalid)));
+  }
+});
+
 test('社内・公開情報でも侵害前提の全対策を勧め、業種と分類の厳しい方で強化する', () => {
   for (const [industry, data, level, days, rotation] of [
     [0, 0, 0, 7, 30],
