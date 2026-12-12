@@ -75,7 +75,8 @@ function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
     primary = regions[0];
   const azs = boardAZs(board, primary.id);
   const extra = (azs.length - 2) * 200,
-    width = 720 + extra;
+    // 見出しが長くても、リージョン間の線が右側を回れる余白を確保する。
+    width = 720 + extra + (regions.length === 2 ? 128 : 0);
   const regionLines = split(
     [primary.label, primary.attributes.region].filter((s) => typeof s === 'string').join(' / '),
     48,
@@ -160,7 +161,7 @@ function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
       (r) => r.type === 'vpc' && r.parentId === region.id,
     )!;
     const vpcLabels = split(secondVpc.label, 38);
-    const bodyY = y + 24 + labels.length * 16 + vpcLabels.length * 16;
+    const bodyY = y + 40 + labels.length * 16 + vpcLabels.length * 16;
     const compactWidth = extra ? 160 : 120;
     const compactStep = extra ? 200 : 168;
     const compactStart = extra ? 192 : 128;
@@ -174,7 +175,7 @@ function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
           .map((n) => nodeHeight(n, n.zone === 'service' ? 96 : compactWidth) + 48),
       ) + gap;
     for (const [i, zone] of (['public', 'application', 'data', 'service'] as const).entries()) {
-      const x = zone === 'service' ? width - 104 : compactStart + i * compactStep;
+      const x = zone === 'service' ? 616 + extra : compactStart + i * compactStep;
       const items = nodes.filter((n) => n.region === region.id && n.zone === zone);
       const cellHeight = 32 + Math.max(1, items.length) * slotHeight;
       items.forEach((node, j) =>
@@ -292,12 +293,26 @@ function routePaths(board: AWSBoard, layout: BoardLayout): void {
   for (const cell of layout.cells.filter((c) => c.az === 'a'))
     for (let y = cell.y / 8 + 1; y <= cell.y / 8 + 4; y++)
       for (let x = 16; x <= 22; x++) blocked[y * cols + x] = 1;
-  for (const frame of layout.regions)
+  for (const frame of layout.regions) {
+    const headingRight = Math.max(
+      128 +
+        Math.max(
+          ...frame.label.map((line) => [...line].length * 12),
+          ...frame.vpcLabel.map((line) => [...line].length * 12),
+        ),
+      frame.compact ? 512 : 312 + (frame.azs.length - 1) * 200,
+    );
     for (let y = frame.y / 8 + 1; y <= Math.ceil(frame.azY / 8); y++)
-      for (let x = 16; x <= Math.floor((layout.width - 8) / 8); x++) blocked[y * cols + x] = 1;
-  for (const cell of layout.cells.filter((c) => c.region !== layout.regions[0].id))
-    for (let y = cell.y / 8; y <= cell.y / 8 + 2; y++)
-      for (let x = cell.x / 8; x <= (cell.x + cell.width) / 8; x++) blocked[y * cols + x] = 1;
+      for (let x = 16; x <= Math.ceil(headingRight / 8); x++) blocked[y * cols + x] = 1;
+  }
+  for (const cell of layout.cells.filter((c) => c.region !== layout.regions[0].id)) {
+    const label =
+      cell.zone in boardRows ? boardRows[cell.zone as keyof typeof boardRows] : 'VPC の外';
+    // 帯全体を塞がず、実際の見出しの領域を避けて左右の経路を残す。
+    for (let y = cell.y / 8; y <= cell.y / 8 + 3; y++)
+      for (let x = cell.x / 8 + 1; x <= Math.ceil((cell.x + 8 + label.length * 12) / 8); x++)
+        blocked[y * cols + x] = 1;
+  }
   const used = new Set<string>(),
     usedPoints = new Set<number>(),
     heads = new Set<number>();

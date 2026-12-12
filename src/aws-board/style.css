@@ -230,7 +230,6 @@ footer span,
 }
 .board-edge.selected .edge-line {
   stroke-width: 4;
-  stroke-dasharray: 6 3;
 }
 .board-side {
   min-width: 0;

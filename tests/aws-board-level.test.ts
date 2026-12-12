@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   boardIssues,
+  boardAZs,
+  setBoardReplication,
+  toggleBoardGroup,
   exceptBoardIssue,
   boardNodes,
   boardRegions,
@@ -16,7 +19,111 @@ import {
 } from '../src/core/aws-board.js';
 import { layoutAWSBoard } from '../src/core/aws-board-layout.js';
 import { serializeDSL } from '../src/core/serialize.js';
+import { buildDisplayGraph } from '../src/core/display.js';
 import { levelBoard, levelEdges } from './aws-board-level-fixture.js';
+
+test('未使用の復旧先は子孫を消し、生きている部品の SG 参照は理由を示して保つ', () => {
+  let b = configureBoard(emptyAWSBoard(), 3, 2);
+  const recovery = boardRegions(b)[1].id;
+  b = editAWSBoard(b, (d) => {
+    const vpc = d.diagram.resources.find((r) => r.type === 'vpc' && r.parentId === recovery)!;
+    const subnet = d.diagram.resources.find((r) => r.type === 'subnet' && r.parentId === vpc.id)!;
+    d.diagram.resources.push({
+      id: 'recoveryGroup',
+      type: 'sg',
+      label: '復旧用 SG',
+      parentId: subnet.id,
+      attributes: { members: [] },
+    });
+  });
+  const empty = configureBoard(b, 3, 1);
+  assert.equal(boardRegions(readAWSBoard(writeAWSBoard(empty))).length, 1);
+  assert.ok(!empty.diagram.resources.some((r) => r.id === 'recoveryGroup'));
+  b = addBoardNode(b, 'ecs', 'application', 'a', recovery);
+  b = toggleBoardGroup(b, 'ecs1', 'recoveryGroup');
+  b = changeBoardRegion(b, 'ecs1', boardRegions(b)[0].id);
+  const before = writeAWSBoard(b);
+  assert.throws(() => configureBoard(b, 3, 1), /ECS.*復旧用 SG.*外して/);
+  assert.equal(writeAWSBoard(b), before);
+  b = toggleBoardGroup(b, 'ecs1', 'recoveryGroup');
+  assert.equal(boardRegions(readAWSBoard(writeAWSBoard(configureBoard(b, 3, 1)))).length, 1);
+});
+
+test('異なる AZ 数を保持し、3 AZ に直接揃えても b の所属を失わない', () => {
+  let b = configureBoard(emptyAWSBoard(), 3, 2);
+  const [primary, recovery] = boardRegions(b);
+  b = editAWSBoard(b, (d) => {
+    const vpc = d.diagram.resources.find((r) => r.parentId === recovery.id && r.type === 'vpc')!;
+    d.diagram.resources = d.diagram.resources.filter(
+      (r) => !(r.parentId === vpc.id && r.type === 'subnet' && r.attributes.az === 'b'),
+    );
+  });
+  b = addBoardNode(b, 'ecs', 'application', 'b', primary.id);
+  const kept = configureBoard(b, undefined, 2);
+  assert.equal(boardAZs(kept, recovery.id).length, 2);
+  assert.equal(boardNodes(kept)[0].az, 'b');
+  b = configureBoard(b, 3, 2);
+  assert.equal(boardNodes(b)[0].az, 'b');
+  assert.equal(boardAZs(b, recovery.id).length, 3);
+  assert.equal(boardNodes(changeBoardRegion(b, 'ecs1', recovery.id))[0].az, 'b');
+});
+
+test('複製の印は既存の目的を保護し、最後の複製を外すとフィルターは空で保つ', () => {
+  let b = addBoardNode(
+    addBoardNode(emptyAWSBoard(), 'ecs', 'application', 'a'),
+    'rds',
+    'data',
+    'both',
+  );
+  b = connectBoardNodes(b, 'ecs1', 'rds1');
+  b = editAWSBoard(b, (d) => {
+    d.diagram.connections[0].attributes.purpose = 'entry';
+    d.diagram.views = [{ id: 'filtered', level: 'resource', purposes: ['entry'] }];
+  });
+  assert.throws(() => setBoardReplication(b, 'edge1', true), /既存の接続の目的/);
+  assert.equal(readAWSBoard(writeAWSBoard(b)).diagram.connections[0].attributes.purpose, 'entry');
+  b = editAWSBoard(b, (d) => {
+    delete d.diagram.connections[0].attributes.purpose;
+    d.diagram.views = [];
+  });
+  b = setBoardReplication(b, 'edge1', true);
+  b = editAWSBoard(b, (d) => {
+    d.diagram.views = [{ id: 'filtered', level: 'resource', purposes: ['replication'] }];
+  });
+  b = readAWSBoard(writeAWSBoard(setBoardReplication(b, 'edge1', false)));
+  assert.deepEqual(b.diagram.views[0].purposes, []);
+  assert.equal(buildDisplayGraph(b.diagram, { view: 'filtered' }).connections.length, 0);
+});
+
+test('復旧先の見出しの両側を使い13本のリージョン間接続を順序に依存せず描く', () => {
+  for (const azCount of [2, 3] as const)
+    for (const reverse of [false, true]) {
+      let b = configureBoard(emptyAWSBoard(), azCount, 2);
+      b = editAWSBoard(b, (d) => {
+        for (const r of d.diagram.resources) {
+          if (r.type === 'region') r.label = '領域'.repeat(26);
+          if (r.type === 'vpc') r.label = '構内'.repeat(20);
+        }
+      });
+      for (const region of boardRegions(b))
+        for (let i = 0; i < 4; i++) b = addBoardNode(b, 'ecs', 'application', 'a', region.id);
+      const pairs = Array.from({ length: 16 }, (_, i) => [
+        `ecs${Math.floor(i / 4) + 1}`,
+        `ecs${(i % 4) + 5}`,
+      ]).slice(0, 13);
+      if (reverse) pairs.reverse();
+      let paths = layoutAWSBoard(b).paths;
+      for (const [source, target] of pairs) {
+        b = connectBoardNodes(b, source, target);
+        const next = layoutAWSBoard(b).paths;
+        for (const previous of paths)
+          assert.equal(next.find((p) => p.id === previous.id)!.d, previous.d);
+        paths = next;
+      }
+      assert.equal(paths.length, 13);
+      assert.deepEqual(layoutAWSBoard(readAWSBoard(writeAWSBoard(b))).paths, paths);
+    }
+});
 
 test('主リージョンの ID を変えた旧保存でも理由付き例外を開ける', () => {
   let b = addBoardNode(emptyAWSBoard(), 'ecs', 'application', 'a');

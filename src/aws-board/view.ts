@@ -1,6 +1,7 @@
 import {
   addBoardNode,
   boardGroups,
+  setBoardReplication,
   boardAZs,
   boardRegions,
   boardStates,
@@ -145,8 +146,9 @@ export function mountAWSBoard(root: HTMLElement): void {
     root.dataset.panel = selected || selectedEdge ? 'edit' : showChecks ? 'checks' : 'none';
     root.style.setProperty('--board-height', String(layout.height));
     root.style.setProperty('--board-width', String(layout.width));
+    const mixedAZs = new Set(boardRegions(board).map((r) => boardAZs(board, r.id).length)).size > 1;
     el('board-boundaries').innerHTML =
-      `<label>AZ 数<select id="board-az-count" data-focus="az-count"><option value="2" ${boardAZs(board).length === 2 ? 'selected' : ''}>2 AZ</option><option value="3" ${boardAZs(board).length === 3 ? 'selected' : ''}>3 AZ</option></select></label><label>リージョン数<select id="board-region-count" data-focus="region-count"><option value="1" ${boardRegions(board).length === 1 ? 'selected' : ''}>1 リージョン</option><option value="2" ${boardRegions(board).length === 2 ? 'selected' : ''}>2 リージョン</option></select></label>`;
+      `<label>AZ 数<select id="board-az-count" data-focus="az-count">${mixedAZs ? '<option value="" selected disabled>リージョンごとに異なる</option>' : ''}<option value="2" ${!mixedAZs && boardAZs(board).length === 2 ? 'selected' : ''}>2 AZ</option><option value="3" ${!mixedAZs && boardAZs(board).length === 3 ? 'selected' : ''}>3 AZ</option></select></label><label>リージョン数<select id="board-region-count" data-focus="region-count"><option value="1" ${boardRegions(board).length === 1 ? 'selected' : ''}>1 リージョン</option><option value="2" ${boardRegions(board).length === 2 ? 'selected' : ''}>2 リージョン</option></select></label>`;
     el('board-modes').innerHTML = [
       ['free', 'フリー', 'どのサブネットにも置ける。設計の点検はしない'],
       ['wa', 'Well-Architected', '置ける場所を絞り、図から分かる違反を点検する'],
@@ -220,7 +222,7 @@ export function mountAWSBoard(root: HTMLElement): void {
         inspector += `<fieldset><legend>セキュリティグループ（複数選択）</legend>${groups.map((g) => `<label><input data-focus="sg:${g.id}" data-group="${g.id}" type="checkbox" ${node.groups.includes(g.id) ? 'checked' : ''} />${esc(g.label)}</label>`).join('')}</fieldset>`;
     } else if (selectedEdge) {
       const edge = board.diagram.connections.find((e) => e.id === selectedEdge)!;
-      inspector = `<p>${esc(nodes.find((n) => n.id === edge.source)!.label)} → ${esc(nodes.find((n) => n.id === edge.target)!.label)}</p><label><input id="board-replication" data-focus="replication" type="checkbox" ${edge.attributes.purpose === 'replication' ? 'checked' : ''}/>複製の線（設計上の意図）</label>${button('線を消す', 'delete-edge')}${button('選択をやめる', 'cancel')}`;
+      inspector = `<p>${esc(nodes.find((n) => n.id === edge.source)!.label)} → ${esc(nodes.find((n) => n.id === edge.target)!.label)}</p><label><input id="board-replication" data-focus="replication" type="checkbox" ${edge.attributes.purpose === 'replication' ? 'checked' : ''} ${edge.attributes.purpose && edge.attributes.purpose !== 'replication' ? 'disabled' : ''}/>複製の線（設計上の意図）</label>${edge.attributes.purpose && edge.attributes.purpose !== 'replication' ? `<p>既存の接続の目的「${esc(String(edge.attributes.purpose))}」を保持しています。複製の印には置き換えません。</p>` : ''}${button('線を消す', 'delete-edge')}${button('選択をやめる', 'cancel')}`;
     } else inspector = '<p class="muted">部品を押すと、名前、AZ、SG、接続を変更できます。</p>';
     el('board-inspector').innerHTML = inspector;
     if (selected !== renderedSelection) el('board-side').scrollTop = 0;
@@ -304,14 +306,17 @@ export function mountAWSBoard(root: HTMLElement): void {
         const svg = el<SVGSVGElement>('board-svg'),
           matrix = svg.getScreenCTM();
         const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix!.inverse());
-        az =
-          layout.cells.find(
-            (c) =>
-              c.region === node.region &&
-              c.zone === node.zone &&
-              point.x >= c.x &&
-              point.x <= c.x + c.width,
-          )?.az ?? 'a';
+        const cells = layout.cells.filter((c) => c.region === node.region && c.zone === node.zone);
+        const hit = cells.find((c) => point.x >= c.x && point.x <= c.x + c.width);
+        az = (
+          hit ??
+          cells.reduce((nearest, c) =>
+            Math.abs(point.x - (c.x + c.width / 2)) <
+            Math.abs(point.x - (nearest.x + nearest.width / 2))
+              ? c
+              : nearest,
+          )
+        ).az;
       }
       let added: string | undefined;
       apply(
@@ -447,18 +452,12 @@ export function mountAWSBoard(root: HTMLElement): void {
   root.addEventListener('change', (event) => {
     const target = event.target as HTMLInputElement;
     if (target.id === 'board-replication' && selectedEdge)
-      apply(() =>
-        editAWSBoard(board, (d) => {
-          const edge = d.diagram.connections.find((e) => e.id === selectedEdge)!;
-          if (target.checked) edge.attributes.purpose = 'replication';
-          else delete edge.attributes.purpose;
-        }),
-      );
+      apply(() => setBoardReplication(board, selectedEdge!, target.checked));
     else if (target.id === 'board-az-count' || target.id === 'board-region-count')
       apply(() =>
         configureBoard(
           board,
-          Number(el<HTMLSelectElement>('board-az-count').value) as 2 | 3,
+          (Number(el<HTMLSelectElement>('board-az-count').value) || undefined) as 2 | 3 | undefined,
           Number(el<HTMLSelectElement>('board-region-count').value) as 1 | 2,
         ),
       );
@@ -564,7 +563,7 @@ function drawBoard(
   const primary = layout.regions[0];
   let svg = `<defs>${colors.map((color, i) => `<marker id="board-arrow-${i}" viewBox="0 0 10 10" refX="10" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${color}" /></marker>`).join('')}</defs>`;
   for (const frame of layout.regions) {
-    svg += `<rect class="region-frame" x="${frame.x}" y="${frame.y}" width="${frame.width}" height="${frame.height}" rx="10"/>${frame.label.map((line, i) => `<text class="boundary-label" x="128" y="${frame.y + 12 + i * 16}">${esc(line)}</text>`).join('')}<rect class="vpc-frame" x="120" y="${frame.vpcY}" width="${layout.width - 240}" height="${frame.y + frame.height - frame.vpcY - 8}" rx="8"/>${frame.vpcLabel.map((line, i) => `<text class="boundary-label" x="128" y="${frame.vpcY + 16 + i * 16}">${esc(line)}</text>`).join('')}`;
+    svg += `<rect class="region-frame" x="${frame.x}" y="${frame.y}" width="${frame.width}" height="${frame.height}" rx="10"/>${frame.label.map((line, i) => `<text class="boundary-label" x="128" y="${frame.y + 12 + i * 16}">${esc(line)}</text>`).join('')}<rect class="vpc-frame" x="120" y="${frame.vpcY}" width="${frame.width - 120}" height="${frame.y + frame.height - frame.vpcY - 8}" rx="8"/>${frame.vpcLabel.map((line, i) => `<text class="boundary-label" x="128" y="${frame.vpcY + 16 + i * 16}">${esc(line)}</text>`).join('')}`;
     if (frame.compact)
       svg += `<text class="boundary-label" x="192" y="${frame.azY}">復旧先・${frame.azs.length} AZ（所属は部品で確認）</text>`;
     else
@@ -575,10 +574,10 @@ function drawBoard(
         )
         .join('');
   }
-  svg += `<text class="boundary-label" x="8" y="${primary.azY}">インターネット</text><text class="boundary-label" x="${layout.width - 104}" y="${primary.azY}">VPC の外</text>`;
+  svg += `<text class="boundary-label" x="8" y="${primary.azY}">インターネット</text><text class="boundary-label" x="${primary.x + primary.width - 96}" y="${primary.azY}">VPC の外</text>`;
   for (const cell of layout.cells) {
     const allowed = picked && canPlace(board, picked, cell.zone);
-    const label = `${cell.zone in boardRows ? boardRows[cell.zone as keyof typeof boardRows] : cell.zone === 'external' ? '外部' : 'VPC の外'}${cell.az === 'both' ? '' : `・AZ ${cell.az}`}に置く`;
+    const label = `${cell.zone in boardRows ? boardRows[cell.zone as keyof typeof boardRows] : cell.zone === 'external' ? '外部' : 'VPC の外'}${cell.az === 'both' ? '' : cell.az === 'all' ? '・3 つの AZ' : `・AZ ${cell.az}`}に置く`;
     svg += `<rect class="board-cell ${allowed ? 'placeable' : ''}" x="${cell.x}" y="${cell.y}" width="${cell.width}" height="${cell.height}" rx="8" ${allowed ? `role="button" tabindex="0" aria-label="${label}${cell.region === primary.id ? '' : '（リージョン 2）'}" data-action="place:${cell.zone}" data-az="${cell.az}" data-region="${esc(cell.region)}" data-focus="place:${cell.zone}:${cell.az}${cell.region === primary.id ? '' : ':' + esc(cell.region)}"` : ''}/>`;
     if (cell.region !== primary.id)
       svg += `<text class="boundary-label" x="${cell.x + 8}" y="${cell.y + 16}">${cell.zone in boardRows ? boardRows[cell.zone as keyof typeof boardRows] : 'VPC の外'}</text>`;

@@ -554,17 +554,50 @@ export function readAWSBoard(text: string, infra = false): AWSBoard {
 }
 
 /** 既存部品を失わず、既存 DSL の境界と所属参照だけで枠を変更する。 */
-export function configureBoard(board: AWSBoard, azCount: 2 | 3, regionCount: 1 | 2): AWSBoard {
+export function configureBoard(
+  board: AWSBoard,
+  azCount: 2 | 3 | undefined,
+  regionCount: 1 | 2,
+): AWSBoard {
   return editAWSBoard(board, (draft) => {
     const regions = boardRegions(draft);
     if (regionCount === 1 && regions.length === 2) {
       const removed = regions[1].id;
       if (boardNodes(draft).some((n) => n.region === removed))
         throw new Error('リージョン 2 の部品を消してから枠を減らしてください。');
-      const vpc = draft.diagram.resources.find((r) => r.type === 'vpc' && r.parentId === removed)!;
-      draft.diagram.resources = draft.diagram.resources.filter(
-        (r) => r.id !== removed && r.id !== vpc.id && r.parentId !== vpc.id,
-      );
+      const subtree = new Set([removed]);
+      for (let size = -1; size !== subtree.size;) {
+        size = subtree.size;
+        for (const r of draft.diagram.resources)
+          if (r.parentId && subtree.has(r.parentId)) subtree.add(r.id);
+      }
+      for (const node of boardNodes(draft)) {
+        const group = node.groups.find((id) => subtree.has(id));
+        if (group)
+          throw new Error(
+            `${node.label} から SG「${draft.diagram.resources.find((r) => r.id === group)!.label}」を外してからリージョン 2 を減らしてください。`,
+          );
+      }
+      for (const r of draft.diagram.resources.filter((r) => !subtree.has(r.id)))
+        for (const key of [
+          'dependsOn',
+          'logicalService',
+          'anchor',
+          'securityGroups',
+          'subnets',
+          'members',
+        ]) {
+          const value = r.attributes[key];
+          if (
+            (Array.isArray(value) ? value : [value]).some(
+              (id) => typeof id === 'string' && subtree.has(id),
+            )
+          )
+            throw new Error(
+              `${r.label} の ${key} にあるリージョン 2 への参照を外してから枠を減らしてください。`,
+            );
+        }
+      draft.diagram.resources = draft.diagram.resources.filter((r) => !subtree.has(r.id));
     }
     if (regionCount === 2 && regions.length === 1) {
       const region = nextId(draft, 'region');
@@ -573,10 +606,15 @@ export function configureBoard(board: AWSBoard, azCount: 2 | 3, regionCount: 1 |
       draft.diagram.resources.push(resource(vpc, 'vpc', 'VPC 2', region));
     }
     for (const region of boardRegions(draft)) {
+      const count =
+        azCount ??
+        (regions.some((r) => r.id === region.id)
+          ? boardAZs(draft, region.id).length
+          : boardAZs(board).length);
       const vpc = draft.diagram.resources.find(
         (r) => r.type === 'vpc' && r.parentId === region.id,
       )!;
-      if (azCount === 2) {
+      if (count === 2) {
         for (const node of boardNodes(draft).filter(
           (n) => n.region === region.id && n.zone in boardRows,
         ))
@@ -587,7 +625,7 @@ export function configureBoard(board: AWSBoard, azCount: 2 | 3, regionCount: 1 |
         );
       }
       for (const row of Object.keys(boardRows))
-        for (const az of azCount === 3 ? ['a', 'b', 'c'] : ['a', 'c'])
+        for (const az of count === 3 ? ['a', 'b', 'c'] : ['a', 'c'])
           if (
             !draft.diagram.resources.some(
               (r) =>
@@ -607,6 +645,20 @@ export function configureBoard(board: AWSBoard, azCount: 2 | 3, regionCount: 1 |
               ),
             );
     }
+  });
+}
+export function setBoardReplication(board: AWSBoard, id: string, enabled: boolean): AWSBoard {
+  return editAWSBoard(board, (draft) => {
+    const edge = draft.diagram.connections.find((e) => e.id === id)!;
+    if (edge.attributes.purpose && edge.attributes.purpose !== 'replication')
+      throw new Error('既存の接続の目的を保持するため、複製の印に置き換えられません。');
+    if (enabled) edge.attributes.purpose = 'replication';
+    else delete edge.attributes.purpose;
+    for (const view of draft.diagram.views)
+      if (view.purposes)
+        view.purposes = view.purposes.filter((purpose) =>
+          draft.diagram.connections.some((e) => e.attributes.purpose === purpose),
+        );
   });
 }
 export function changeBoardRegion(board: AWSBoard, id: string, region: string): AWSBoard {
