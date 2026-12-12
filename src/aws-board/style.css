@@ -110,11 +110,18 @@ footer span,
   color: var(--muted);
   font-size: 12px;
 }
+header .modes {
+  display: flex;
+  margin: 0;
+}
+header .modes span {
+  display: none;
+}
 .board-workbench {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
   gap: 12px;
-  height: calc(100dvh - 144px);
+  height: var(--workbench-height, calc(100dvh - 144px));
   min-height: 440px;
 }
 .workspace {
@@ -410,4 +417,102 @@ footer {
 .board-node.stopped .node-box,
 .board-edge.replication .edge-line {
   stroke-dasharray: 6 4;
+}
+
+[hidden] {
+  display: none !important;
+}
+.board-entry {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.board-entry button {
+  text-align: left;
+  padding: 10px 12px;
+}
+#board-requirements,
+#board-saved-requirements {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.requirements-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.requirements-grid > *,
+.requirements-grid section {
+  min-width: 0;
+}
+#board-requirements a,
+#board-saved-requirements a {
+  color: var(--accent);
+}
+.requirements-grid fieldset {
+  display: block;
+  border: 0;
+  padding: 0;
+  margin: 0 0 16px;
+  min-width: 0;
+}
+.requirements-grid legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.requirement-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.requirement-options label {
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.requirement-options label:has(input:checked) {
+  border-color: var(--fg);
+  background: var(--surface);
+}
+#requirement-recommendation {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+#requirement-recommendation p {
+  font-size: 12px;
+}
+.recommendation-values {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+}
+.recommendation-values dt {
+  color: var(--muted);
+}
+.recommendation-values dd {
+  margin: 0;
+  font-weight: 600;
+}
+.requirements-hold {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  padding: 8px;
+}
+@media (max-width: 640px) {
+  .board-entry,
+  .requirements-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .recommendation-values {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

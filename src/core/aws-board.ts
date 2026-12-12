@@ -1,3 +1,8 @@
+import {
+  requirementIssues,
+  validateRequirements,
+  type AWSRequirements,
+} from './aws-requirements.js';
 import type { Diagram, Resource } from './model.js';
 import { parseDSL } from './parser.js';
 import { serializeDSL } from './serialize.js';
@@ -37,7 +42,15 @@ export const boardAZs = (
 };
 const azValues = (az: BoardAZ): string[] =>
   az === 'both' ? ['a', 'c'] : az === 'all' ? ['a', 'b', 'c'] : [...az];
-export type BoardRule = 'rds-row' | 'compute-row' | 'alb-row' | 'single-az';
+export type BoardRule =
+  | 'level-regions'
+  | 'level-azs'
+  | 'level-recovery'
+  | 'level-replication'
+  | 'rds-row'
+  | 'compute-row'
+  | 'alb-row'
+  | 'single-az';
 export interface BoardException {
   node: string;
   rule: BoardRule;
@@ -45,6 +58,7 @@ export interface BoardException {
   placement: string;
 }
 export interface AWSBoard {
+  requirements?: AWSRequirements;
   diagram: Diagram;
   mode: 'free' | 'wa';
   exceptions: BoardException[];
@@ -166,9 +180,10 @@ function placement(node: BoardNode, board: AWSBoard): string {
   return `${node.zone}:${node.az}${node.region === boardRegions(board)[0].id ? '' : ':' + node.region}`;
 }
 export function boardIssues(board: AWSBoard, includeExcepted = false): BoardIssue[] {
-  if (board.mode === 'free' && !includeExcepted) return [];
+  if (board.mode === 'free' && !includeExcepted && !board.requirements) return [];
   const issues: BoardIssue[] = [];
   for (const node of boardNodes(board)) {
+    if (board.mode === 'free' && !includeExcepted) break;
     if (!(node.zone in boardRows)) continue;
     const add = (rule: BoardRule, message: string, fix: string) =>
       issues.push({
@@ -187,6 +202,7 @@ export function boardIssues(board: AWSBoard, includeExcepted = false): BoardIssu
     if (azValues(node.az).length === 1)
       add('single-az', '1 つの AZ にしかありません', '2 つの AZ に広げる');
   }
+  issues.push(...requirementIssues(board));
   return includeExcepted
     ? issues
     : issues.filter(
@@ -234,6 +250,7 @@ function setPlacement(
 export function validateAWSBoard(board: AWSBoard): void {
   if (!board || !['free', 'wa'].includes(board.mode) || !Array.isArray(board.exceptions))
     throw new Error('設計のモードか例外の形式が不正です。');
+  if (board.requirements !== undefined) validateRequirements(board.requirements);
   const d = board.diagram;
   if (
     !d ||
@@ -409,6 +426,8 @@ export function moveBoardNode(board: AWSBoard, id: string, zone: BoardZone, az: 
   return editAWSBoard(board, (draft) => setPlacement(draft, id, zone, az));
 }
 export function fixBoardIssue(board: AWSBoard, issue: BoardIssue): AWSBoard {
+  if (issue.rule.startsWith('level-'))
+    throw new Error('水準との差は図を編集して確認してください。');
   const n = boardNodes(board).find((n) => n.id === issue.node)!;
   return editAWSBoard(board, (draft) =>
     setPlacement(
@@ -519,10 +538,11 @@ export function toggleBoardGroup(board: AWSBoard, id: string, group: string): AW
 export function writeAWSBoard(board: AWSBoard): string {
   return JSON.stringify(
     {
-      format: 'omnodi-aws-board-1',
+      format: 'omnodi-aws-board-2',
       dsl: serializeDSL(board.diagram),
       mode: board.mode,
       exceptions: board.exceptions,
+      ...(board.requirements ? { requirements: board.requirements } : {}),
     },
     null,
     2,
@@ -538,7 +558,11 @@ export function readAWSBoard(text: string, infra = false): AWSBoard {
     } catch {
       throw new Error('JSON が壊れています。');
     }
-    if (!saved || saved.format !== 'omnodi-aws-board-1' || typeof saved.dsl !== 'string')
+    if (
+      !saved ||
+      !['omnodi-aws-board-1', 'omnodi-aws-board-2'].includes(saved.format) ||
+      typeof saved.dsl !== 'string'
+    )
       throw new Error('AWS 構成図の保存ファイルではありません。');
   }
   const parsed = parseDSL(saved.dsl, boardParseLimits);
@@ -546,7 +570,16 @@ export function readAWSBoard(text: string, infra = false): AWSBoard {
   if (limit) throw new Error(`${limit.message} この AWS 画面の読み込み上限です。`);
   if (!parsed.diagram || parsed.diagnostics.some((d) => d.severity === 'error'))
     throw new Error('DSL の構文か参照が不正です。');
-  const board = { diagram: parsed.diagram, mode: saved.mode, exceptions: saved.exceptions };
+  const board: AWSBoard = {
+    diagram: parsed.diagram,
+    mode: saved.mode,
+    exceptions: saved.exceptions,
+    ...(saved.format === 'omnodi-aws-board-2' && saved.requirements !== undefined
+      ? { requirements: saved.requirements }
+      : {}),
+  };
+  if (saved.format === 'omnodi-aws-board-1' && saved.requirements !== undefined)
+    throw new Error('旧版の保存形式には要件を含められません。');
   validateAWSBoard(board);
   if (bytes(writeAWSBoard(board)) > boardMaxBytes)
     throw new Error('保存する形式で 2 MB を超えるため開けません。');
