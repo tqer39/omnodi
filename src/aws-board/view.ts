@@ -78,6 +78,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     el('board-message').textContent = message;
   }
   function resetInteraction(): void {
+    answers = structuredClone(board.requirements?.answers ?? initialAnswers());
     selected = selectedEdge = picked = linking = exceptionKey = undefined;
     showChecks = false;
     hoveredIssue = focusedIssue = undefined;
@@ -289,7 +290,6 @@ export function mountAWSBoard(root: HTMLElement): void {
     const value = separator < 0 ? '' : command.slice(separator + 1);
     if (action === 'start-requirements') {
       requirementsOpen = true;
-      answers = structuredClone(board.requirements?.answers ?? answers);
       render();
     } else if (action === 'back-to-board') {
       requirementsOpen = false;
@@ -453,7 +453,10 @@ export function mountAWSBoard(root: HTMLElement): void {
         }),
       );
     else if (action === 'undo' && history.length) {
+      const previousAnswers = JSON.stringify(board.requirements?.answers);
       board = history.pop()!;
+      if (JSON.stringify(board.requirements?.answers) !== previousAnswers)
+        answers = structuredClone(board.requirements?.answers ?? initialAnswers());
       layout = layoutAWSBoard(board);
       revision++;
       report('');

@@ -9,6 +9,7 @@ import {
 } from '../src/core/aws-requirements.js';
 import {
   boardAZs,
+  addBoardNode,
   boardIssues,
   boardNodes,
   boardRegions,
@@ -142,9 +143,41 @@ test('対応表：各 DR 型の復旧部品と状態・複製線を生成し、�
       assert.ok(boardIssues(stateChanged).some((i) => i.rule === 'level-recovery'));
       assert.equal(
         boardIssues(stateChanged).some((i) => i.rule === 'level-replication'),
-        false,
+        target.kind === 'rds' || target.kind === 's3',
       );
     }
+});
+
+test('必要な状態の復旧部品と別の部品への複製線が並んでも、水準との差を見逃さない', () => {
+  for (const kind of ['rds', 's3'] as const) {
+    let b = generateAWSRequirements({ ...initialAnswers(), failure: 2, rto: 1 });
+    const recovery = boardRegions(b)[1].id;
+    const correct = boardNodes(b).find((n) => n.region === recovery && n.kind === kind)!;
+    const edge = b.diagram.connections.find(
+      (e) => e.target === correct.id && e.attributes.purpose === 'replication',
+    )!;
+    b = addBoardNode(b, kind, kind === 'rds' ? 'data' : 'service', 'both', recovery);
+    const wrong = boardNodes(b).at(-1)!;
+    b = editAWSBoard(b, (d) => {
+      d.diagram.resources.find((n) => n.id === wrong.id)!.attributes.role = 'stopped';
+      d.diagram.connections.find((e) => e.id === edge.id)!.target = wrong.id;
+    });
+    b = readAWSBoard(writeAWSBoard(b));
+    assert.equal(
+      boardIssues(b).some((i) => i.rule === 'level-recovery'),
+      false,
+    );
+    const issue = boardIssues(b).find((i) => i.node === `replication-${kind}`)!;
+    assert.ok(issue);
+    assert.match(issue.message, kind === 'rds' ? /状態「複製」/ : /状態「バックアップ」/);
+    const excepted = exceptBoardIssue(b, issue, '架空の比較のため別の復旧方式を検討中');
+    const fixed = editAWSBoard(excepted, (d) => {
+      d.diagram.resources.find((n) => n.id === correct.id)!.attributes.role = 'stopped';
+      d.diagram.resources.find((n) => n.id === wrong.id)!.attributes.role = correct.state!;
+    });
+    assert.equal(boardIssues(fixed).length, 0);
+    assert.equal(fixed.exceptions.length, 0);
+  }
 });
 
 test('境界・所属 AZ の縮小を点検し、フリーでも保存した水準の点検を続ける', () => {

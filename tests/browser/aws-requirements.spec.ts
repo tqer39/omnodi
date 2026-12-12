@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { readAWSBoard } from '../../src/core/aws-board.js';
+import { readAWSBoard, writeAWSBoard } from '../../src/core/aws-board.js';
+import { generateAWSRequirements, initialAnswers } from '../../src/core/aws-requirements.js';
 const offline = `file://${path.resolve('artifacts/aws-board/editor.html')}`;
 
 for (const [width, height] of [
@@ -114,5 +115,68 @@ for (const [width, height] of [
       fullPage: true,
     });
     expect(network).toEqual([]);
+  });
+}
+
+for (const [width, height] of [
+  [1280, 720],
+  [760, 900],
+  [375, 812],
+]) {
+  test(`未反映の 6 問を往復で保ち、設計の読み込み・白紙・取消で回答を切り替える (${width})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(offline);
+    const enter = () => page.getByRole('button', { name: '要件から始める', exact: true }).click();
+    const answer = (key: string, value: number) =>
+      page.locator(`input[name="req-${key}"][value="${value}"]`);
+    await enter();
+    await answer('industry', 3).check();
+    await page.getByRole('button', { name: '図に戻る', exact: true }).click();
+    await enter();
+    await expect(answer('industry', 3)).toBeChecked();
+    const saved = generateAWSRequirements({
+      ...initialAnswers(),
+      industry: 2,
+      domestic: 0,
+      country: '日本',
+    });
+    const open = () =>
+      page.locator('#board-open').setInputFiles({
+        name: 'original.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(writeAWSBoard(saved)),
+      });
+    await open();
+    await expect(page.locator('#board-requirements')).toBeHidden();
+    await enter();
+    await expect(answer('industry', 2)).toBeChecked();
+    await expect(page.getByLabel('対象国', { exact: true })).toHaveValue('日本');
+    const draft = { industry: 1, failure: 2, rto: 2, rpo: 2, data: 2, domestic: 0 };
+    for (const [key, value] of Object.entries(draft)) await answer(key, value).check();
+    await page.getByLabel('対象国', { exact: true }).fill('ニュージーランド');
+    await page.getByRole('button', { name: '図に戻る', exact: true }).click();
+    await expect(page.locator('.region-frame')).toHaveCount(1);
+    await enter();
+    for (const [key, value] of Object.entries(draft))
+      await expect(answer(key, value)).toBeChecked();
+    await expect(page.getByLabel('対象国', { exact: true })).toHaveValue('ニュージーランド');
+    await expect(page.locator('#requirement-recommendation')).toContainText('衝突');
+    await expect(page.getByRole('button', { name: 'この水準で構成図を作る' })).toBeDisabled();
+    await open();
+    await expect(page.locator('#board-requirements')).toBeHidden();
+    await enter();
+    await expect(answer('industry', 2)).toBeChecked();
+    await expect(page.getByLabel('対象国', { exact: true })).toHaveValue('日本');
+    await page.getByRole('button', { name: '白紙から作る', exact: true }).click();
+    await enter();
+    await expect(answer('industry', 0)).toBeChecked();
+    await expect(answer('domestic', 2)).toBeChecked();
+    await page.getByRole('button', { name: '図に戻る', exact: true }).click();
+    await page.getByRole('button', { name: '変更を取り消す', exact: true }).click();
+    await enter();
+    await expect(answer('industry', 2)).toBeChecked();
+    await expect(page.getByLabel('対象国', { exact: true })).toHaveValue('日本');
   });
 }

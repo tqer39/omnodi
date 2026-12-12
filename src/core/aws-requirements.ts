@@ -298,14 +298,14 @@ export function requirementIssues(board: AWSBoard): BoardIssue[] {
             (e) =>
               e.attributes.purpose === 'replication' &&
               sources.some((n) => n.id === e.source) &&
-              targets.some((n) => n.id === e.target),
+              matches.some((n) => n.id === e.target),
           )
         )
           add(
             `replication-${kind}`,
             'level-replication',
-            `${boardKinds[kind as BoardKind].label}：主から復旧先への明示された複製線がありません`,
-            [sources.map((n) => n.id), targets.map((n) => n.id)],
+            `${boardKinds[kind as BoardKind].label}：主から状態「${boardStates[state as keyof typeof boardStates]}」の復旧先へ届く明示された複製線がありません`,
+            [sources.map((n) => n.id), matches.map((n) => n.id)],
           );
       }
     }
