@@ -1,4 +1,12 @@
 import {
+  generateAWSRequirements,
+  initialAnswers,
+  recommendAWS,
+  uninspectedRequirements,
+  type RequirementAnswers,
+} from '../core/aws-requirements.js';
+import { questionsHTML, recommendationHTML } from './requirements-view.js';
+import {
   addBoardNode,
   boardGroups,
   setBoardReplication,
@@ -42,6 +50,8 @@ const colors = ['#2563eb', '#0d9488', '#b45309', '#9333ea', '#be185d', '#0369a1'
 
 export function mountAWSBoard(root: HTMLElement): void {
   let board = emptyAWSBoard();
+  let answers = initialAnswers();
+  let requirementsOpen = false;
   let layout = layoutAWSBoard(board);
   let selected: string | undefined,
     picked: BoardKind | undefined,
@@ -58,7 +68,12 @@ export function mountAWSBoard(root: HTMLElement): void {
   const nameDrafts = new Map<string, string>();
   const reasonDrafts = new Map<string, string>();
   root.innerHTML = `<header><div><span class="brand">Omnodi</span><h1>AWS 構成図</h1></div><section id="board-boundaries" class="tools" aria-label="構成の枠"></section><div class="tools">${button('取り消す', 'undo', 'aria-label="変更を取り消す"')}${button('保存', 'save', 'aria-label="ファイルに保存"')}${button('開く', 'open', 'aria-label="保存した設計を開く"')}${button('違反 0 件', 'checks', 'aria-controls="board-checks"')}<input id="board-open" type="file" accept=".json,.infra" hidden /></div></header><div id="board-message" role="alert"></div><section id="board-modes" class="modes" aria-label="設計の自由度"></section><div class="board-workbench"><section class="workspace"><div id="board-palette" class="palette" aria-label="置く部品"></div><p id="board-guide" role="status"></p><div class="board-scroll" tabindex="0" aria-label="図のスクロール領域"><svg id="board-svg" role="group" aria-label="AWS 構成図"></svg></div></section><aside id="board-side" class="board-side"><section id="board-inspector" aria-label="選んだ部品の編集"></section><section id="board-checks" aria-label="図から分かる違反の点検"></section></aside></div><footer>${button('悪い例を入れる', 'example')}${button('白紙に戻す', 'clear')}<span>状態と破線の複製は設計上の意図です。保存していない設計は、再読み込みすると失われます。</span></footer>`;
+  root.insertAdjacentHTML(
+    'afterbegin',
+    `<nav class="board-entry" aria-label="AWS 構成図の入口">${button('白紙から作る', 'start-blank')}${button('要件から始める', 'start-requirements')}${button('保存した設計を開く', 'open')}</nav><section id="board-requirements" hidden></section><details id="board-saved-requirements" hidden><summary>答えと勧めた水準</summary><div></div></details>`,
+  );
   const el = <T extends Element = HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!;
+  root.querySelector('header')!.insertBefore(el('board-modes'), el('board-boundaries'));
   function report(message: string): void {
     el('board-message').textContent = message;
   }
@@ -85,6 +100,12 @@ export function mountAWSBoard(root: HTMLElement): void {
       const narrow = matchMedia('(max-width: 1099px)').matches;
       const side = el('board-side');
       const active = root.dataset.panel !== 'none';
+      // 入口や保存した要件の高さを差し引き、図の下端を実 viewport に収める。
+      const workbench = root.querySelector<HTMLElement>('.board-workbench')!;
+      root.style.setProperty(
+        '--workbench-height',
+        `${Math.max(440, innerHeight - workbench.getBoundingClientRect().top - root.querySelector('footer')!.getBoundingClientRect().height - 24)}px`,
+      );
       root.style.setProperty(
         '--panel-space',
         narrow && active ? `${side.getBoundingClientRect().height + 24}px` : '0px',
@@ -98,6 +119,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     });
   }
   window.addEventListener('resize', revealSelection);
+  root.addEventListener('toggle', revealSelection, true);
   function apply(next: () => AWSBoard, focus?: string, after?: () => void): boolean {
     try {
       const candidate = next();
@@ -125,6 +147,17 @@ export function mountAWSBoard(root: HTMLElement): void {
     }
   }
   function render(focus?: string): void {
+    el('board-requirements').hidden = !requirementsOpen;
+    for (const part of root.querySelectorAll<HTMLElement>(
+      'header, #board-modes, .board-workbench, footer',
+    ))
+      part.hidden = requirementsOpen;
+    if (requirementsOpen) el('board-requirements').innerHTML = questionsHTML(answers);
+    el('board-saved-requirements').hidden = requirementsOpen || !board.requirements;
+    if (board.requirements)
+      el('board-saved-requirements').querySelector('div')!.innerHTML = recommendationHTML(
+        board.requirements.answers,
+      );
     hoveredIssue = focusedIssue = undefined;
     const active = document.activeElement as HTMLElement | null;
     const restore = focus ?? active?.dataset.focus;
@@ -142,7 +175,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     if (!board.diagram.connections.some((e) => e.id === selectedEdge)) selectedEdge = undefined;
     root.querySelector<HTMLButtonElement>('[data-action="undo"]')!.disabled = history.length === 0;
     root.querySelector<HTMLButtonElement>('[data-action="checks"]')!.textContent =
-      `${board.mode === 'free' ? '点検しない' : `違反 ${issues.length} 件`}・例外 ${board.exceptions.length}`;
+      `${board.mode === 'free' && !board.requirements ? '点検しない' : `違反 ${issues.length} 件`}・例外 ${board.exceptions.length}`;
     root.dataset.panel = selected || selectedEdge ? 'edit' : showChecks ? 'checks' : 'none';
     root.style.setProperty('--board-height', String(layout.height));
     root.style.setProperty('--board-width', String(layout.width));
@@ -150,7 +183,13 @@ export function mountAWSBoard(root: HTMLElement): void {
     el('board-boundaries').innerHTML =
       `<label>AZ 数<select id="board-az-count" data-focus="az-count">${mixedAZs ? '<option value="" selected disabled>リージョンごとに異なる</option>' : ''}<option value="2" ${!mixedAZs && boardAZs(board).length === 2 ? 'selected' : ''}>2 AZ</option><option value="3" ${!mixedAZs && boardAZs(board).length === 3 ? 'selected' : ''}>3 AZ</option></select></label><label>リージョン数<select id="board-region-count" data-focus="region-count"><option value="1" ${boardRegions(board).length === 1 ? 'selected' : ''}>1 リージョン</option><option value="2" ${boardRegions(board).length === 2 ? 'selected' : ''}>2 リージョン</option></select></label>`;
     el('board-modes').innerHTML = [
-      ['free', 'フリー', 'どのサブネットにも置ける。設計の点検はしない'],
+      [
+        'free',
+        'フリー',
+        board.requirements
+          ? 'どのサブネットにも置ける。勧めた水準との差は点検する'
+          : 'どのサブネットにも置ける。設計の点検はしない',
+      ],
       ['wa', 'Well-Architected', '置ける場所を絞り、図から分かる違反を点検する'],
     ]
       .map(
@@ -228,7 +267,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     if (selected !== renderedSelection) el('board-side').scrollTop = 0;
     renderedSelection = selected;
     el('board-checks').innerHTML =
-      `<h2>${board.mode === 'free' ? 'フリー：点検していません' : issues.length ? `図から分かる違反 ${issues.length} 件` : '図から分かる違反はありません'}</h2><p class="muted">Well-Architected の点検対象は、ALB の用途、RDS の用途、ECS・EC2 の用途、VPC 内の部品の単一 AZ 配置の 4 項目だけです。運用やコストなど、図から分からない項目は点検していません。設計上の接続は、通信成立や実効権限を証明しません。</p>${issues.map((issue, i) => `<article class="issue" data-node="${esc(issue.node)}" tabindex="0"><span>${esc(issue.message)}</span><div>${button(issue.fix, `fix:${i}`)}${button('理由を残して例外にする', `except:${i}`)}</div>${exceptionKey === `${issue.node}/${issue.rule}/${issue.placement}` ? `<form id="board-except" data-index="${i}"><label>例外にする理由<textarea id="board-reason" data-focus="reason" maxlength="1000" required>${esc(reasonDrafts.get(exceptionKey!) ?? '')}</textarea></label><button>理由を保存して例外にする</button>${button('やめる', 'cancel-exception')}</form>` : ''}</article>`).join('')}<h3>理由付きの例外 ${board.exceptions.length} 件${board.mode === 'free' ? '（保存中）' : ''}</h3>${board.exceptions.map((e, i) => `<article class="exception"><strong>${esc(nodes.find((n) => n.id === e.node)!.label)}：${e.rule === 'single-az' ? '1 つの AZ' : 'サブネットの用途'}</strong><p>${esc(e.reason)}</p>${button('例外を取り消す', `revoke:${i}`)}</article>`).join('')}`;
+      `<h2>${board.mode === 'free' && !board.requirements ? 'フリー：点検していません' : issues.length ? `図から分かる違反 ${issues.length} 件` : '図から分かる違反はありません'}</h2><p class="muted">Well-Architected の点検対象は、ALB の用途、RDS の用途、ECS・EC2 の用途、VPC 内の部品の単一 AZ 配置の 4 項目だけです。運用やコストなど、図から分からない項目は点検していません。設計上の接続は、通信成立や実効権限を証明しません。</p>${board.requirements ? `<p class="muted">勧めた水準との差は境界数・所属 AZ・復旧先の部品と状態・明示された複製線だけを点検します。${uninspectedRequirements}</p>` : ''}${issues.map((issue, i) => `<article class="issue" data-node="${esc(issue.node)}" tabindex="0"><span>${esc(issue.message)}</span><div>${issue.fix ? button(issue.fix, `fix:${i}`) : ''}${button('理由を残して例外にする', `except:${i}`)}</div>${exceptionKey === `${issue.node}/${issue.rule}/${issue.placement}` ? `<form id="board-except" data-index="${i}"><label>例外にする理由<textarea id="board-reason" data-focus="reason" maxlength="1000" required>${esc(reasonDrafts.get(exceptionKey!) ?? '')}</textarea></label><button>理由を保存して例外にする</button>${button('やめる', 'cancel-exception')}</form>` : ''}</article>`).join('')}<h3>理由付きの例外 ${board.exceptions.length} 件${board.mode === 'free' ? '（保存中）' : ''}</h3>${board.exceptions.map((e, i) => `<article class="exception"><strong>${esc(nodes.find((n) => n.id === e.node)?.label ?? '水準との差')}：${e.rule.startsWith('level-') ? '勧めた水準' : e.rule === 'single-az' ? '1 つの AZ' : 'サブネットの用途'}</strong><p>${esc(e.reason)}</p>${button('例外を取り消す', `revoke:${i}`)}</article>`).join('')}`;
     if (restore)
       root
         .querySelector<HTMLElement>(`[data-focus="${CSS.escape(restore)}"]`)
@@ -248,7 +287,32 @@ export function mountAWSBoard(root: HTMLElement): void {
     const separator = command.indexOf(':');
     const action = separator < 0 ? command : command.slice(0, separator);
     const value = separator < 0 ? '' : command.slice(separator + 1);
-    if (action === 'checks') {
+    if (action === 'start-requirements') {
+      requirementsOpen = true;
+      answers = structuredClone(board.requirements?.answers ?? answers);
+      render();
+    } else if (action === 'back-to-board') {
+      requirementsOpen = false;
+      render();
+    } else if (action === 'start-blank') {
+      apply(
+        () => emptyAWSBoard(),
+        undefined,
+        () => {
+          requirementsOpen = false;
+          resetInteraction();
+        },
+      );
+    } else if (action === 'generate-requirements') {
+      apply(
+        () => generateAWSRequirements(answers),
+        undefined,
+        () => {
+          requirementsOpen = false;
+          resetInteraction();
+        },
+      );
+    } else if (action === 'checks') {
       showChecks = !(showChecks && !selected && !selectedEdge);
       selected = selectedEdge = undefined;
       render();
@@ -438,7 +502,13 @@ export function mountAWSBoard(root: HTMLElement): void {
   });
   root.addEventListener('input', (event) => {
     const target = event.target as HTMLInputElement;
-    if (target.id === 'board-name') {
+    if (target.id === 'requirement-country') {
+      answers.country = target.value;
+      revision++;
+      el('requirement-recommendation').innerHTML = recommendationHTML(answers);
+      root.querySelector<HTMLButtonElement>('[data-action="generate-requirements"]')!.disabled =
+        !!recommendAWS(answers).hold;
+    } else if (target.id === 'board-name') {
       nameDrafts.set(target.dataset.node!, target.value);
       revision++;
       target.setCustomValidity(
@@ -451,7 +521,16 @@ export function mountAWSBoard(root: HTMLElement): void {
   });
   root.addEventListener('change', (event) => {
     const target = event.target as HTMLInputElement;
-    if (target.id === 'board-replication' && selectedEdge)
+    if (target.name.startsWith('req-')) {
+      revision++;
+      answers[target.name.slice(4) as keyof Omit<RequirementAnswers, 'country'>] = Number(
+        target.value,
+      );
+      render();
+      root
+        .querySelector<HTMLInputElement>(`input[name="${target.name}"][value="${target.value}"]`)
+        ?.focus();
+    } else if (target.id === 'board-replication' && selectedEdge)
       apply(() => setBoardReplication(board, selectedEdge!, target.checked));
     else if (target.id === 'board-az-count' || target.id === 'board-region-count')
       apply(() =>
@@ -499,7 +578,10 @@ export function mountAWSBoard(root: HTMLElement): void {
           apply(
             () => readAWSBoard(text, file.name.toLowerCase().endsWith('.infra')),
             undefined,
-            resetInteraction,
+            () => {
+              requirementsOpen = false;
+              resetInteraction();
+            },
           );
         })
         .catch(() => {
