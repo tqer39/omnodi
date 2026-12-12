@@ -49,6 +49,20 @@ for (const [width, height] of [
     await page.getByLabel('対象国', { exact: true }).fill('日本');
     await expect(page.locator('#requirement-recommendation')).toContainText('ウォームスタンバイ');
     await expect(page.locator('#requirement-recommendation')).toContainText('各 3 AZ');
+    const regionReason = page.locator('#requirement-recommendation > p').first();
+    await expect(regionReason).toContainText('リージョン全体');
+    await expect(regionReason).not.toContainText('AZ');
+    const lastQuestion = page.locator('#board-requirements fieldset').last();
+    const heading = await lastQuestion.locator('legend').boundingBox();
+    const options = await lastQuestion.locator('.requirement-options').boundingBox();
+    expect(heading!.y + heading!.height).toBeLessThanOrEqual(options!.y);
+    expect(await lastQuestion.evaluate((element) => getComputedStyle(element).borderTopWidth)).toBe(
+      '0px',
+    );
+    const questionBounds = await lastQuestion.boundingBox();
+    expect(heading!.x + heading!.width).toBeLessThanOrEqual(
+      questionBounds!.x + questionBounds!.width,
+    );
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

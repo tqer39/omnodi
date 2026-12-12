@@ -24,7 +24,7 @@ export function recommendationHTML(a: RequirementAnswers): string {
     <dt>DR の型</dt><dd>${drNames[r.dr]}${r.regions === 1 ? '（同じリージョン内）' : ''}${r.drPending ? '・要確認' : ''}</dd>
     <dt>セキュリティの段階</dt><dd>${securityNames[r.security]}</dd></dl>
     <h3>答えと根拠</h3>
-    <p>リージョン数：「${requirementQuestions.failure.options[a.failure]}」から。${link('strategies', 'REL13-BP02')}。各 2 AZ を入口の下限とするのは Omnodi の判断です。</p>
+    <p>リージョン数：「${requirementQuestions.failure.options[a.failure]}」から。${link('strategies', 'REL13-BP02')}の単一リージョンと複数リージョンによる DR の区別に基づきます。</p>
     <p>AZ 数：業種「${requirementQuestions.industry.options[a.industry]}」、障害「${requirementQuestions.failure.options[a.failure]}」、止まってよい時間「${requirementQuestions.rto.options[a.rto]}」の厳しい方を採ります。${link('locations', 'REL10-BP01')}を参考にした Omnodi の判断です。3 AZ 必須という AWS の規則ではありません。</p>
     <p>DR の型：障害「${requirementQuestions.failure.options[a.failure]}」、RTO「${requirementQuestions.rto.options[a.rto]}」、RPO「${requirementQuestions.rpo.options[a.rpo]}」から。${link('whitepaper', 'AWS の DR の型')}、${link('objectives', 'REL13-BP01')}。対応表の選択境界は Omnodi の判断です。</p>
     <p>セキュリティ：「${requirementQuestions.data.options[a.data]}」から。${link('classification', 'SEC07 のデータ分類')}と${link('maturity', 'Cloud Security Maturity Model v3')}。分類と段階の対応は Omnodi の判断です。前の段階も検討します。Phase 4: Optimized（最適化）は組織規模・運用能力を質問していないため自動選択しません。</p>

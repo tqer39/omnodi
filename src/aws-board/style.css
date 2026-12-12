@@ -455,10 +455,14 @@ footer {
 }
 .requirements-grid fieldset {
   display: block;
-  margin: 0 0 12px;
+  border: 0;
+  padding: 0;
+  margin: 0 0 16px;
   min-width: 0;
 }
 .requirements-grid legend {
+  padding: 0;
+  margin-bottom: 4px;
   font-size: 14px;
   font-weight: 600;
 }
