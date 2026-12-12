@@ -138,6 +138,30 @@ header .modes span {
 .palette span {
   margin-left: auto;
 }
+.security-palette {
+  position: relative;
+}
+.security-palette summary {
+  cursor: pointer;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.security-palette > div {
+  position: absolute;
+  z-index: 10;
+  top: 100%;
+  left: 0;
+  width: 220px;
+  max-width: calc(100vw - 40px);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
 #board-guide {
   margin: 4px 10px;
   font-size: 12px;
@@ -506,6 +530,15 @@ footer {
   border: 1px solid var(--danger);
   color: var(--danger);
   padding: 8px;
+}
+.security-controls article {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.security-controls h4 {
+  margin: 0 0 4px;
 }
 @media (max-width: 640px) {
   .board-entry,
