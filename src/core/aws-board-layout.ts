@@ -1,5 +1,8 @@
 import {
   boardNodes,
+  boardRegions,
+  boardAZs,
+  type BoardAZ,
   boardRows,
   type AWSBoard,
   type BoardNode,
@@ -14,7 +17,8 @@ export interface BoardBox {
 }
 export interface BoardCell extends BoardBox {
   zone: BoardZone;
-  az: 'a' | 'c' | 'both';
+  az: BoardAZ;
+  region: string;
 }
 type Point = [number, number];
 export interface BoardPath {
@@ -29,6 +33,16 @@ export interface BoardLayout {
   cells: BoardCell[];
   paths: BoardPath[];
   header: { regionLines: string[]; vpcLines: string[]; vpcY: number; azY: number };
+  regions: (BoardBox & {
+    id: string;
+    label: string[];
+    vpcLabel: string[];
+    vpcY: number;
+    azY: number;
+    azs: ('a' | 'b' | 'c')[];
+    compact: boolean;
+  })[];
+  frameXs: number[];
 }
 const split = (text: string, count: number) =>
   Array.from({ length: Math.ceil([...text].length / count) }, (_, i) =>
@@ -40,7 +54,11 @@ const nodeHeight = (node: BoardNode, width: number) =>
   Math.max(
     64,
     Math.ceil(
-      (boardLabelLines(node.label, width).length * 18 + (node.groups.length ? 20 : 0) + 8) / 8,
+      (boardLabelLines(node.label, width).length * 18 +
+        (node.groups.length ? 20 : 0) +
+        (node.state ? 24 : 0) +
+        8) /
+        8,
     ) * 8,
   );
 
@@ -53,66 +71,170 @@ function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
   const nodes = boardNodes(board),
     boxes = new Map<string, BoardBox>(),
     cells: BoardCell[] = [];
-  const region = board.diagram.resources.find((r) => r.type === 'region')!;
-  const vpc = board.diagram.resources.find((r) => r.type === 'vpc')!;
+  const regions = boardRegions(board),
+    primary = regions[0];
+  const azs = boardAZs(board, primary.id);
+  const extra = (azs.length - 2) * 200,
+    // 見出しが長くても、リージョン間の線が右側を回れる余白を確保する。
+    width = 720 + extra + (regions.length === 2 ? 128 : 0);
   const regionLines = split(
-    [region.label, region.attributes.region].filter((s) => typeof s === 'string').join(' / '),
+    [primary.label, primary.attributes.region].filter((s) => typeof s === 'string').join(' / '),
     48,
   );
+  const vpc = board.diagram.resources.find((r) => r.type === 'vpc' && r.parentId === primary.id)!;
   const vpcLines = split(vpc.label, 38);
   const vpcY = 16 + regionLines.length * 16,
     azY = vpcY + vpcLines.length * 16 + 16;
+  const frames: BoardLayout['regions'] = [];
   let top = azY + 8;
   for (const zone of Object.keys(boardRows)) {
-    const counts = { a: 0, c: 0 };
-    const row = nodes.filter((n) => n.zone === zone);
-    for (const node of row) {
-      const width = node.az === 'both' ? 360 : 160,
-        height = nodeHeight(node, width);
-      const slot = node.az === 'both' ? Math.max(counts.a, counts.c) : counts[node.az];
-      boxes.set(node.id, { x: node.az === 'c' ? 392 : 192, y: top + 8 + slot, width, height });
-      // 矢印前の24pxと、別の線が通れる余白を部品の間に残す。
-      if (node.az === 'both') counts.a = counts.c = slot + height + gap;
-      else counts[node.az] = slot + height + gap;
+    const counts = new Map(azs.map((az) => [az, 0]));
+    for (const node of nodes.filter((n) => n.zone === zone && n.region === primary.id)) {
+      const belongs =
+        node.az === 'both' ? ['a', 'c'] : node.az === 'all' ? ['a', 'b', 'c'] : [...node.az];
+      const indices = belongs.map((az) => azs.indexOf(az as 'a' | 'b' | 'c'));
+      const first = Math.min(...indices),
+        last = Math.max(...indices);
+      const span = azs.slice(first, last + 1);
+      const nodeWidth = 160 + (last - first) * 200;
+      const height = nodeHeight(node, nodeWidth) + (azs.length === 3 ? 24 : 0),
+        slot = Math.max(...span.map((az) => counts.get(az)!));
+      boxes.set(node.id, { x: 192 + first * 200, y: top + 8 + slot, width: nodeWidth, height });
+      for (const az of span) counts.set(az, slot + height + gap);
     }
-    const height = Math.max(64, counts.a, counts.c) + 16;
-    cells.push(
-      { zone: zone as BoardZone, az: 'a', x: 184, y: top, width: 176, height },
-      { zone: zone as BoardZone, az: 'c', x: 384, y: top, width: 176, height },
+    const height = Math.max(64, ...counts.values()) + 16;
+    azs.forEach((az, i) =>
+      cells.push({
+        zone: zone as BoardZone,
+        az,
+        region: primary.id,
+        x: 184 + i * 200,
+        y: top,
+        width: 176,
+        height,
+      }),
     );
     top += height + 16;
   }
   for (const zone of ['external', 'service'] as const) {
     let y = azY + 16;
-    for (const node of nodes.filter((n) => n.zone === zone)) {
+    for (const node of nodes.filter(
+      (n) => n.zone === zone && (zone === 'external' || n.region === primary.id),
+    )) {
       const height = nodeHeight(node, 96);
-      boxes.set(node.id, { x: zone === 'external' ? 8 : 616, y, width: 96, height });
+      boxes.set(node.id, { x: zone === 'external' ? 8 : 616 + extra, y, width: 96, height });
       y += height + gap;
     }
     cells.push({
       zone,
       az: 'both',
-      x: zone === 'external' ? 0 : 608,
+      region: primary.id,
+      x: zone === 'external' ? 0 : 608 + extra,
       y: azY + 8,
       width: 104,
       height: Math.max(80, y - azY - 8),
     });
   }
-  const height = Math.max(top + 8, ...cells.map((c) => c.y + c.height + 16));
+  const primaryBottom = Math.max(top + 8, ...cells.map((c) => c.y + c.height + 16));
+  frames.push({
+    id: primary.id,
+    x: 112,
+    y: 8,
+    width: 600 + extra,
+    height: primaryBottom - 16,
+    label: regionLines,
+    vpcLabel: vpcLines,
+    vpcY,
+    azY,
+    azs,
+    compact: false,
+  });
+  let height = primaryBottom;
+  if (regions[1]) {
+    const region = regions[1],
+      y = primaryBottom + 48;
+    const labels = split(
+      [region.label, region.attributes.region].filter((s) => typeof s === 'string').join(' / '),
+      48,
+    );
+    const secondVpc = board.diagram.resources.find(
+      (r) => r.type === 'vpc' && r.parentId === region.id,
+    )!;
+    const vpcLabels = split(secondVpc.label, 38);
+    const bodyY = y + 40 + labels.length * 16 + vpcLabels.length * 16;
+    const compactWidth = extra ? 160 : 120;
+    const compactStep = extra ? 200 : 168;
+    const compactStart = extra ? 192 : 128;
+    let bottom = bodyY;
+    // 復旧先は文字を縮めず、段を横並びの帯にして高さを抑える。
+    const slotHeight =
+      Math.max(
+        96,
+        ...nodes
+          .filter((n) => n.region === region.id)
+          .map((n) => nodeHeight(n, n.zone === 'service' ? 96 : compactWidth) + 48),
+      ) + gap;
+    for (const [i, zone] of (['public', 'application', 'data', 'service'] as const).entries()) {
+      const x = zone === 'service' ? 616 + extra : compactStart + i * compactStep;
+      const items = nodes.filter((n) => n.region === region.id && n.zone === zone);
+      const cellHeight = 32 + Math.max(1, items.length) * slotHeight;
+      items.forEach((node, j) =>
+        boxes.set(node.id, {
+          x,
+          y: bodyY + 32 + j * slotHeight,
+          width: zone === 'service' ? 96 : compactWidth,
+          height: nodeHeight(node, zone === 'service' ? 96 : compactWidth) + 48,
+        }),
+      );
+      cells.push({
+        zone,
+        az: boardAZs(board, region.id).length === 3 ? 'all' : 'both',
+        region: region.id,
+        x: x - 8,
+        y: bodyY,
+        width: zone === 'service' ? 104 : compactWidth + 16,
+        height: cellHeight,
+      });
+      bottom = Math.max(bottom, bodyY + cellHeight + 16);
+    }
+    frames.push({
+      id: region.id,
+      x: 112,
+      y,
+      width: 600 + extra,
+      height: bottom - y,
+      label: labels,
+      vpcLabel: vpcLabels,
+      vpcY: y + 16 + labels.length * 16,
+      azY: bodyY - 8,
+      azs: boardAZs(board, region.id),
+      compact: true,
+    });
+    height = bottom + 16;
+  }
   if (height > 8192) {
-    // 高さの増加だけで、従来保存できた大きい図を開けなくしない。
     if (gap > 16) return layoutBoard(board, 16);
     throw new Error(
       '部品を重ねずに表示できる高さ（8192px）を超えるため、変更を反映しませんでした。',
     );
   }
   const layout: BoardLayout = {
-    width: 720,
+    width,
     height,
     boxes,
     cells,
     paths: [],
     header: { regionLines, vpcLines, vpcY, azY },
+    regions: frames,
+    frameXs: [
+      104,
+      112,
+      120,
+      ...azs.flatMap((_, i) => [184 + i * 200, 360 + i * 200]),
+      600 + extra,
+      608 + extra,
+      712 + extra,
+    ],
   };
   routePaths(board, layout);
   return layout;
@@ -171,12 +293,32 @@ function routePaths(board: AWSBoard, layout: BoardLayout): void {
   for (const cell of layout.cells.filter((c) => c.az === 'a'))
     for (let y = cell.y / 8 + 1; y <= cell.y / 8 + 4; y++)
       for (let x = 16; x <= 22; x++) blocked[y * cols + x] = 1;
+  for (const frame of layout.regions) {
+    const headingRight = Math.max(
+      128 +
+        Math.max(
+          ...frame.label.map((line) => [...line].length * 12),
+          ...frame.vpcLabel.map((line) => [...line].length * 12),
+        ),
+      frame.compact ? 512 : 312 + (frame.azs.length - 1) * 200,
+    );
+    for (let y = frame.y / 8 + 1; y <= Math.ceil(frame.azY / 8); y++)
+      for (let x = 16; x <= Math.ceil(headingRight / 8); x++) blocked[y * cols + x] = 1;
+  }
+  for (const cell of layout.cells.filter((c) => c.region !== layout.regions[0].id)) {
+    const label =
+      cell.zone in boardRows ? boardRows[cell.zone as keyof typeof boardRows] : 'VPC の外';
+    // 帯全体を塞がず、実際の見出しの領域を避けて左右の経路を残す。
+    for (let y = cell.y / 8; y <= cell.y / 8 + 3; y++)
+      for (let x = cell.x / 8 + 1; x <= Math.ceil((cell.x + 8 + label.length * 12) / 8); x++)
+        blocked[y * cols + x] = 1;
+  }
   const used = new Set<string>(),
     usedPoints = new Set<number>(),
     heads = new Set<number>();
   const ports = new Map<string, Point[]>();
   let expansions = 0;
-  const frameXs = [104, 112, 120, 184, 360, 384, 560, 600, 608, 712];
+  const frameXs = layout.frameXs;
   const nearFrame = (a: number, b: number) =>
     a % cols === b % cols && frameXs.some((x) => Math.abs((a % cols) * 8 - x) < 8);
   const inGrid = (i: number) => i >= cols && i < size - cols && i % cols > 0 && i % cols < cols - 1;
