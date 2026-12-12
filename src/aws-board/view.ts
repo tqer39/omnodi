@@ -47,6 +47,15 @@ const esc = (value: string) =>
 const button = (text: string, action: string, attrs = '') =>
   `<button type="button" data-action="${esc(action)}" data-focus="${esc(action)}" ${attrs}>${esc(text)}</button>`;
 const colors = ['#2563eb', '#0d9488', '#b45309', '#9333ea', '#be185d', '#0369a1'];
+const securityKinds = ['waf', 'kms', 'secrets', 'vault', 'lockedvault'];
+const securityLabels: Record<string, string> = {
+  'security-waf': 'WAF の関連付け',
+  'security-entry': '公開入口の保護',
+  'security-backup': 'バックアップの経路',
+  'security-immutable': 'ロック予定の保管先',
+  'security-kms': 'KMS の管理先',
+  'security-secrets': '秘密の保管先',
+};
 
 export function mountAWSBoard(root: HTMLElement): void {
   let board = emptyAWSBoard();
@@ -158,6 +167,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     if (board.requirements)
       el('board-saved-requirements').querySelector('div')!.innerHTML = recommendationHTML(
         board.requirements.answers,
+        board.requirements.recommendation,
       );
     hoveredIssue = focusedIssue = undefined;
     const active = document.activeElement as HTMLElement | null;
@@ -200,8 +210,15 @@ export function mountAWSBoard(root: HTMLElement): void {
       .join('');
     el('board-palette').innerHTML =
       Object.entries(boardKinds)
+        .filter(([id]) => !securityKinds.includes(id))
         .map(([id, kind]) => button(kind.label, `pick:${id}`, `aria-pressed="${picked === id}"`))
-        .join('') + '<span>SG は部品の印で表示します</span>';
+        .join('') +
+      `<details class="security-palette" ${picked && securityKinds.includes(picked) ? 'open' : ''}><summary>セキュリティ対策の部品</summary><div>${Object.entries(
+        boardKinds,
+      )
+        .filter(([id]) => securityKinds.includes(id))
+        .map(([id, kind]) => button(kind.label, `pick:${id}`, `aria-pressed="${picked === id}"`))
+        .join('')}</div></details><span>SG は部品の印で表示します</span>`;
     el('board-guide').innerHTML = picked
       ? `${boardKinds[picked].label} を置く場所を選びます。 ${button('配置をやめる', 'cancel')}`
       : linking
@@ -268,7 +285,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     if (selected !== renderedSelection) el('board-side').scrollTop = 0;
     renderedSelection = selected;
     el('board-checks').innerHTML =
-      `<h2>${board.mode === 'free' && !board.requirements ? 'フリー：点検していません' : issues.length ? `図から分かる違反 ${issues.length} 件` : '図から分かる違反はありません'}</h2><p class="muted">Well-Architected の点検対象は、ALB の用途、RDS の用途、ECS・EC2 の用途、VPC 内の部品の単一 AZ 配置の 4 項目だけです。運用やコストなど、図から分からない項目は点検していません。設計上の接続は、通信成立や実効権限を証明しません。</p>${board.requirements ? `<p class="muted">勧めた水準との差は境界数・所属 AZ・復旧先の部品と状態・明示された複製線だけを点検します。${uninspectedRequirements}</p>` : ''}${issues.map((issue, i) => `<article class="issue" data-node="${esc(issue.node)}" tabindex="0"><span>${esc(issue.message)}</span><div>${issue.fix ? button(issue.fix, `fix:${i}`) : ''}${button('理由を残して例外にする', `except:${i}`)}</div>${exceptionKey === `${issue.node}/${issue.rule}/${issue.placement}` ? `<form id="board-except" data-index="${i}"><label>例外にする理由<textarea id="board-reason" data-focus="reason" maxlength="1000" required>${esc(reasonDrafts.get(exceptionKey!) ?? '')}</textarea></label><button>理由を保存して例外にする</button>${button('やめる', 'cancel-exception')}</form>` : ''}</article>`).join('')}<h3>理由付きの例外 ${board.exceptions.length} 件${board.mode === 'free' ? '（保存中）' : ''}</h3>${board.exceptions.map((e, i) => `<article class="exception"><strong>${esc(nodes.find((n) => n.id === e.node)?.label ?? '水準との差')}：${e.rule.startsWith('level-') ? '勧めた水準' : e.rule === 'single-az' ? '1 つの AZ' : 'サブネットの用途'}</strong><p>${esc(e.reason)}</p>${button('例外を取り消す', `revoke:${i}`)}</article>`).join('')}`;
+      `<h2>${board.mode === 'free' && !board.requirements ? 'フリー：点検していません' : issues.length ? `図から分かる違反 ${issues.length} 件` : '図から分かる違反はありません'}</h2><p class="muted">Well-Architected の配置の点検対象は、ALB の用途、RDS の用途、ECS・EC2 の用途、VPC 内の部品の単一 AZ 配置の 4 項目だけです。運用やコストなど、図から分からない項目は点検していません。設計上の接続は、通信成立や実効権限を証明しません。</p>${board.requirements ? `<p class="muted">勧めた水準との差は境界数・所属 AZ・復旧先の部品と状態・明示された複製線、WAF と公開 ALB の関連付け、各リージョンの KMS・秘密の保管先、DB からバックアップ保管先と別リージョンへの経路、ロック予定の保管先を点検します。${uninspectedRequirements}</p>` : ''}${issues.map((issue, i) => `<article class="issue" data-node="${esc(issue.node)}" tabindex="0"><span>${esc(issue.message)}</span><div>${issue.fix ? button(issue.fix, `fix:${i}`) : ''}${button('理由を残して例外にする', `except:${i}`)}</div>${exceptionKey === `${issue.node}/${issue.rule}/${issue.placement}` ? `<form id="board-except" data-index="${i}"><label>例外にする理由<textarea id="board-reason" data-focus="reason" maxlength="1000" required>${esc(reasonDrafts.get(exceptionKey!) ?? '')}</textarea></label><button>理由を保存して例外にする</button>${button('やめる', 'cancel-exception')}</form>` : ''}</article>`).join('')}<h3>理由付きの例外 ${board.exceptions.length} 件${board.mode === 'free' ? '（保存中）' : ''}</h3>${board.exceptions.map((e, i) => `<article class="exception"><strong>${esc(nodes.find((n) => n.id === e.node)?.label ?? '水準との差')}：${securityLabels[e.rule] ?? (e.rule.startsWith('level-') ? '勧めた水準' : e.rule === 'single-az' ? '1 つの AZ' : 'サブネットの用途')}</strong><p>${esc(e.reason)}</p>${button('例外を取り消す', `revoke:${i}`)}</article>`).join('')}`;
     if (restore)
       root
         .querySelector<HTMLElement>(`[data-focus="${CSS.escape(restore)}"]`)
@@ -578,7 +595,7 @@ export function mountAWSBoard(root: HTMLElement): void {
             );
             return;
           }
-          apply(
+          const opened = apply(
             () => readAWSBoard(text, file.name.toLowerCase().endsWith('.infra')),
             undefined,
             () => {
@@ -586,6 +603,15 @@ export function mountAWSBoard(root: HTMLElement): void {
               resetInteraction();
             },
           );
+          if (
+            opened &&
+            !file.name.toLowerCase().endsWith('.infra') &&
+            JSON.parse(text).format === 'omnodi-aws-board-2' &&
+            board.requirements
+          )
+            report(
+              'v2 の回答を保ち、セキュリティを最優先にする新しい推奨へ移行しました。図は補完していません。追加対策との差を点検してください。',
+            );
         })
         .catch(() => {
           if (generation === loadGeneration)

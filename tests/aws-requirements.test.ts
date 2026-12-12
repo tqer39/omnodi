@@ -36,7 +36,7 @@ test('対応表：6 問の全組み合わせで業種・障害・RTO の下限�
               const r = recommendAWS(a);
               assert.equal(r.regions, failure === 2 ? 2 : 1);
               assert.equal(r.azs, industry >= 2 || rto === 2 ? 3 : 2);
-              assert.equal(r.security, data);
+              assert.equal(r.security, industry >= 2 ? 2 : data);
               assert.equal(r.hold, '');
               assert.deepEqual(r.candidates, domestic === 0 ? domesticRegions['日本'] : []);
               assert.equal(r.drPending, failure !== 2 && (rto > 0 || rpo > 0));
@@ -113,7 +113,7 @@ test('対応表：各 DR 型の復旧部品と状態・複製線を生成し、�
       assert.deepEqual(
         Object.fromEntries(
           boardNodes(b)
-            .filter((n) => n.region === recovery)
+            .filter((n) => n.region === recovery && ['alb', 'ecs', 'rds', 's3'].includes(n.kind))
             .map((n) => [n.kind, n.state]),
         ),
         [
@@ -175,7 +175,7 @@ test('必要な状態の復旧部品と別の部品への複製線が並んで�
       d.diagram.resources.find((n) => n.id === correct.id)!.attributes.role = 'stopped';
       d.diagram.resources.find((n) => n.id === wrong.id)!.attributes.role = correct.state!;
     });
-    assert.equal(boardIssues(fixed).length, 0);
+    assert.equal(boardIssues(fixed).filter((i) => i.rule.startsWith('level-')).length, 0);
     assert.equal(fixed.exceptions.length, 0);
   }
 });
@@ -198,7 +198,7 @@ test('旧版は水準なしで開き、新版の不正・改変された回答�
   assert.equal(readAWSBoard(JSON.stringify(legacy)).requirements, undefined);
   assert.equal(
     JSON.parse(writeAWSBoard(readAWSBoard(JSON.stringify(legacy)))).format,
-    'omnodi-aws-board-2',
+    'omnodi-aws-board-3',
   );
   const good = JSON.parse(writeAWSBoard(generateAWSRequirements(initialAnswers())));
   for (const mutation of [
@@ -233,7 +233,7 @@ test('生成した各 DR 図に線を追加しても既存経路を保ち、保�
     const nodes = boardNodes(b);
     for (const n of nodes.filter(
       (n) =>
-        n.kind !== 'user' &&
+        ['alb', 'ecs', 'rds', 's3'].includes(n.kind) &&
         !b.diagram.connections.some((e) => e.source === 'user1' && e.target === n.id),
     )) {
       b = connectBoardNodes(b, 'user1', n.id);

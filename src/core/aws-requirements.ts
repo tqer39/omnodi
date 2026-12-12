@@ -14,6 +14,12 @@ import {
   type BoardIssue,
   type BoardKind,
 } from './aws-board.js';
+import {
+  securityControls,
+  securityIssues,
+  validSecurityControls,
+  type SecurityControl,
+} from './aws-security.js';
 
 export const requirementQuestions = {
   industry: {
@@ -51,9 +57,9 @@ export const drNames = [
   'マルチサイト',
 ] as const;
 export const securityNames = [
-  'Phase 1: Quick Wins（すぐ効く対策）',
-  'Phase 2: Foundational（基礎）まで',
-  'Phase 3: Efficient（効率化）まで',
+  '侵害を前提に守る（最低水準）',
+  '侵害を前提に守る＋個人情報の保護強化',
+  '侵害を前提に守る＋機微情報・重要業務の保護強化',
 ];
 export const requirementSources = {
   regions: 'https://docs.aws.amazon.com/global-infrastructure/latest/regions/aws-regions.html',
@@ -103,6 +109,7 @@ export interface AWSRecommendation {
   dr: 0 | 1 | 2 | 3;
   drPending: boolean;
   security: number;
+  controls: SecurityControl[];
   candidates: string[];
   hold: string;
   notes: string[];
@@ -112,7 +119,7 @@ export interface AWSRequirements {
   recommendation: AWSRecommendation;
 }
 export const uninspectedRequirements =
-  'バックアップの実効性、復旧手順、切り替え、容量、RTO/RPO 実績、サービスの利用可否、保存先・複製・ログの国内制約、IAM、ログ、検知、暗号化、インシデント対応、運用・費用、セキュリティ成熟度、業界基準・法令は未点検です。';
+  '図からは点検していない項目：MFA・認証設定、最小権限の中身、暗号化の方式・強度・鍵ポリシー、通信の TLS・証明書検証、WAF ルール、バックアップの自動実行・保持期間・AZ 分散・復元実績、Vault Lock の実設定・猶予期間、秘密と鍵のローテーション、監査ログ・検知・対応、復旧手順・容量・RTO/RPO 実績、国内保存の実設定、運用・費用、セキュリティ成熟度、業界基準・法令。部品と線は設計上の意図であり、準拠や安全の判定ではありません。';
 
 export function recommendAWS(a: RequirementAnswers): AWSRecommendation {
   if (
@@ -164,17 +171,35 @@ export function recommendAWS(a: RequirementAnswers): AWSRecommendation {
   notes.push(
     'RTO の設計目標は 24 時間 / 4 時間 / 5 分、RPO は 24 時間 / 5 分 / ゼロに近い損失です（Omnodi の判断）。ほぼなしはゼロ保証ではありません。実測と復旧訓練が必要です。',
   );
-  return { regions, azs, dr, drPending, security: a.data, candidates, hold, notes };
+  const security = a.industry >= 2 ? 2 : a.data;
+  return {
+    regions,
+    azs,
+    dr,
+    drPending,
+    security,
+    controls: securityControls(a, security, regions, dr),
+    candidates,
+    hold,
+    notes,
+  };
 }
 
-export function validateRequirements(value: AWSRequirements): void {
+export function validateRequirements(value: AWSRequirements, legacy = false): void {
+  const expected = value && recommendAWS(value.answers);
+  if (legacy && expected) {
+    expected.security = value.answers.data;
+    delete (expected as Partial<AWSRecommendation>).controls;
+  }
   if (
     !value ||
     !value.recommendation ||
-    Object.entries(recommendAWS(value.answers)).some(
+    (!legacy && !validSecurityControls(value.recommendation.controls)) ||
+    Object.entries(expected).some(
       ([key, expected]) =>
+        key !== 'controls' &&
         JSON.stringify(value.recommendation[key as keyof AWSRecommendation]) !==
-        JSON.stringify(expected),
+          JSON.stringify(expected),
     ) ||
     value.recommendation.hold
   )
@@ -237,6 +262,23 @@ export function generateAWSRequirements(answers: RequirementAnswers): AWSBoard {
       d.diagram.resources.find((r) => r.id === 's32')!.attributes.role = 'backup';
     });
     connect('rds1', 's32');
+  }
+  for (const region of boardRegions(b)) {
+    for (const kind of ['waf', 'kms', 'secrets', 'lockedvault'] as const) {
+      if (kind === 'waf' && !boardNodes(b).some((n) => n.region === region.id && n.kind === 'alb'))
+        continue;
+      b = addBoardNode(b, kind, 'service', wide, region.id);
+    }
+    const service = (kind: BoardKind) =>
+      boardNodes(b).find((n) => n.region === region.id && n.kind === kind)!.id;
+    for (const n of boardNodes(b).filter((n) => n.region === region.id)) {
+      if (n.kind === 'alb') connect(service('waf'), n.id);
+      if (n.kind === 'rds') connect(n.id, service('lockedvault'));
+    }
+  }
+  if (recommendation.regions === 2) {
+    const vaults = boardNodes(b).filter((n) => n.kind === 'lockedvault');
+    connect(vaults[0].id, vaults[1].id, true);
   }
   return editAWSBoard(b, (d) => {
     d.requirements = { answers: structuredClone(answers), recommendation };
@@ -310,5 +352,5 @@ export function requirementIssues(board: AWSBoard): BoardIssue[] {
       }
     }
   }
-  return issues;
+  return [...issues, ...securityIssues(board)];
 }
