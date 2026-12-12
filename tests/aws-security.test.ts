@@ -22,6 +22,32 @@ import {
 import { layoutAWSBoard } from '../src/core/aws-board-layout.js';
 import { recommendationHTML } from '../src/aws-board/requirements-view.js';
 
+test('写しの例外は同じ DB の失敗なら保ち、別の DB の経路喪失で失効する', () => {
+  let b = generateAWSRequirements({ ...initialAnswers(), failure: 2, rto: 1 });
+  b = addBoardNode(b, 'rds', 'data', 'both');
+  b = addBoardNode(b, 'lockedvault', 'service', 'both');
+  b = connectBoardNodes(b, 'rds3', 'lockedvault3');
+  const copy = boardIssues(b).find((i) => i.node === 'security-copy')!;
+  b = exceptBoardIssue(b, copy, '架空の追加 DB だけは写しの方式を検討中');
+  b = editAWSBoard(b, (d) => {
+    d.diagram.resources.find((r) => r.id === 'rds3')!.label = '追加の DB';
+  });
+  b = readAWSBoard(writeAWSBoard(b));
+  assert.equal(b.exceptions.length, 1);
+  assert.equal(
+    boardIssues(b).some((i) => i.node === 'security-copy'),
+    false,
+  );
+  const edge = b.diagram.connections.find(
+    (e) => e.source === 'lockedvault1' && e.target === 'lockedvault2',
+  )!;
+  b = deleteBoardEdge(b, edge.id);
+  assert.equal(b.exceptions.length, 0);
+  assert.ok(boardIssues(b).some((i) => i.node === 'security-copy'));
+  b = readAWSBoard(writeAWSBoard(b));
+  assert.ok(boardIssues(b).some((i) => i.node === 'security-copy'));
+});
+
 test('社内・公開情報でも侵害前提の全対策を勧め、業種と分類の厳しい方で強化する', () => {
   for (const [industry, data, level, days, rotation] of [
     [0, 0, 0, 7, 30],

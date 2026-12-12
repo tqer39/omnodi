@@ -226,26 +226,30 @@ export function securityIssues(board: AWSBoard): BoardIssue[] {
     );
     const copies = nodes.filter((n) => n.region === regions[1]?.id && n.kind === 'lockedvault');
     const primaryDBs = nodes.filter((n) => n.region === regions[0]?.id && n.kind === 'rds');
-    if (
-      primaryDBs.some(
-        (db) =>
-          !primaryVaults.some(
-            (v) =>
-              backupEdge(db.id, v.id) &&
-              board.diagram.connections.some(
-                (e) =>
-                  e.source === v.id &&
-                  copies.some((c) => c.id === e.target) &&
-                  e.attributes.purpose === 'replication',
-              ),
-          ),
-      )
-    )
+    const failedDBs = primaryDBs.filter(
+      (db) =>
+        !primaryVaults.some(
+          (v) =>
+            backupEdge(db.id, v.id) &&
+            board.diagram.connections.some(
+              (e) =>
+                e.source === v.id &&
+                copies.some((c) => c.id === e.target) &&
+                e.attributes.purpose === 'replication',
+            ),
+        ),
+    );
+    if (failedDBs.length)
       add(
         'security-copy',
         'security-backup',
         '別リージョンのロック予定保管庫までのバックアップ経路がありません。直し方：各 DB→主のロック予定保管庫→復旧先のロック予定保管庫を結び、保管庫間の線を「複製」にしてください。',
-        [primaryDBs.map((n) => n.id), primaryVaults.map((n) => n.id), copies.map((n) => n.id)],
+        [
+          primaryDBs.map((n) => n.id),
+          primaryVaults.map((n) => n.id),
+          copies.map((n) => n.id),
+          failedDBs.map((n) => n.id),
+        ],
       );
   }
   return issues;
