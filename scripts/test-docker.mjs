@@ -148,7 +148,7 @@ try {
       assert.equal(error.code, 1);
       assert.equal(
         error.stderr,
-        '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面か共有 HTML から書き出してください。\n',
+        '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面のメニューから SVG を書き出してください。\n',
       );
       assert.doesNotMatch(error.stderr, /ERR_MODULE_NOT_FOUND|Cannot find package|\n\s+at /);
       return true;

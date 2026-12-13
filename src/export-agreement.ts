@@ -6,7 +6,7 @@ import { embedAgreement } from './agreement/share.js';
 
 export class AgreementSVGUnavailableError extends Error {}
 const unavailableSVG =
-  '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面か共有 HTML から書き出してください。';
+  '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面のメニューから SVG を書き出してください。';
 
 export async function exportAgreementFile(
   diagram: Diagram,

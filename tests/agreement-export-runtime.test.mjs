@@ -34,7 +34,7 @@ test('Playwright または Chromium がない実行環境では配布上の制�
       assert.equal(result.stdout, '');
       assert.equal(
         result.stderr,
-        `新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面か共有 HTML から書き出してください。${missingBrowser ? ' 開発環境では mise run browser:install を実行してください。' : ''}\n`,
+        `新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面のメニューから SVG を書き出してください。${missingBrowser ? ' 開発環境では mise run browser:install を実行してください。' : ''}\n`,
       );
       assert.doesNotMatch(
         result.stderr,

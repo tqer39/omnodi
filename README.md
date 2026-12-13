@@ -37,7 +37,7 @@ docker run --rm --name omnodi -p 127.0.0.1:5180:5180 ghcr.io/tqer39/omnodi:0.2.0
 
 Docker 版はブラウザーでの図の編集・保存・SVG/PNG出力・印刷と、CLI の validate・import・dsl・html・svg に対応します。
 CLI の png/pdf 用の headless Chromium は同梱しません。CLI での実行が必要な場合は開発環境を使用してください。
-新しい見た目の CLI SVG（`svg --style agreement`）にも Playwright と Chromium が必要で、通常の配布、`--omit=dev` でのインストール、現在の Docker 実行イメージでは使えません。代わりに画面か共有 HTML から SVG を書き出してください。
+新しい見た目の CLI SVG（`svg --style agreement`）にも Playwright と Chromium が必要で、通常の配布、`--omit=dev` でのインストール、現在の Docker 実行イメージでは使えません。代わりに画面のメニューから SVG を書き出してください。
 単一 HTML のオフライン利用も引き続き可能です。
 
 ホストの GitHub CLI 認証・AWS プロファイル・OS の資格情報ストアは自動では引き継ぎません。
