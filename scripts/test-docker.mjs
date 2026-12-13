@@ -98,6 +98,72 @@ try {
     /Cloud Run/,
   );
   assert.deepEqual(errors, []);
+  assert.match(
+    await docker(
+      'exec',
+      container,
+      'node',
+      'dist/cli.js',
+      'validate',
+      'examples/agreement-order.infra',
+    ),
+    /DSL は有効です/,
+  );
+  await docker(
+    'exec',
+    container,
+    'node',
+    'dist/cli.js',
+    'svg',
+    'examples/expressions.infra',
+    '--out',
+    '/tmp/legacy.svg',
+  );
+  await docker(
+    'exec',
+    container,
+    'node',
+    'dist/cli.js',
+    'html',
+    'examples/agreement-order.infra',
+    '--style',
+    'agreement',
+    '--out',
+    '/tmp/shared.html',
+  );
+  await assert.rejects(
+    docker(
+      'exec',
+      container,
+      'node',
+      'dist/cli.js',
+      'svg',
+      'examples/agreement-order.infra',
+      '--style',
+      'agreement',
+      '--out',
+      '/tmp/agreement.svg',
+    ),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.equal(
+        error.stderr,
+        '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面か共有 HTML から書き出してください。\n',
+      );
+      assert.doesNotMatch(error.stderr, /ERR_MODULE_NOT_FOUND|Cannot find package|\n\s+at /);
+      return true;
+    },
+  );
+  await docker(
+    'exec',
+    container,
+    'node',
+    '-e',
+    "const fs = require('node:fs'); if (!fs.readFileSync('/tmp/legacy.svg', 'utf8').includes('<svg') || !fs.readFileSync('/tmp/shared.html', 'utf8').includes('agreement-data') || fs.existsSync('/tmp/agreement.svg')) process.exit(1);",
+  );
+  console.log(
+    `${platform}: 開発依存なしで既定SVG・validate・共有HTML成功、新SVGは制約を案内して終了1`,
+  );
   await expect(async () => {
     assert.equal(
       await docker('inspect', '--format', '{{.State.Health.Status}}', container),

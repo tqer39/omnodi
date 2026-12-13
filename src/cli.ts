@@ -10,7 +10,7 @@ import { validateDiagram } from './core/validate.js';
 import { importTerraformRepository } from './terraform/index.js';
 import { embedDiagram, exportHTML } from './export.js';
 import { fileURLToPath } from 'node:url';
-import { exportAgreementFile } from './export-agreement.js';
+import { exportAgreementFile, AgreementSVGUnavailableError } from './export-agreement.js';
 
 const help = `Omnodi\n\n  validate <file.infra>\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full] [--allow-free true|false]\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
@@ -198,6 +198,11 @@ async function main(args: string[]) {
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {
+  if (error instanceof AgreementSVGUnavailableError) {
+    console.error(error.message);
+    process.exitCode = 1;
+    return;
+  }
   if (
     (['html', 'svg', 'png', 'pdf'].includes(process.argv[2] ?? '') ||
       process.argv.includes('--style')) &&

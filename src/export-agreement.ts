@@ -4,6 +4,10 @@ import { agreementPerspectives } from './core/model.js';
 import type { Diagram, AgreementPerspective } from './core/model.js';
 import { embedAgreement } from './agreement/share.js';
 
+export class AgreementSVGUnavailableError extends Error {}
+const unavailableSVG =
+  '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面か共有 HTML から書き出してください。';
+
 export async function exportAgreementFile(
   diagram: Diagram,
   format: 'html' | 'svg',
@@ -46,8 +50,19 @@ export async function exportAgreementFile(
     await writeFile(output, html);
     return;
   }
-  const { chromium } = await import('@playwright/test');
-  const browser = await chromium.launch();
+  let browser: import('@playwright/test').Browser;
+  try {
+    const { chromium } = await import('@playwright/test');
+    browser = await chromium.launch();
+  } catch (cause) {
+    if (cause instanceof Error && 'code' in cause && cause.code === 'ERR_MODULE_NOT_FOUND')
+      throw new AgreementSVGUnavailableError(unavailableSVG);
+    if (cause instanceof Error && cause.message.includes("Executable doesn't exist"))
+      throw new AgreementSVGUnavailableError(
+        `${unavailableSVG} 開発環境では mise run browser:install を実行してください。`,
+      );
+    throw cause;
+  }
   try {
     const page = await browser.newPage({
       viewport: { width: 1280, height: 720 },
