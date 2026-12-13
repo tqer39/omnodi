@@ -6,6 +6,10 @@
 !tsconfig.build.json
 !vite.config.ts
 !index.html
+!viewer.html
+!flow-editor.html
+!aws-board.html
+!agreement.html
 !scripts/
 !scripts/build.mjs
 !scripts/build-licenses.mjs
