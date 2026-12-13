@@ -360,8 +360,10 @@ export function mountAgreementEditor(root: HTMLElement): void {
     const fact =
       owner?.facts.find((f) => f.key === key) ??
       (key === 'product' && product ? { state: 'confirmed', value: product } : undefined);
-    el<HTMLInputElement>('#fact-form [name=value]').value =
-      fact?.state === 'undecided' ? '' : String(fact?.value ?? '');
+    const input = el<HTMLInputElement>('#fact-form [name=value]');
+    input.value = fact?.state === 'undecided' ? '' : String(fact?.value ?? '');
+    // テキスト欄が改行を除いた場合も、表示されたままなら元の値を保持する。
+    input.dataset.originalDisplay = input.value;
     el<HTMLSelectElement>('#fact-form [name=state]').value = fact?.state ?? 'undecided';
     const choices =
       key === 'authenticationKind'
@@ -478,12 +480,17 @@ export function mountAgreementEditor(root: HTMLElement): void {
       fact.state = fields.get('state') as 'tentative' | 'confirmed' | 'undecided';
       if (fact.state === 'undecided') delete fact.value;
       else {
-        const value = String(
-          fields.get(['authenticationKind', 'trustLevel'].includes(fact.key) ? 'choice' : 'value'),
-        ).trim();
-        if (!value) throw new Error('値を入力するか未定を選んでください。');
+        const choice = ['authenticationKind', 'trustLevel'].includes(fact.key);
+        const input = String(fields.get(choice ? 'choice' : 'value'));
+        const originalDisplay = choice
+          ? String(fact.value ?? '')
+          : el<HTMLInputElement>('#fact-form [name=value]').dataset.originalDisplay;
         // 状態だけの変更で、旧ファイルの数値・真偽値・配列を文字列へ変えない。
-        if (value !== String(fact.value ?? '')) fact.value = value;
+        if (input !== originalDisplay || fact.value === undefined) {
+          const value = input.trim();
+          if (!value) throw new Error('値を入力するか未定を選んでください。');
+          fact.value = value;
+        }
       }
       change(next);
       message('情報を更新しました。');

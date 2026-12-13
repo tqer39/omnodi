@@ -680,10 +680,15 @@ export function mountAgreement(
             }</li>`,
         )
         .join('')}`;
-      if (focused?.dataset.position)
-        el('.step-list')
-          .querySelector<HTMLElement>(`[data-position="${focused.dataset.position}"]`)
-          ?.focus({ preventScroll: true });
+      if (focused?.dataset.position) {
+        const list = el('.step-list');
+        // 次章に同じ番号がなくても、フォーカスを図の外へ落とさない。
+        const destination =
+          list.querySelector<HTMLElement>(`[data-position="${focused.dataset.position}"]`) ??
+          list.querySelector<HTMLElement>(`[data-position="${position || 1}"]`) ??
+          canvas;
+        destination.focus({ preventScroll: true });
+      }
       rebuildingList = false;
     }
     el('.step-list')

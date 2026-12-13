@@ -51,7 +51,9 @@ test('外部ファイルの特別な情報名を安全に表示し、状態変�
   step.facts.find((f) => f.key === 'port')!.state = 'confirmed';
   step.facts.find((f) => f.key === 'port')!.value = 443;
   step.facts.find((f) => f.key === 'permissionScope')!.state = 'confirmed';
-  step.facts.find((f) => f.key === 'permissionScope')!.value = ['記録', '参照'];
+  step.facts.find((f) => f.key === 'permissionScope')!.value = [' 記録\n', '参照 '];
+  step.facts.find((f) => f.key === 'protocol')!.state = 'confirmed';
+  step.facts.find((f) => f.key === 'protocol')!.value = ' HTTPS \n';
   await page.goto(offline);
   await page.locator('#open').setInputFiles({
     name: 'fictional-types.json',
@@ -61,7 +63,7 @@ test('外部ファイルの特別な情報名を安全に表示し、状態変�
   await expect(page.locator('#placed-facts')).toContainText('constructor');
   await page.getByText('認証・セキュリティなどの未定を置く', { exact: true }).click();
   await page.locator('#fact-form [name=owner]').selectOption('step1');
-  for (const key of ['port', 'permissionScope']) {
+  for (const key of ['port', 'permissionScope', 'protocol']) {
     await page.locator('#fact-form [name=key]').selectOption(key);
     await page.locator('#fact-form [name=state]').selectOption('tentative');
     await page.locator('#fact-form button').click();
@@ -71,7 +73,41 @@ test('外部ファイルの特別な情報名を安全に表示し、状態変�
   const saved = readAgreementSession(await readFile((await (await downloadEvent).path())!, 'utf8'));
   const facts = saved.agreement.flows[0].chapters[0].steps[0].facts;
   expect(facts.find((f) => f.key === 'port')?.value).toBe(443);
-  expect(facts.find((f) => f.key === 'permissionScope')?.value).toEqual(['記録', '参照']);
+  expect(facts.find((f) => f.key === 'permissionScope')?.value).toEqual([' 記録\n', '参照 ']);
+  expect(facts.find((f) => f.key === 'protocol')?.value).toBe(' HTTPS \n');
+  await page.locator('#fact-form [name=key]').selectOption('port');
+  await page.locator('#fact-form [name=value]').fill(' 8443 ');
+  await page.locator('#fact-form button').click();
+  await expect(page.locator('#fact-form [name=value]')).toHaveValue('8443');
+});
+
+test('ステップ数が減る次章へキーボードで移動してもフォーカスと連続操作を保つ', async ({ page }) => {
+  let agreement = emptyAgreement();
+  for (let i = 1; i < 13; i++)
+    agreement = addAgreementStep(agreement, {
+      source: `役割${i}`,
+      target: `役割${i + 1}`,
+      action: '渡す',
+      perspective: 'process',
+      intent: 'allow',
+      tentative: true,
+    });
+  await page.goto(offline);
+  await page.locator('#open').setInputFiles({
+    name: 'fictional-focus.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(writeAgreementDraft(agreement)),
+  });
+  const row = page.locator('.step-list li').last();
+  await row.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('combobox', { name: '章', exact: true })).toHaveValue('1');
+  await expect(page.locator('.step-list li').first()).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#progress')).toHaveText('0 / 1');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('combobox', { name: '章', exact: true })).toHaveValue('0');
 });
 
 test('旧ファイルの省略情報と決定済み製品を編集でき、接続中の選択を別の設計へ持ち込まない', async ({
