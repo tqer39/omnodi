@@ -22,6 +22,9 @@ v0.2.0 以降の変更をまとめています。
   共有 HTML は 4 観点・詳しさ・章・ステップ再生を同梱し、外部通信を Content Security Policy でも禁止します。
   CLI では `html` と `svg` に `--style agreement` を指定します。
   指定なしの `html`・`svg` と `validate` の挙動は従来どおりです。
+- Docker 版と CLI の `preview` でも新しい 2D の画面を開けます。`/` は用途を選ぶ入口です。
+  個別の URL は `/flow-editor.html`（白紙から書く）、`/agreement.html`（合意用サンプル）、`/aws-board.html`（AWS 構成図）、`/viewer.html`（従来画面）です。
+  配信するのはビルド時に列挙した画面と静的アセットだけで、未知のパスやソースファイルは配信しません。
 
 詳しい使い方は [用途の入口と共有用の書き出し](https://github.com/tqer39/omnodi/blob/v0.3.0/docs/2d-entry-export.md) と [DSL](https://github.com/tqer39/omnodi/blob/v0.3.0/docs/dsl.md) を参照してください。
 
@@ -38,13 +41,11 @@ v0.2.0 以降の変更をまとめています。
 
 - 新しい見た目の CLI SVG（`svg --style agreement`）には開発用の Playwright と Chromium が必要です。
   通常の配布、`--omit=dev` でのインストール、Docker イメージでは使えません。合意用の画面のメニューから SVG を書き出してください。
-- Docker イメージの `preview` は従来の構成探索画面だけを配信します。用途の入口・合意用の画面・AWS 構成図の画面は Docker 版では開けません。
-  合意用の共有 HTML は Docker 版でも CLI の `html --style agreement` で書き出せます。
-  新しい画面を使う場合は、開発環境の `mise run dev` か、`mise run agreement:preview` で生成する単一 HTML を使用してください。
 - AWS 構成図は共有 HTML と新しい SVG の書き出しの対象外です。AWS 構成図の保存・読み込みは利用できます。
 - 新しい構文（合意用の宣言）を使ったファイルは v0.2.0 以前では開けません。古い版で読み込む必要がある場合は、利用する版を固定してください。
 
 ## 移行
 
 既存の `.infra` ファイルは移行なしで、従来の構成探索画面で開けます。
+Docker 版と `preview` で `/` を開くと、従来の AWS サンプルではなく用途を選ぶ入口を表示します。起動時に指定した入力（既定は AWS サンプル）は「実際の構成を見る」か `/viewer.html` で開きます。
 Docker 版の CLI 用 PNG/PDF 出力に必要な Chromium は引き続き同梱しません。
