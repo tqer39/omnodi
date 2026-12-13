@@ -25,7 +25,7 @@ for (const offline of [false, true]) {
       await page.goto(
         offline
           ? 'file://' + resolve('artifacts/aws.html')
-          : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`,
+          : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`,
       );
       await expect(page.locator('.canvas-footer')).toContainText('19 要素');
       // 初期 fitView が完了してからパンを開始する。

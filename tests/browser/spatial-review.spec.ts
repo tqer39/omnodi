@@ -2,7 +2,7 @@ import { test, expect, type Page } from './fixtures';
 import { toggleMembership } from './display-controls';
 
 async function load(page: Page, source?: string) {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   if (source)
     await page
       .locator('input[type=file]')

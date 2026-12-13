@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { test, expect, type Page } from './fixtures';
 
-const devServer = () => `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`;
+const devServer = () => `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`;
 
 /** 「新しく作る」から AWS・API・東京だけ・SQL 保存で確認画面まで進む。 */
 async function answerApiOnTokyo(page: Page, options: { delivery?: boolean } = {}) {

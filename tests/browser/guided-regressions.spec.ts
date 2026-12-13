@@ -1,7 +1,7 @@
 import { test, expect, type Page } from './fixtures';
 
 async function createApi(page: Page) {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: '新しく作る', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('radio', { name: /^API サーバー/ }).check();
@@ -68,7 +68,7 @@ test('作成直後の 3D は ALB・ECS・RDS を大きく収め、全体ボタ�
 });
 
 test('通信経路のない大きな図でも、3D の初期表示に実際の立体と名札を表示する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   const resources = Array.from(
     { length: 120 },
     (_, index) => `  aws.ec2 server_${index} "サーバー ${index}"`,
@@ -159,7 +159,7 @@ test('履歴で別の図へ戻ると処理説明を終了する', async ({ page 
 });
 
 test('同じ図でも履歴操作で説明中の接続がなくなると終了する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.locator('input[type=file]').setInputFiles({
     name: 'flow-history.infra',
     mimeType: 'text/plain',

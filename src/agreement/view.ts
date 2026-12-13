@@ -58,6 +58,7 @@ export function mountAgreement(
   agreement: Agreement,
   title = '合意用の設計',
   initial?: AgreementViewState,
+  options: { allowFree?: boolean } = {},
 ): (() => void) & { getState: () => AgreementViewState } {
   const chapters = agreement.flows.flatMap((flow) =>
     flow.chapters.map((chapter) => ({ flow, chapter })),
@@ -67,7 +68,7 @@ export function mountAgreement(
   let perspective: AgreementPerspective = initial?.perspective ?? 'process';
   let detailed = initial?.detailed ?? false;
   let build = initial?.build ?? false;
-  let free = initial?.free ?? false;
+  let free = options.allowFree !== false && (initial?.free ?? false);
   let position = initial?.position ?? 0;
   let playing = false;
   let hoverIndex: number | undefined, focusIndex: number | undefined;
@@ -245,7 +246,9 @@ export function mountAgreement(
       'interaction',
       [
         ['fixed', '説明（固定）', !free],
-        ['free', '自由に動かす', free],
+        ...(options.allowFree === false
+          ? []
+          : [['free', '自由に動かす', free] as [string, string, boolean]]),
       ],
       (value) => {
         free = value === 'free';

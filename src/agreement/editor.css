@@ -57,6 +57,47 @@
   gap: 8px;
   align-items: center;
 }
+.file-menu {
+  max-width: 100%;
+}
+.file-menu summary {
+  cursor: pointer;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.file-menu-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  max-width: 340px;
+}
+.file-menu fieldset {
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#flow-editor .file-menu input[type='checkbox'] {
+  width: auto;
+}
+#dsl-source {
+  width: 100%;
+  max-width: 100%;
+  font: inherit;
+}
+@media print {
+  .editor-heading,
+  .writing,
+  .editor-options,
+  .draft-summary,
+  #dsl-panel,
+  .purpose-nav {
+    display: none !important;
+  }
+}
 .open-draft {
   position: relative;
   display: inline-block;

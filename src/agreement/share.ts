@@ -1,0 +1,83 @@
+import type { Agreement } from '../core/model.js';
+import type { AgreementViewState } from './view.js';
+
+declare const __AGREEMENT_TEMPLATE__: string;
+export interface ShareData {
+  agreement: Agreement;
+  title: string;
+  allowFree: boolean;
+  initial?: AgreementViewState;
+}
+export function embedAgreement(template: string, data: ShareData): string {
+  if (!template.includes('__AGREEMENT_DATA__'))
+    throw new Error('共有用テンプレートをビルドしてください。');
+  const encoded = JSON.stringify(data).replace(/</g, '\\u003c').replace(/&/g, '\\u0026');
+  return template.replace('__AGREEMENT_DATA__', () => encoded);
+}
+export function sharedHTML(data: ShareData): string {
+  if (typeof __AGREEMENT_TEMPLATE__ === 'undefined')
+    throw new Error('共有用の画面をビルドしてください。');
+  return embedAgreement(__AGREEMENT_TEMPLATE__, data);
+}
+export function downloadFile(text: string, name: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+/** 外部 CSS を必要とせず、書き出し先でも破線と文字を保つ。 */
+export function standaloneSVG(svg: SVGSVGElement): string {
+  const bounds = svg.viewBox.baseVal;
+  if (
+    !svg.querySelector('.world') ||
+    !Number.isFinite(bounds.width) ||
+    !Number.isFinite(bounds.height) ||
+    bounds.width <= 0 ||
+    bounds.height <= 0
+  )
+    throw new Error('図を配置できないため SVG を書き出せません。章または観点を確認してください。');
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  const properties = [
+    'fill',
+    'fill-opacity',
+    'stroke',
+    'stroke-width',
+    'stroke-dasharray',
+    'stroke-linecap',
+    'stroke-linejoin',
+    'opacity',
+    'font-family',
+    'font-size',
+    'font-weight',
+    'text-anchor',
+    'dominant-baseline',
+    'paint-order',
+    'visibility',
+    'display',
+  ];
+  const originals = [svg, ...svg.querySelectorAll('*')];
+  const copies = [copy, ...copy.querySelectorAll('*')];
+  originals.forEach((element, i) => {
+    const style = getComputedStyle(element);
+    copies[i].setAttribute(
+      'style',
+      properties.map((key) => `${key}:${style.getPropertyValue(key)}`).join(';'),
+    );
+  });
+  copy.querySelectorAll('animateMotion, .flow-dot').forEach((node) => node.remove());
+  copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  const viewBox = svg.viewBox.baseVal;
+  copy.setAttribute('width', String(viewBox.width));
+  copy.setAttribute('height', String(viewBox.height));
+  const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  background.setAttribute('width', '100%');
+  background.setAttribute('height', '100%');
+  background.setAttribute(
+    'fill',
+    getComputedStyle(svg.closest('.agreement') ?? svg).backgroundColor,
+  );
+  copy.prepend(background);
+  return new XMLSerializer().serializeToString(copy);
+}

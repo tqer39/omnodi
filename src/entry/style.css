@@ -1,0 +1,39 @@
+.purpose-entry {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 48px 24px;
+}
+.purpose-entry h1 {
+  font-size: 28px;
+}
+.entry-lead {
+  font-size: 24px;
+  margin: 12px 0 32px;
+}
+.purpose-entry section {
+  border-top: 1px solid var(--line);
+  padding: 20px 0;
+}
+.purpose-entry h2 {
+  font-size: 20px;
+  margin: 0;
+}
+.purpose-entry p {
+  max-width: 64ch;
+}
+.purpose-entry button {
+  margin: 4px 8px 4px 0;
+  max-width: 100%;
+}
+.purpose-nav {
+  padding: 8px 24px;
+  min-height: 48px;
+}
+.purpose-nav a {
+  color: var(--accent);
+}
+@media (max-width: 700px) {
+  .purpose-entry {
+    padding: 24px 16px;
+  }
+}

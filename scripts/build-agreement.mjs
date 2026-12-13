@@ -3,11 +3,17 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { parseDSL } from '../src/core/parser.ts';
+import { agreementTemplate } from './agreement-template.mjs';
+import { embedAgreement } from '../src/agreement/share.ts';
 
 export async function agreementHTML(agreement, title) {
-  return bundleHTML(
-    `import { mountAgreement } from './src/agreement/view.ts'; import './src/agreement/style.css'; mountAgreement(document.querySelector('#agreement-root'), ${JSON.stringify(agreement)}, ${JSON.stringify(title)});`,
-  );
+  const template = await agreementTemplate();
+  const html = embedAgreement(template, { agreement, title, allowFree: true });
+  return {
+    html,
+    javascriptBytes: Buffer.byteLength(template.match(/<script>([\s\S]*)<\/script>/)[1]),
+    cssBytes: Buffer.byteLength(template.match(/<style>([\s\S]*)<\/style>/)[1]),
+  };
 }
 
 export async function editorHTML() {
@@ -23,8 +29,20 @@ export async function awsBoardHTML() {
     'Omnodi — AWS 構成図',
   );
 }
+export async function entryHTML() {
+  const template = await readFile('dist/template.html', 'utf8');
+  if (!template.includes('__OMNODI_MODEL__'))
+    throw new Error('既存画面のテンプレートをビルドしてください。');
+  const legacy = template.replace('__OMNODI_MODEL__', 'null');
+  const aws = (await awsBoardHTML()).html;
+  return bundleHTML(
+    `import { mountEntry } from './src/entry/view.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; import './src/entry/style.css'; mountEntry(document.querySelector('#agreement-root'), ${JSON.stringify({ legacy, aws })});`,
+    'Omnodi — 用途を選ぶ',
+    true,
+  );
+}
 
-async function bundleHTML(contents, title = 'Omnodi 合意用の図') {
+async function bundleHTML(contents, title = 'Omnodi 合意用の図', allowFrames = false) {
   const result = await build({
     stdin: {
       contents,
@@ -37,12 +55,16 @@ async function bundleHTML(contents, title = 'Omnodi 合意用の図') {
     minify: true,
     write: false,
     outfile: 'agreement.js',
+    define: { __AGREEMENT_TEMPLATE__: JSON.stringify(await agreementTemplate()) },
   });
   const js = result.outputFiles.find((file) => file.path.endsWith('.js')).text;
   const css = result.outputFiles.find((file) => file.path.endsWith('.css')).text;
   const license = (await readFile('LICENSE', 'utf8')).replace(/--/g, '—');
   const embeddedJS = js.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\x21--');
-  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>${title}</title><style>${css.replace(/<\/style/gi, '<\\/style')}</style></head><body><main id="agreement-root"></main><script>${embeddedJS}</script><!-- ${license} --></body></html>`;
+  const imageAndFramePolicy = allowFrames
+    ? "img-src data: blob:; frame-src 'self';"
+    : 'img-src data:;';
+  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; ${imageAndFramePolicy} connect-src 'none'; base-uri 'none'; form-action 'none'"><title>${title}</title><style>${css.replace(/<\/style/gi, '<\\/style')}</style></head><body><main id="agreement-root"></main><script>${embeddedJS}</script><!-- ${license} --></body></html>`;
   return { html, javascriptBytes: Buffer.byteLength(js), cssBytes: Buffer.byteLength(css) };
 }
 
@@ -60,6 +82,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const editor = await editorHTML();
   await writeFile('artifacts/agreement/editor.html', editor.html);
   const board = await awsBoardHTML();
+  await writeFile('artifacts/agreement/entry.html', (await entryHTML()).html);
   await mkdir('artifacts/aws-board', { recursive: true });
   await writeFile('artifacts/aws-board/editor.html', board.html);
   console.log(`artifacts/aws-board/editor.html: ${Buffer.byteLength(board.html)} bytes`);

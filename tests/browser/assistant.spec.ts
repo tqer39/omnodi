@@ -37,7 +37,7 @@ for (const valid of [true, false])
       calls++;
       return route.fulfill({ status: 500, json: {} });
     });
-    await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+    await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
     await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
     await expect(page.locator('.react-flow__node[data-id="api"]')).toBeVisible();
     await expect(page.locator('.layout-status')).toHaveCount(0);
@@ -99,7 +99,7 @@ test('既存 DSL のコメント・表示名の agreement はチャット生成�
       },
     });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'DSL 入力', exact: true });
   const draft =
@@ -142,7 +142,7 @@ test('リポジトリの合意用ファイルは候補やモデル入力とし�
       },
     }),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await expect(page.locator('.react-flow__node[data-id="api"]')).toBeVisible();
   await expect(page.locator('.layout-status')).toHaveCount(0);
   const nodes = await page.locator('.react-flow__node').count();
@@ -159,7 +159,7 @@ test('リポジトリの合意用ファイルは候補やモデル入力とし�
 });
 
 test('合意用データとの併記は既存画面で解析・属性編集しても保持する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'DSL 入力', exact: true });
   await editor.fill(
@@ -229,7 +229,7 @@ test('リポジトリ生成の初期表示を詰め、長いサービス名と7�
       json: { text: JSON.stringify({ message: '生成しました。', dsl, warnings: [] }) },
     }),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByLabel('LLM接続先', { exact: true }).selectOption('bedrock');
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
@@ -273,7 +273,7 @@ test('JSON文字列内の改行をローカルで回復し、再生成せず候�
     calls++;
     return route.fulfill({ json: { text: remoteDraft.replaceAll('\\n', '\n') } });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('bedrock');
   await page.getByRole('textbox', { name: 'チャットの依頼' }).fill('構成図を作成');
@@ -296,7 +296,7 @@ test('壊れた引用符は拒否し、修正失敗時にも未検証の応答�
     calls++;
     return route.fulfill({ json: { text } });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   const nodes = await page.locator('.react-flow__node').count();
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('bedrock');
@@ -328,7 +328,7 @@ test('version=2を拒否して対応バージョンを修正に渡し、接続�
       },
     });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('bedrock');
   await page.getByRole('textbox', { name: 'チャットの依頼' }).fill('構成図を作成');
@@ -351,7 +351,7 @@ test('接続テストは保存済み設定だけを送信し、結果表示・�
     calls++;
     return route.fulfill({ json: { model: 'test-api-model', durationMs: 500 } });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('api');
   const nodes = await page.locator('.react-flow__node').count();
@@ -391,7 +391,7 @@ test('Bedrock接続テストの認証失敗を表示する', async ({ page }) =>
       json: { error: 'AWS認証・SSOログインを確認してください。' },
     });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('bedrock');
   await page.getByRole('button', { name: '接続テスト', exact: true }).click();
@@ -408,7 +408,7 @@ for (const provider of ['api', 'bedrock'])
       expect(request.provider).toBe(provider);
       return route.fulfill({ json: { text: remoteDraft, inputTokens: 1200, outputTokens: 200 } });
     });
-    await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+    await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
     await page.getByRole('button', { name: 'チャット', exact: true }).click();
     await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption(provider);
     await expect(page.getByRole('combobox', { name: 'ローカルモデル' })).toHaveCount(0);
@@ -431,7 +431,7 @@ for (const provider of ['api', 'bedrock'])
 
 test('外部LLM未設定では生成を止め、画面から接続設定を入力できる', async ({ page }) => {
   await remoteStatus(page, false);
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('api');
   await page.getByText('環境変数で設定する方法', { exact: true }).click();
@@ -464,7 +464,7 @@ test('API設定は画面から保存し、キーを消去して保存後に生�
       },
     });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('api');
   await page.getByLabel('API接続先URL', { exact: true }).fill('https://api.example.test/v1');
@@ -506,7 +506,7 @@ test('Bedrockのモデル・プロファイル・リージョンを画面から�
       },
     });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('bedrock');
   await page.getByLabel('Bedrockモデル名', { exact: true }).fill('test-model');
@@ -538,7 +538,7 @@ test('外部LLMの構文エラーは1回修正し、失敗・中止では元の�
       },
     });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   const nodes = await page.locator('.react-flow__node').count();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('api');
@@ -584,7 +584,7 @@ async function localStub(page: import('@playwright/test').Page, invalid = false)
 }
 
 test('Subnet実体とSGをサンプルから表示する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page
     .getByRole('combobox', { name: 'サンプル', exact: true })
     .selectOption('subnetSecurity');
@@ -600,7 +600,7 @@ test('Subnet実体とSGをサンプルから表示する', async ({ page }) => {
 });
 test('ローカル生成を検証して候補にし、明示反映する', async ({ page }) => {
   await localStub(page);
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('button', { name: 'モデルを読み込む', exact: true }).click();
   await page
@@ -617,7 +617,7 @@ test('ローカル生成を検証して候補にし、明示反映する', async
 });
 
 test('モデルの品質・速度の選択肢とモデル不要の概要作成を案内する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   const models = page.getByRole('combobox', { name: 'ローカルモデル' });
   await expect(models).toContainText('3B（品質優先）');
@@ -629,7 +629,7 @@ test('モデルの品質・速度の選択肢とモデル不要の概要作成�
 });
 test('古い生成候補を反映しない', async ({ page }) => {
   await localStub(page);
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('button', { name: 'モデルを読み込む', exact: true }).click();
   await page.getByRole('textbox', { name: 'チャットの依頼', exact: true }).fill('APIを追加');
@@ -645,7 +645,7 @@ test('古い生成候補を反映しない', async ({ page }) => {
 });
 test('生成失敗でも図を保持する', async ({ page }) => {
   await localStub(page, true);
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('button', { name: 'モデルを読み込む', exact: true }).click();
   await page.getByRole('textbox', { name: 'チャットの依頼', exact: true }).fill('作成');
@@ -672,7 +672,7 @@ test('リポジトリ内のDSLを検証して候補として読み込む', async
       },
     }),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
   await page
@@ -702,7 +702,7 @@ test('リポジトリから生成した候補にcommitを記録し、観測済�
       },
     }),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('button', { name: 'モデルを読み込む', exact: true }).click();
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
@@ -737,7 +737,7 @@ test('別のリポジトリの取得に失敗しても古い根拠を再利用�
         : { status: 404, json: { error: 'notfound' } },
     ),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   const title = await page.locator('.document-title').innerText();
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
@@ -775,7 +775,7 @@ test('モデル未起動でもWranglerの宣言から概要候補を作り明示
       },
     }),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
   await page
@@ -791,7 +791,7 @@ test('モデル未起動でもWranglerの宣言から概要候補を作り明示
 });
 
 test('groupにTursoサービスアイコンを指定してDSLへ保存できる', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.locator('input[type=file]').setInputFiles({
     name: 'group.infra',
     mimeType: 'text/plain',
@@ -851,7 +851,7 @@ test('リポジトリのデプロイ・Turso・シークレット取得を別の
       },
     }),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
   await page
@@ -894,7 +894,7 @@ test('1PasswordからWorkersへの同期をActions経由の線として反映す
       },
     }),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
   await page
@@ -939,7 +939,7 @@ test('LLMにファイルの抜粋だけでなくASTで検出した関係と根�
       },
     }),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('button', { name: 'モデルを読み込む', exact: true }).click();
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
@@ -1012,7 +1012,7 @@ test('TOML・paths・引数伝播からデプロイとTurso接続を検出しLLM
       },
     }),
   );
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('button', { name: 'モデルを読み込む', exact: true }).click();
   await page.getByText('リポジトリURLから作成', { exact: true }).click();
