@@ -1,7 +1,10 @@
 import { handleLLMRequest } from './src/assistant/llm-server.js';
 import { handleRepositoryRequest } from './src/assistant/server.js';
 import { defineConfig } from 'vite';
+import { agreementTemplate } from './scripts/agreement-template.mjs';
 export default defineConfig({
+  input: ['index.html', 'viewer.html', 'flow-editor.html', 'aws-board.html', 'agreement.html'],
+  define: { __AGREEMENT_TEMPLATE__: JSON.stringify(await agreementTemplate()) },
   plugins: [
     {
       name: 'repository-reader',

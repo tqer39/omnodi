@@ -69,6 +69,9 @@ test('外部ファイルの特別な情報名を安全に表示し、状態変�
     await page.locator('#fact-form button').click();
   }
   const downloadEvent = page.waitForEvent('download');
+  await page.locator('.file-menu').evaluate((menu) => {
+    (menu as HTMLDetailsElement).open = true;
+  });
   await page.locator('#save').click();
   const saved = readAgreementSession(await readFile((await (await downloadEvent).path())!, 'utf8'));
   const facts = saved.agreement.flows[0].chapters[0].steps[0].facts;
@@ -289,6 +292,9 @@ for (const [width, height] of [
     await page.locator('#undo').click();
     await expect(method).toHaveValue('questions');
     const downloadEvent = page.waitForEvent('download');
+    await page.locator('.file-menu').evaluate((menu) => {
+      (menu as HTMLDetailsElement).open = true;
+    });
     await page.locator('#save').click();
     const saved = await readFile((await (await downloadEvent).path())!, 'utf8');
     const session = readAgreementSession(saved);
@@ -378,6 +384,9 @@ for (const [width, height] of [
     await expect(chapter).toHaveValue('1');
     await expect(page.locator('.node.tentative')).toHaveCount(2);
     const downloadEvent = page.waitForEvent('download');
+    await page.locator('.file-menu').evaluate((menu) => {
+      (menu as HTMLDetailsElement).open = true;
+    });
     await page.locator('#save').click();
     const saved = await readFile((await (await downloadEvent).path())!, 'utf8');
     expect(readAgreementSession(saved).agreement.flows[0].chapters).toHaveLength(2);

@@ -19,7 +19,7 @@ for (const offline of [false, true])
     await page.goto(
       offline
         ? 'file://' + resolve('artifacts/architecture.html')
-        : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`,
+        : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`,
     );
     if (!offline)
       await page.locator('input[type=file]').setInputFiles('examples/architecture.infra');
@@ -66,7 +66,7 @@ for (const offline of [false, true])
     if (!offline) await page.screenshot({ path: 'artifacts/architecture.png' });
   });
 test('配置の移動をDSLに保存し、再読込・フィルター変更でも位置を維持', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.locator('input[type=file]').setInputFiles('examples/architecture.infra');
   await expect(page.locator('.canvas-footer')).toContainText('8 接続');
   await page.locator('.react-flow__viewport').evaluate(async () => {
@@ -106,7 +106,7 @@ test('配置の移動をDSLに保存し、再読込・フィルター変更で�
 });
 
 test('暗黙のサービス表示を保存しても表示粒度を維持する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.locator('input[type=file]').setInputFiles('examples/architecture.infra');
   await expect(page.locator('.canvas-footer')).toContainText('8 接続');
   const before = await page.locator('.react-flow__node[data-id="subnet_a"]').getAttribute('style');

@@ -8,6 +8,17 @@
   --accent: #1556ad;
   --danger: #ad263e;
 }
+@media print {
+  .toolbar,
+  .chapter-label,
+  .step-panel,
+  .agreement footer nav {
+    display: none !important;
+  }
+  .diagram-layout {
+    display: block !important;
+  }
+}
 * {
   box-sizing: border-box;
 }

@@ -4,6 +4,19 @@ import { test } from 'node:test';
 import { parse } from 'yaml';
 
 const workflow = parse(readFileSync('.github/workflows/docker.yml', 'utf8'));
+test('すべての画面入口を Docker のビルド入力へ含める', () => {
+  const config = readFileSync('vite.config.ts', 'utf8');
+  const allowed = new Set(
+    readFileSync('.dockerignore', 'utf8')
+      .split('\n')
+      .filter((line) => line.startsWith('!'))
+      .map((line) => line.slice(1)),
+  );
+  const entries = [...config.matchAll(/['"]([^'"]+\.html)['"]/g)].map((match) => match[1]);
+  assert.ok(entries.length > 0);
+  for (const entry of entries)
+    assert.ok(allowed.has(entry), `${entry} をビルド入力へ含めてください。`);
+});
 test('publicのPRでも両CPUのDocker検証を独立したGitHub-hosted VMで実行する', () => {
   const job = workflow.jobs.test;
   assert.equal(workflow.on.pull_request, null);

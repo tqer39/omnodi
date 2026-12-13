@@ -41,6 +41,7 @@ test('上限近くの設計を再び開けない大きさへ編集せず、保�
   await expect(page.getByRole('alert')).toContainText('2 MB 以下');
   await expect(page.getByLabel('APIの区画名', { exact: true })).toHaveValue('検討中の区画');
   const downloadEvent = page.waitForEvent('download');
+  await page.locator('.file-menu > summary').click();
   await page.getByRole('button', { name: 'ファイルに保存' }).click();
   const download = await downloadEvent;
   const saved = await readFile((await download.path())!, 'utf8');
@@ -122,6 +123,7 @@ for (const width of [1280, 375]) {
     await expect(page.locator('.node.tentative')).toHaveCount(3);
     await expect(page.locator('#remaining')).toContainText('仮 7 件');
     const downloadEvent = page.waitForEvent('download');
+    await page.locator('.file-menu > summary').click();
     await page.getByRole('button', { name: 'ファイルに保存' }).click();
     const download = await downloadEvent;
     const destination = testInfo.outputPath('saved-design.json');
@@ -371,6 +373,7 @@ test('外部モデルの状態なし・未定を正しく示し、確定後も�
   await page.getByLabel('1. 渡すの状態', { exact: true }).selectOption('tentative');
   await page.getByLabel('2. 渡すの状態', { exact: true }).selectOption('confirmed');
   const downloadEvent = page.waitForEvent('download');
+  await page.locator('.file-menu > summary').click();
   await page.getByRole('button', { name: 'ファイルに保存' }).click();
   const download = await downloadEvent;
   const saved = readAgreementDraft(await readFile((await download.path())!, 'utf8'));

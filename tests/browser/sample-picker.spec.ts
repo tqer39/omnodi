@@ -36,7 +36,7 @@ for (const offline of [false, true]) {
       await page.goto(
         offline
           ? 'file://' + resolve('artifacts/aws.html')
-          : (baseURL ?? `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`),
+          : (baseURL ?? `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`),
       );
       const picker = page.getByRole('combobox', { name: 'サンプル', exact: true });
       await expect(picker.locator('optgroup')).toHaveCount(9);

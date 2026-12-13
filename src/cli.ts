@@ -10,8 +10,9 @@ import { validateDiagram } from './core/validate.js';
 import { importTerraformRepository } from './terraform/index.js';
 import { embedDiagram, exportHTML } from './export.js';
 import { fileURLToPath } from 'node:url';
+import { exportAgreementFile, AgreementSVGUnavailableError } from './export-agreement.js';
 
-const help = `Omnodi\n\n  validate <file.infra>\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
+const help = `Omnodi\n\n  validate <file.infra>\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full] [--allow-free true|false]\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
 export async function loadDiagram(path: string): Promise<Diagram> {
   const source = await readFile(path, 'utf8');
@@ -52,6 +53,11 @@ async function main(args: string[]) {
         '--orientation',
         '--scale',
         '--pages',
+        '--style',
+        '--perspective',
+        '--chapter',
+        '--detail',
+        '--allow-free',
       ].includes(key) ||
       !value ||
       value.startsWith('--')
@@ -59,6 +65,13 @@ async function main(args: string[]) {
       throw new Error('オプション名と値を確認してください。');
     options[key] = value;
   }
+  if (
+    command === 'import' &&
+    ['--style', '--perspective', '--chapter', '--detail', '--allow-free'].some(
+      (key) => options[key] !== undefined,
+    )
+  )
+    throw new Error('合意用の書き出し指定は html または svg で使ってください。');
   if (command === 'import') {
     const diagram = await importTerraformRepository({
       repository: input,
@@ -77,6 +90,31 @@ async function main(args: string[]) {
     return;
   }
   const diagram = await loadDiagram(input);
+  if (
+    options['--style'] !== undefined ||
+    ['--perspective', '--chapter', '--detail', '--allow-free'].some(
+      (key) => options[key] !== undefined,
+    )
+  ) {
+    if (options['--style'] !== 'agreement' || !['html', 'svg'].includes(command))
+      throw new Error('新しい図は html または svg に --style agreement を指定してください。');
+    if (!options['--out']) throw new Error('--out を指定してください。');
+    if (command === 'svg' && options['--allow-free'] !== undefined)
+      throw new Error('--allow-free は html で指定してください。');
+    if (
+      ['--view', '--scale', '--paper', '--orientation', '--pages'].some(
+        (key) => options[key] !== undefined,
+      )
+    )
+      throw new Error('合意用の図は --perspective と --chapter で指定してください。');
+    await exportAgreementFile(diagram, command as 'html' | 'svg', options['--out'], {
+      perspective: options['--perspective'],
+      chapter: options['--chapter'],
+      detail: options['--detail'],
+      allowFree: options['--allow-free'],
+    });
+    return;
+  }
   if (command === 'validate') {
     console.log(
       `DSL は有効です: ${diagram.resources.length} 要素、${diagram.connections.length} 接続。`,
@@ -160,7 +198,16 @@ async function main(args: string[]) {
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {
-  if (['svg', 'png', 'pdf'].includes(process.argv[2] ?? '') && error instanceof Error)
+  if (error instanceof AgreementSVGUnavailableError) {
+    console.error(error.message);
+    process.exitCode = 1;
+    return;
+  }
+  if (
+    (['html', 'svg', 'png', 'pdf'].includes(process.argv[2] ?? '') ||
+      process.argv.includes('--style')) &&
+    error instanceof Error
+  )
     console.error(error.message);
   console.error('処理に失敗しました。入力、オプション、出力先を確認してください。');
   process.exitCode = 1;

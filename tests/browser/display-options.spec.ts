@@ -11,7 +11,7 @@ for (const offline of [false, true]) {
     await page.goto(
       offline
         ? 'file://' + resolve('artifacts/aws.html')
-        : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`,
+        : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`,
     );
     const panel = page.getByRole('region', { name: '表示オプション', exact: true });
     const button = page.getByRole('button', { name: '表示オプション', exact: true });
@@ -60,7 +60,7 @@ for (const offline of [false, true]) {
     await page.goto(
       offline
         ? 'file://' + resolve('artifacts/aws.html')
-        : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`,
+        : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`,
     );
     const detail = page.getByRole('combobox', { name: '構成の詳しさ', exact: true });
     const options = page.getByRole('region', { name: '表示オプション', exact: true });
@@ -154,7 +154,7 @@ for (const offline of [false, true]) {
 test('保存済み表示の詳しさ・SG・絞り込みを反映し、調整した表示をDSLに保存できる', async ({
   page,
 }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'DSL 入力', exact: true });
   await editor.fill(`diagram "表示設定の保存" {
@@ -222,7 +222,7 @@ test('保存済み表示の詳しさ・SG・絞り込みを反映し、調整し
 
 test('狭い画面では表示オプションをキャンバス内に収める', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 700 });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await setDisplayOptions(page, true);
   const options = page.getByRole('region', { name: '表示オプション', exact: true });
   for (const width of [900, 760]) {

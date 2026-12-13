@@ -16,6 +16,9 @@ import type { EditorOptions } from '../core/agreement-editor.js';
 import { perspectiveLabels, factLabels, factText } from '../core/agreement-view.js';
 import { mountAgreement } from './view.js';
 import type { AgreementViewState } from './view.js';
+import { downloadFile, sharedHTML, standaloneSVG } from './share.js';
+import { parseDSL } from '../core/parser.js';
+import { serializeDSL } from '../core/serialize.js';
 
 const escape = (value: string) =>
   value.replace(
@@ -24,7 +27,7 @@ const escape = (value: string) =>
   );
 const factLabel = (key: string): string => (Object.hasOwn(factLabels, key) ? factLabels[key] : key);
 /** 編集の履歴と再生の寿命を分け、編集中のフォームや保存前の図を失わせない。 */
-export function mountAgreementEditor(root: HTMLElement): void {
+export function mountAgreementEditor(root: HTMLElement): () => boolean {
   let agreement = emptyAgreement();
   let options = defaultEditorOptions();
   let selectedSource = '';
@@ -35,7 +38,13 @@ export function mountAgreementEditor(root: HTMLElement): void {
   }>();
   let dispose: ReturnType<typeof mountAgreement> | undefined;
   let revision = 0;
-  root.innerHTML = `<header class="editor-heading"><div><h1>白紙から流れを書く</h1><p>役割で書く。書いた順に、図で確かめる。</p></div><div class="editor-actions"><button type="button" id="undo" disabled>変更を取り消す</button><button type="button" id="save">ファイルに保存</button><label class="open-draft">保存した設計を開く<input type="file" id="open" accept=".json,application/json"></label></div></header>
+  let dslBase: string | undefined;
+  let inputTouched = false;
+  root.addEventListener('input', () => {
+    inputTouched = true;
+  });
+  root.innerHTML = `<header class="editor-heading"><div><h1>白紙から流れを書く</h1><p>役割で書く。書いた順に、図で確かめる。</p></div><div class="editor-actions"><button type="button" id="undo" disabled>変更を取り消す</button><details class="file-menu"><summary>メニュー</summary><div class="file-menu-content"><label class="open-draft">保存した設計を開く<input type="file" id="open" accept=".json,.infra,application/json"></label><button type="button" id="save">ファイルに保存</button><button type="button" id="edit-dsl">DSL を編集</button><fieldset><legend>ダウンロード・印刷</legend><label><input id="hide-free" type="checkbox" checked>共有 HTML に「自由に動かす」を出さない</label><button type="button" id="export-html">HTML をダウンロード</button><button type="button" id="export-svg">この観点・章の SVG をダウンロード</button><button type="button" id="print">印刷</button></fieldset></div></details></div></header>
+    <section id="dsl-panel" hidden><label>DSL の編集<textarea id="dsl-source" rows="12" spellcheck="false"></textarea></label><button id="apply-dsl" type="button">DSL を反映</button><button id="close-dsl" type="button">閉じる</button></section>
     <section class="writing" aria-label="流れの入力"><form id="flow-form"><label>誰が<input name="source" list="roles" required maxlength="120" placeholder="利用者"></label><label>誰に<input name="target" list="roles" required maxlength="120" placeholder="受付 API"></label><label class="action-field">何をする<input name="action" required maxlength="240" placeholder="申し込みを送る"></label><label>観点<select name="perspective">${agreementPerspectives.map((p) => `<option value="${p}">${perspectiveLabels[p]}</option>`).join('')}</select></label><label>通信の意図<select name="intent"><option value="allow">届ける設計</option><option value="block">止める設計</option></select></label><label>流れの状態<select name="status"><option value="tentative">仮</option><option value="confirmed">確定</option></select></label><button type="submit">流れを追加</button></form><datalist id="roles"></datalist><p class="writing-help">同じ名前は同じ部品です。例：受付 API から記録と通知へ分岐できます。観点ごとに必要な流れを追加してください。区画だけを仮置きし、通信・認証・権限の値は補いません。</p><p id="editor-status" role="status" aria-live="polite"></p><p id="editor-error" role="alert"></p></section>
     <section class="draft-summary" aria-label="設計の残件"><p id="remaining"></p><details><summary>書いた流れと部品を見直す</summary><ol id="written-steps"></ol><h2>部品の区画</h2><p>確定するのは区画名だけです。CIDR・権限などの未定は残ります。</p><div id="component-facts"></div></details></section>
     <div id="agreement-root"></div>`;
@@ -61,12 +70,151 @@ export function mountAgreementEditor(root: HTMLElement): void {
     el('#editor-error').textContent =
       cause instanceof Error ? cause.message : '設計を読み込めませんでした。';
   };
+  const designDiagram = () => ({
+    version: 1 as const,
+    title: '合意用の設計',
+    resources: [],
+    connections: [],
+    views: [],
+    diagnostics: [],
+    agreement,
+  });
+  const hasDSLDraft = () =>
+    dslBase !== undefined && el<HTMLTextAreaElement>('#dsl-source').value !== dslBase;
+  const requireAppliedDSL = () => {
+    if (hasDSLDraft())
+      throw new Error('DSL に未反映の変更があります。DSL を反映してから操作してください。');
+  };
+  const fromDSL = (source: string): Agreement => {
+    const result = parseDSL(source);
+    if (!result.diagram?.agreement || result.diagnostics.some((d) => d.severity === 'error'))
+      throw new Error('合意用の DSL を確認してください。現在の設計は保持しています。');
+    // 既存構成を黙って捨てる読み込みを避ける。
+    if (
+      result.diagram.resources.length ||
+      result.diagram.connections.length ||
+      result.diagram.views.length ||
+      Object.keys(result.diagram).some(
+        (key) =>
+          ![
+            'version',
+            'title',
+            'resources',
+            'connections',
+            'views',
+            'diagnostics',
+            'agreement',
+          ].includes(key),
+      )
+    )
+      throw new Error('実際の構成やそのほかの図は、用途の入口から今の画面で開いてください。');
+    return readAgreementSession(writeAgreementDraft(result.diagram.agreement, options)).agreement;
+  };
+  el('#edit-dsl').addEventListener('click', () => {
+    if (!hasDSLDraft()) {
+      dslBase = serializeDSL(designDiagram());
+      el<HTMLTextAreaElement>('#dsl-source').value = dslBase;
+    }
+    el('#dsl-panel').hidden = false;
+    el<HTMLDetailsElement>('.file-menu').open = false;
+    el('#dsl-source').focus();
+  });
+  el('#close-dsl').addEventListener('click', () => {
+    el('#dsl-panel').hidden = true;
+  });
+  el('#close-dsl').insertAdjacentHTML(
+    'beforebegin',
+    '<button id="reset-dsl" type="button">下書きを現在の設計に戻す</button>',
+  );
+  el('#reset-dsl').addEventListener('click', () => {
+    dslBase = serializeDSL(designDiagram());
+    el<HTMLTextAreaElement>('#dsl-source').value = dslBase;
+    message('DSL の下書きを現在の設計に戻しました。');
+  });
+  el('#apply-dsl').addEventListener('click', () => {
+    try {
+      change(
+        fromDSL(el<HTMLTextAreaElement>('#dsl-source').value),
+        true,
+        undefined,
+        null,
+        options,
+        true,
+      );
+      dslBase = el<HTMLTextAreaElement>('#dsl-source').value;
+      message('DSL を反映しました。');
+    } catch (cause) {
+      error(cause);
+    }
+  });
+  el('#export-html').addEventListener('click', () => {
+    try {
+      requireAppliedDSL();
+      if (!agreement.flows.length) throw new Error('流れを書いてから書き出してください。');
+      downloadFile(
+        sharedHTML({
+          agreement,
+          title: '合意用の設計',
+          allowFree: !el<HTMLInputElement>('#hide-free').checked,
+        }),
+        'omnodi-agreement.html',
+        'text/html;charset=utf-8',
+      );
+      message('共有用 HTML をダウンロードしました。');
+    } catch (cause) {
+      error(cause);
+    }
+  });
+  el('#export-svg').addEventListener('click', () => {
+    if (!dispose) {
+      error(new Error('流れを書いてから書き出してください。'));
+      return;
+    }
+    const holder = document.createElement('div');
+    holder.style.cssText = `position:fixed;left:-10000px;width:${root.clientWidth}px`;
+    document.body.append(holder);
+    let release: ReturnType<typeof mountAgreement> | undefined;
+    try {
+      requireAppliedDSL();
+      const state = dispose.getState();
+      release = mountAgreement(holder, agreement, '合意用の設計', {
+        ...state,
+        position: 0,
+        build: false,
+        free: false,
+        camera: { x: 0, y: 0, scale: 1 },
+      });
+      downloadFile(
+        standaloneSVG(holder.querySelector('svg')!),
+        `omnodi-${state.perspective}-${state.chapterIndex + 1}.svg`,
+        'image/svg+xml;charset=utf-8',
+      );
+      message('表示中の観点・章の全体像を SVG にしました。');
+    } catch (cause) {
+      error(cause);
+    } finally {
+      release?.();
+      holder.remove();
+    }
+  });
+  el('#print').addEventListener('click', () => {
+    try {
+      requireAppliedDSL();
+      window.print();
+    } catch (cause) {
+      error(cause);
+    }
+  });
   function render(
     rebuildPanels = true,
     requestedPerspective?: AgreementPerspective,
     restored?: AgreementViewState | null,
   ): void {
     const appended = requestedPerspective !== undefined;
+    if (dslBase !== undefined && !hasDSLDraft()) {
+      dslBase = serializeDSL(designDiagram());
+      el<HTMLTextAreaElement>('#dsl-source').value = dslBase;
+    }
     el<HTMLSelectElement>('#design-method').value = options.method;
     el<HTMLSelectElement>('#placement-method').value = options.placement;
     el('#component-method').hidden = options.method !== 'components';
@@ -183,7 +331,9 @@ export function mountAgreementEditor(root: HTMLElement): void {
     requestedPerspective?: AgreementPerspective,
     restored?: AgreementViewState | null,
     nextOptions = options,
+    applyingDSL = false,
   ): void {
+    if (!applyingDSL) requireAppliedDSL();
     // 再び開ける大きさを確かめてから履歴と図を置き換える。
     writeAgreementDraft(next, nextOptions);
     history.push({ agreement, options, viewState: dispose?.getState() });
@@ -222,6 +372,12 @@ export function mountAgreementEditor(root: HTMLElement): void {
     }
   });
   el('#undo').addEventListener('click', () => {
+    try {
+      requireAppliedDSL();
+    } catch (cause) {
+      error(cause);
+      return;
+    }
     const previous = history.pop();
     if (!previous) return;
     agreement = previous.agreement;
@@ -293,6 +449,12 @@ export function mountAgreementEditor(root: HTMLElement): void {
     }
   });
   el('#save').addEventListener('click', () => {
+    try {
+      requireAppliedDSL();
+    } catch (cause) {
+      error(cause);
+      return;
+    }
     const url = URL.createObjectURL(
       new Blob([writeAgreementDraft(agreement, options)], { type: 'application/json' }),
     );
@@ -311,7 +473,10 @@ export function mountAgreementEditor(root: HTMLElement): void {
     try {
       if (file.size > agreementDraftMaxBytes)
         throw new Error('設計ファイルは 2 MB 以下にしてください。');
-      const next = readAgreementSession(await file.text());
+      const text = await file.text();
+      const next = file.name.toLowerCase().endsWith('.infra')
+        ? { agreement: fromDSL(text), options }
+        : readAgreementSession(text);
       if (started !== revision)
         throw new Error('読み込み中に設計が変わりました。もう一度ファイルを選んでください。');
       change(next.agreement, true, undefined, null, next.options);
@@ -499,4 +664,9 @@ export function mountAgreementEditor(root: HTMLElement): void {
     }
   });
   render();
+  return () =>
+    (!agreement.components.length && !hasDSLDraft() && !inputTouched) ||
+    window.confirm(
+      '開いている設計と入力欄を閉じ、用途の選択へ戻りますか。必要な設計は先にファイルへ保存してください。',
+    );
 }
