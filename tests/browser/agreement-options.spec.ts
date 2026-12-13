@@ -194,6 +194,10 @@ test('同じ観点のない章を飛ばして再生し、終わりから再開�
   other.chapters[0].id = 'otherChapter';
   other.chapters[0].steps[0].id = 'otherStep';
   agreement.flows.push(other);
+  for (const index of [0, 2]) {
+    const chapter = agreement.flows[0].chapters[index];
+    chapter.steps.push({ ...structuredClone(chapter.steps[0]), id: `extraStep${index}` });
+  }
   await page.clock.install();
   await page.goto(offline);
   await page.locator('#open').setInputFiles({
@@ -202,12 +206,28 @@ test('同じ観点のない章を飛ばして再生し、終わりから再開�
     buffer: Buffer.from(writeAgreementDraft(agreement)),
   });
   const chapter = page.getByRole('combobox', { name: '章', exact: true });
-  await page.locator('#play').click();
-  await page.clock.fastForward(3200);
+  await chapter.selectOption('2');
+  await page.locator('#previous').click();
+  await expect(chapter).toHaveValue('0');
+  await expect(page.locator('#progress')).toHaveText('2 / 2');
+  await page.locator('#next').click();
   await expect(chapter).toHaveValue('2');
+  await expect(page.locator('#progress')).toHaveText('1 / 2');
+  await page.locator('#next').click();
+  await expect(page.locator('#progress')).toHaveText('2 / 2');
+  await expect(page.locator('#next')).toBeDisabled();
+  await chapter.selectOption('0');
+  await page.locator('.step-list li').last().click();
+  await page.mouse.move(0, 0);
+  await page.locator('#play').click();
+  await expect(chapter).toHaveValue('2');
+  await expect(page.locator('#progress')).toHaveText('1 / 2');
+  await page.clock.fastForward(3200);
+  await expect(page.locator('#progress')).toHaveText('2 / 2');
   await expect(page.locator('#next')).toBeDisabled();
   await page.locator('#play').click();
   await expect(chapter).toHaveValue('0');
+  await expect(page.locator('#progress')).toHaveText('1 / 2');
 });
 
 for (const [width, height] of [
