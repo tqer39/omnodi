@@ -75,5 +75,18 @@ await chmod('dist/cli.js', 0o755);
 execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.build.json'], {
   stdio: 'inherit',
 });
-await viteBuild();
+const web = await viteBuild();
+// ディレクトリの走査ではなく、今回のビルドが生成したファイルだけを配信する。
+const previewFiles = (Array.isArray(web) ? web : [web]).flatMap((result) =>
+  result.output.map((file) => file.fileName),
+);
+await writeFile('dist/preview-files.json', JSON.stringify(previewFiles));
+for (const name of previewFiles.filter((name) => name.endsWith('.html'))) {
+  const filename = path.join('dist/web', name);
+  const page = await readFile(filename, 'utf8');
+  await writeFile(
+    filename,
+    page.replace('</body>', () => licenseNoticeHTML(notices) + '</body>'),
+  );
+}
 await writeFile('dist/web/THIRD_PARTY_LICENSES.txt', notices);

@@ -24,7 +24,7 @@ gh workflow run release.yml --repo tqer39/omnodi --ref main -f version=0.2.0
 
 1. **prepare**：対象 SHA の main CI 成功、package/lockfile の版、日本語ノートを確認し、`v<version>` タグを作成します。同名タグが別 SHA を指す場合は停止します。
 2. **publish**：`GITHUB_TOKEN` で認証して既存イメージを照合し、バージョン固定タグだけを GHCR に配布します。初回配布前は匿名トークンの取得が403になるため、事前照合には匿名アクセスを使いません。既存の版は両 CPU の版・リビジョン・manifest/config の digest を照合し、一致すればビルドせず再利用します。404 以外の通信・認証・レート制限エラーを未公開とは解釈しません。
-3. **verify**：`ubuntu-24.04` の amd64 と `ubuntu-24.04-arm` の arm64 で、空の Docker 認証設定を使って匿名 pull します。配布 digest に固定して HTTP・API 保護・非 root・ブラウザー操作・DSL 保存/読み込み・healthcheck・マウントを検証し、前後でバージョンタグが同じ digest を指していることも確認します。
+3. **verify**：`ubuntu-24.04` の amd64 と `ubuntu-24.04-arm` の arm64 で、空の Docker 認証設定を使って匿名 pull します。配布 digest に固定して HTTP・API 保護・非 root・ブラウザー操作・DSL 保存/読み込み・healthcheck・マウントを検証し、前後でバージョンタグが同じ digest を指していることも確認します。画面の検証は通常の Docker CI と共通で、用途の入口、合意用サンプルの再生、白紙からの流れの追加と保存、AWS の「要件から始める」からの生成、従来画面への遷移と編集を含みます。すべての画面の HTTP 200 と外部通信なしでの動作も確認します。
 4. **finalize**：両 CPU が成功した後だけ、タグと digest を再確認します。安定版は検証済み index をそのまま `latest` にコピーし、日本語 GitHub Release を公開します。プレリリースは `latest` と GitHub の Latest Release を更新しません。既存の `latest` より古い安定版や同じ版の別 digest は拒否します。
 
 `GITHUB_TOKEN` でのタグ作成による push イベントは別ワークフローを起動しないため、全工程を同じワークフロー内の依存ジョブでつないでいます。

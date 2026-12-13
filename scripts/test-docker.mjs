@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { mkdtemp, copyFile, chmod, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { chromium, expect } from '@playwright/test';
+import { checkPreviewPages } from './check-preview-pages.ts';
 
 const exec = promisify(execFile);
 const { fetch, AbortSignal } = globalThis;
@@ -52,7 +53,7 @@ try {
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.match(html, /<title>Omnodi<\/title>/);
-    assert.match(html, /id="omnodi-license-notices"/);
+    assert.match(html, /type="module"/);
   }).toPass({ timeout: 60000 });
   assert.notEqual(await docker('exec', container, 'id', '-u'), '0');
   await docker(
@@ -73,13 +74,15 @@ try {
   assert.equal((await fetch(`${url}/missing`)).status, 404);
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await checkPreviewPages(page, url);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   // アイコンやJS/CSSがCDNなしでも読み込めることを確認する。
   await page.route('**/*', (route) =>
     route.request().url().startsWith(`${url}/`) ? route.continue() : route.abort(),
   );
-  await page.goto(url);
+  await page.goto(`${url}/viewer.html`);
+  assert.match(await page.content(), /id="omnodi-license-notices"/);
   await page.locator('[data-id="api"] .resource-label').click();
   const form = page.getByRole('form', { name: 'リソース情報の編集' });
   await form.getByLabel('名前', { exact: true }).fill('Docker検証API');
@@ -170,7 +173,9 @@ try {
       'healthy',
     );
   }).toPass({ timeout: 60000, intervals: [1000] });
-  console.log(`${platform}: HTTP・API保護・非root・図の編集・DSL保存/読み込み・healthcheck成功`);
+  console.log(
+    `${platform}: 全画面のHTTP・新2D操作・API保護・非root・図の編集・DSL保存/読み込み・healthcheck成功`,
+  );
 } catch (error) {
   await reportContainerLogs(container);
   throw error;

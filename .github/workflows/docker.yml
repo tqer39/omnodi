@@ -49,7 +49,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=docker-${{ matrix.arch }}
       - run: mise run install
       - run: mise run browser:install-ci
-      - name: HTTP・API保護・ブラウザー操作を検証
+      - name: 用途の入口・新2D・従来画面・API保護をブラウザーで検証
         run: mise run test:docker -- omnodi:test-${{ github.run_id }}-${{ matrix.arch }} linux/${{ matrix.arch }}
       - name: 検証用イメージを削除
         if: ${{ always() }}

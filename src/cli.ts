@@ -8,8 +8,8 @@ import { serializeDSL } from './core/serialize.js';
 import type { Diagram } from './core/model.js';
 import { validateDiagram } from './core/validate.js';
 import { importTerraformRepository } from './terraform/index.js';
-import { embedDiagram, exportHTML } from './export.js';
-import { fileURLToPath } from 'node:url';
+import { exportHTML } from './export.js';
+import { previewHandler, PreviewUnavailableError } from './preview.js';
 import { exportAgreementFile, AgreementSVGUnavailableError } from './export-agreement.js';
 
 const help = `Omnodi\n\n  validate <file.infra>\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full] [--allow-free true|false]\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
@@ -156,32 +156,21 @@ async function main(args: string[]) {
     return;
   }
   if (command === 'preview') {
-    const template = await readFile(
-      fileURLToPath(new URL('../dist/template.html', import.meta.url)),
-      'utf8',
-    );
-    const html = embedDiagram(template, diagram);
     const port = Number(options['--port'] ?? 5180);
     const host = options['--host'] ?? '127.0.0.1';
     if (!['127.0.0.1', '0.0.0.0'].includes(host))
       throw new Error('host は 127.0.0.1 または 0.0.0.0 を指定してください。');
     if (!Number.isInteger(port) || port < 1024 || port > 65535)
       throw new Error('port は 1024〜65535 の整数を指定してください。');
+    const servePreview = await previewHandler(diagram).catch(() => {
+      throw new PreviewUnavailableError();
+    });
     const server = createServer((req, res) => {
       void handleLLMRequest(req, res)
         .then((handled) => handled || handleRepositoryRequest(req, res))
         .then((handled) => {
           if (handled) return;
-          if (req.url !== '/') {
-            res.writeHead(404).end();
-            return;
-          }
-          res
-            .writeHead(200, {
-              'Content-Type': 'text/html; charset=utf-8',
-              'Cache-Control': 'no-store',
-            })
-            .end(html);
+          servePreview(req, res);
         })
         .catch(() => res.writeHead(500).end());
     });
@@ -190,7 +179,9 @@ async function main(args: string[]) {
       process.exitCode = 1;
     });
     server.listen(port, host, () =>
-      console.log(`http://127.0.0.1:${port}/  (待ち受け: ${host}、終了: Ctrl+C)`),
+      console.log(
+        `http://127.0.0.1:${port}/  (待ち受け: ${host}、終了: Ctrl+C)\n指定した図を見る: http://127.0.0.1:${port}/viewer.html`,
+      ),
     );
     return;
   }
@@ -198,7 +189,7 @@ async function main(args: string[]) {
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {
-  if (error instanceof AgreementSVGUnavailableError) {
+  if (error instanceof AgreementSVGUnavailableError || error instanceof PreviewUnavailableError) {
     console.error(error.message);
     process.exitCode = 1;
     return;

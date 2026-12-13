@@ -118,7 +118,7 @@ jobs:
           cache: false
       - run: mise run install
       - run: mise run browser:install-ci
-      - name: 認証情報のない設定で pull・起動・ブラウザー検証
+      - name: 匿名 pull・用途の入口・新2D・従来画面をブラウザーで検証
         env:
           IMAGE: ${{ needs.prepare.outputs.image }}
           IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
