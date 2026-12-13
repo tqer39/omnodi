@@ -8,6 +8,7 @@ export interface FlowInput {
   perspective: AgreementPerspective;
   intent: 'allow' | 'block';
   tentative: boolean;
+  placement?: PlacementMethod;
 }
 export const emptyAgreement = (): Agreement => ({ components: [], flows: [] });
 export const agreementDraftMaxBytes = 2_000_000;
@@ -46,7 +47,9 @@ export function addAgreementStep(agreement: Agreement, input: FlowInput): Agreem
         label,
         role: label,
         facts: [
-          { key: 'zone', state: 'tentative', value: '検討中の区画' },
+          input.placement === 'manual'
+            ? undecided('zone')
+            : { key: 'zone', state: 'tentative', value: '検討中の区画' },
           ...['cidr', 'product', 'trustLevel', 'zoneReason', 'redundancy'].map(undecided),
         ],
       };
@@ -62,7 +65,8 @@ export function addAgreementStep(agreement: Agreement, input: FlowInput): Agreem
       label: '書いた流れ',
       chapters: [{ id: fresh('chapter'), label: '最初の章', components: [], steps: [] }],
     });
-  const chapter = next.flows[0].chapters[0];
+  let chapter = next.flows[0].chapters.at(-1)!;
+  const previous = structuredClone(chapter);
   chapter.components = [...new Set([...chapter.components, source, target])];
   const step: AgreementStep = {
     id: fresh('step'),
@@ -91,11 +95,19 @@ export function addAgreementStep(agreement: Agreement, input: FlowInput): Agreem
     ],
   };
   chapter.steps.push(step);
-  const errors = agreementDiagnostics(next);
-  if (errors.some((error) => error.code === 'agreement.chapter.limit'))
-    throw new Error(
-      'この観点の図は 12 部品までです。現在の図は変更していません。章を分ける画面は次の段階で追加します。',
-    );
+  let errors = agreementDiagnostics(next);
+  if (errors.some((error) => error.code === 'agreement.chapter.limit')) {
+    // 最後の一歩を次章に送り、既存の章と部品 ID を保つ。
+    Object.assign(chapter, previous);
+    chapter = {
+      id: fresh('chapter'),
+      label: `第 ${next.flows[0].chapters.length + 1} 章`,
+      components: [...new Set([source, target])],
+      steps: [step],
+    };
+    next.flows[0].chapters.push(chapter);
+    errors = agreementDiagnostics(next);
+  }
   if (errors.length) throw new Error(errors[0].message);
   return next;
 }
@@ -111,23 +123,38 @@ export function readAgreementDraft(text: string): Agreement {
     !data ||
     typeof data !== 'object' ||
     !('format' in data) ||
-    data.format !== 'omnodi-agreement-1' ||
+    (data.format !== 'omnodi-agreement-1' && data.format !== 'omnodi-agreement-2') ||
     !('agreement' in data)
   )
     throw new Error('この画面で保存した設計ファイルを選んでください。');
+  if (data.format === 'omnodi-agreement-2') readEditorOptions(data);
   const errors = agreementDiagnostics(data.agreement);
   if (errors.length) throw new Error(errors[0].message);
   const agreement = data.agreement as Agreement;
   const names = agreement.components.map((c) => c.label.trim());
   if (new Set(names).size !== names.length)
     throw new Error('同じ名前の部品が複数あります。名前を区別した設計を開いてください。');
-  writeAgreementDraft(agreement);
+  writeAgreementDraft(
+    agreement,
+    data.format === 'omnodi-agreement-2' ? readEditorOptions(data) : undefined,
+  );
   return agreement;
 }
-export function writeAgreementDraft(agreement: Agreement): string {
+export function writeAgreementDraft(agreement: Agreement, options?: EditorOptions): string {
+  if (options) {
+    options = readEditorOptions({ options });
+    // 既定の選択は第1版でも表せる。上限近くの旧ファイルにも設定分の余白を求めない。
+    if (options.method === 'flow' && options.placement === 'tentative') options = undefined;
+  }
   const errors = agreementDiagnostics(agreement);
   if (errors.length) throw new Error(errors[0].message);
-  const text = JSON.stringify({ format: 'omnodi-agreement-1', agreement }, null, 2);
+  const text = JSON.stringify(
+    options
+      ? { format: 'omnodi-agreement-2', agreement, options: readEditorOptions({ options }) }
+      : { format: 'omnodi-agreement-1', agreement },
+    null,
+    2,
+  );
   if (new TextEncoder().encode(text).byteLength > agreementDraftMaxBytes)
     throw new Error('設計ファイルは 2 MB 以下にしてください。');
   return text;
@@ -145,4 +172,122 @@ export function remainingAgreementFacts(agreement: Agreement): {
     tentative: facts.filter((f) => f.state === 'tentative').length,
     undecided: facts.filter((f) => f.state === 'undecided').length,
   };
+}
+
+export type DesignMethod = 'flow' | 'components' | 'questions';
+export type PlacementMethod = 'tentative' | 'manual';
+export interface EditorOptions {
+  method: DesignMethod;
+  placement: PlacementMethod;
+}
+export const defaultEditorOptions = (): EditorOptions => ({
+  method: 'flow',
+  placement: 'tentative',
+});
+function readEditorOptions(data: unknown): EditorOptions {
+  const options = (data as { options?: EditorOptions }).options;
+  if (
+    !options ||
+    !['flow', 'components', 'questions'].includes(options.method) ||
+    !['tentative', 'manual'].includes(options.placement)
+  )
+    throw new Error('設計方法と未定の扱いを確認してください。');
+  return { method: options.method, placement: options.placement };
+}
+export function readAgreementSession(text: string): {
+  agreement: Agreement;
+  options: EditorOptions;
+} {
+  const agreement = readAgreementDraft(text);
+  const data = JSON.parse(text);
+  return {
+    agreement,
+    options:
+      data.format === 'omnodi-agreement-2' ? readEditorOptions(data) : defaultEditorOptions(),
+  };
+}
+
+/** 履歴は設計と方法を一緒に保持し、切替・読み込みも一度で取り消せる。 */
+export class AgreementHistory<T> {
+  private entries: T[] = [];
+  get length(): number {
+    return this.entries.length;
+  }
+  push(value: T): void {
+    this.entries.push(structuredClone(value));
+  }
+  pop(): T | undefined {
+    return this.entries.pop();
+  }
+}
+
+/** 接続前の部品も同じモデルへ保存する。章へは接続した時点で参加する。 */
+export function placeAgreementComponent(
+  agreement: Agreement,
+  label: string,
+  role: string,
+  placement: PlacementMethod,
+): Agreement {
+  label = label.trim();
+  role = role.trim();
+  if (!label || !role) throw new Error('部品名と役割を入力してください。');
+  if (agreement.components.some((c) => c.label.trim() === label))
+    throw new Error('同じ名前の部品はすでにあります。');
+  const next = structuredClone(agreement);
+  const ids = new Set([
+    ...next.components.map((c) => c.id),
+    ...next.flows.flatMap((f) => [
+      f.id,
+      ...f.chapters.flatMap((c) => [c.id, ...c.steps.map((s) => s.id)]),
+    ]),
+  ]);
+  let i = 1;
+  while (ids.has(`component${i}`)) i++;
+  next.components.push({
+    id: `component${i}`,
+    label,
+    role,
+    facts: [
+      placement === 'manual'
+        ? undecided('zone')
+        : { key: 'zone', state: 'tentative', value: '検討中の区画' },
+      ...['cidr', 'product', 'trustLevel', 'zoneReason', 'redundancy'].map(undecided),
+    ],
+  });
+  return next;
+}
+export interface AgreementAnswers {
+  source: string;
+  service: string;
+  storage: boolean;
+  authentication: boolean;
+}
+/** 既存の製品別ひな形は具体値を含むため、合意用は役割と回答だけで組み立てる。 */
+export function agreementFromAnswers(
+  agreement: Agreement,
+  answers: AgreementAnswers,
+  placement: PlacementMethod,
+): Agreement {
+  let next = agreement;
+  const add = (
+    source: string,
+    target: string,
+    action: string,
+    perspective: AgreementPerspective = 'process',
+  ) => {
+    next = addAgreementStep(next, {
+      source,
+      target,
+      action,
+      perspective,
+      tentative: true,
+      intent: 'allow',
+      placement,
+    });
+  };
+  add(answers.source, answers.service, '処理を依頼する');
+  if (answers.storage) add(answers.service, 'データベース', '記録を保存する');
+  if (answers.authentication)
+    add(answers.source, answers.service, '本人確認を求める', 'authentication');
+  return next;
 }

@@ -1,14 +1,19 @@
 import {
   addAgreementStep,
   emptyAgreement,
-  readAgreementDraft,
+  readAgreementSession,
+  defaultEditorOptions,
+  placeAgreementComponent,
+  agreementFromAnswers,
+  AgreementHistory,
   remainingAgreementFacts,
   writeAgreementDraft,
   agreementDraftMaxBytes,
 } from '../core/agreement-editor.js';
 import { agreementPerspectives } from '../core/model.js';
 import type { Agreement, AgreementPerspective } from '../core/model.js';
-import { perspectiveLabels } from '../core/agreement-view.js';
+import type { EditorOptions } from '../core/agreement-editor.js';
+import { perspectiveLabels, factLabels, factText } from '../core/agreement-view.js';
 import { mountAgreement } from './view.js';
 import type { AgreementViewState } from './view.js';
 
@@ -17,10 +22,17 @@ const escape = (value: string) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
+const factLabel = (key: string): string => (Object.hasOwn(factLabels, key) ? factLabels[key] : key);
 /** 編集の履歴と再生の寿命を分け、編集中のフォームや保存前の図を失わせない。 */
 export function mountAgreementEditor(root: HTMLElement): void {
   let agreement = emptyAgreement();
-  const history: { agreement: Agreement; viewState?: AgreementViewState }[] = [];
+  let options = defaultEditorOptions();
+  let selectedSource = '';
+  const history = new AgreementHistory<{
+    agreement: Agreement;
+    options: EditorOptions;
+    viewState?: AgreementViewState;
+  }>();
   let dispose: ReturnType<typeof mountAgreement> | undefined;
   let revision = 0;
   root.innerHTML = `<header class="editor-heading"><div><h1>白紙から流れを書く</h1><p>役割で書く。書いた順に、図で確かめる。</p></div><div class="editor-actions"><button type="button" id="undo" disabled>変更を取り消す</button><button type="button" id="save">ファイルに保存</button><label class="open-draft">保存した設計を開く<input type="file" id="open" accept=".json,application/json"></label></div></header>
@@ -29,6 +41,16 @@ export function mountAgreementEditor(root: HTMLElement): void {
     <div id="agreement-root"></div>`;
   const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
     root.querySelector<T>(selector)!;
+  el('.writing').insertAdjacentHTML(
+    'beforebegin',
+    `<section class="editor-options" aria-label="設計方法"><label>作り方<select id="design-method"><option value="flow">流れを書く</option><option value="components">部品を置く</option><option value="questions">質問に答える</option></select></label><label>書かれていない情報<select id="placement-method"><option value="tentative">仮に置いておく</option><option value="manual">自分で置く</option></select></label><p>途中で切り替えられます。自分で置く場合、新しい部品の区画は未定のまま残ります。既存の情報は保持します。</p></section>
+    <section id="component-method" class="writing" hidden><h2>役割で部品を置く</h2><form id="component-form"><label>部品名<input name="label" required maxlength="120"></label><label>役割<select name="role"><option>API</option><option>データベース</option><option>利用者</option><option>キュー</option><option>ファイル保存</option><option>外部サービス</option></select></label><button>部品を置く</button></form><p>送り手、受け手の順に部品を選び、下の「何をする」を書いて接続します。位置は自動で並びます。接続前の部品も保存できます。</p><div id="placed-components" role="group" aria-label="接続する部品"></div><p id="connection-selection" role="status"></p></section>
+    <section id="question-method" class="writing" hidden><h2>質問から流れを作る</h2><form id="question-form"><label>誰が使いますか<input name="source" value="利用者" required maxlength="120"></label><label>受け付ける役割は何ですか<input name="service" value="受付 API" required maxlength="120"></label><label>記録を保存しますか<select name="storage"><option value="yes">保存する</option><option value="no">保存しない</option></select></label><label>本人確認が必要ですか<select name="authentication"><option value="no">まだ決めない</option><option value="yes">必要</option></select></label><button>ひな形を追加</button></form><p>回答した流れを仮として追加します。製品・通信方式・権限の値は補いません。</p></section>`,
+  );
+  el('.draft-summary').insertAdjacentHTML(
+    'beforeend',
+    `<details><summary>認証・セキュリティなどの未定を置く</summary><p>設計上の値です。通信成立や実効権限は保証しません。</p><form id="fact-form"><label>対象<select name="owner"></select></label><label>情報<select name="key"></select></label><label>値<input name="value" maxlength="240"><select name="choice" hidden aria-label="値を選ぶ"></select></label><label>状態<select name="state"><option value="tentative">仮</option><option value="confirmed">確定</option><option value="undecided">未定</option></select></label><button>情報を置く</button></form><ul id="placed-facts"></ul></details>`,
+  );
   const form = el<HTMLFormElement>('#flow-form');
   const message = (text: string) => {
     el('#editor-status').textContent = text;
@@ -44,6 +66,14 @@ export function mountAgreementEditor(root: HTMLElement): void {
     requestedPerspective?: AgreementPerspective,
     restored?: AgreementViewState | null,
   ): void {
+    const appended = requestedPerspective !== undefined;
+    el<HTMLSelectElement>('#design-method').value = options.method;
+    el<HTMLSelectElement>('#placement-method').value = options.placement;
+    el('#component-method').hidden = options.method !== 'components';
+    el('#question-method').hidden = options.method !== 'questions';
+    form.hidden = options.method === 'questions';
+    el('.writing-help').textContent =
+      `同じ名前は同じ部品です。観点ごとに必要な流れを追加してください。${options.placement === 'manual' ? '区画も未定のまま保持します。' : '区画だけを仮置きします。'}通信・認証・権限の値は補いません。追加先は最初の流れの最後の章です。`;
     let viewState = restored === null ? undefined : (restored ?? dispose?.getState());
     // 処理の流れがない保存データでも、最初に書いた観点の図を開く。
     if (!viewState) requestedPerspective ??= agreement.flows[0]?.chapters[0]?.steps[0]?.perspective;
@@ -59,12 +89,14 @@ export function mountAgreementEditor(root: HTMLElement): void {
       };
     if (
       viewState &&
+      appended &&
       requestedPerspective &&
-      (viewState.perspective !== requestedPerspective || viewState.chapterIndex !== 0)
+      (viewState.perspective !== requestedPerspective ||
+        viewState.chapterIndex !== agreement.flows[0].chapters.length - 1)
     )
       viewState = {
         ...viewState,
-        chapterIndex: 0,
+        chapterIndex: agreement.flows[0].chapters.length - 1,
         perspective: requestedPerspective,
         position: 0,
         camera: { x: 0, y: 0, scale: 1 },
@@ -86,6 +118,31 @@ export function mountAgreementEditor(root: HTMLElement): void {
       .map((c) => `<option value="${escape(c.label)}"></option>`)
       .join('');
     const steps = agreement.flows.flatMap((f) => f.chapters.flatMap((c) => c.steps));
+    el('#placed-components').innerHTML = agreement.components
+      .map(
+        (c) =>
+          `<button type="button" data-connect="${escape(c.id)}">${escape(c.label)}（${escape(c.role)}）</button>`,
+      )
+      .join('');
+    const owners = [...agreement.components, ...steps.map((s) => ({ ...s, label: s.description }))];
+    if (rebuildPanels) {
+      const selectedOwner = el<HTMLSelectElement>('#fact-form [name=owner]').value;
+      const selectedKey = el<HTMLSelectElement>('#fact-form [name=key]').value;
+      el<HTMLSelectElement>('#fact-form [name=owner]').innerHTML = owners
+        .map((o) => `<option value="${escape(o.id)}">${escape(o.label)}</option>`)
+        .join('');
+      if (owners.some((o) => o.id === selectedOwner))
+        el<HTMLSelectElement>('#fact-form [name=owner]').value = selectedOwner;
+      renderFactKeys(selectedKey);
+    }
+    el('#placed-facts').innerHTML = owners
+      .flatMap((o) =>
+        o.facts.map(
+          (f) =>
+            `<li>${escape(o.label)}：${escape(factLabel(f.key))} — ${escape(factText(f))}</li>`,
+        ),
+      )
+      .join('');
     if (rebuildPanels)
       el('#written-steps').innerHTML = steps
         .map(
@@ -125,11 +182,18 @@ export function mountAgreementEditor(root: HTMLElement): void {
     rebuildPanels = true,
     requestedPerspective?: AgreementPerspective,
     restored?: AgreementViewState | null,
+    nextOptions = options,
   ): void {
     // 再び開ける大きさを確かめてから履歴と図を置き換える。
-    writeAgreementDraft(next);
-    history.push({ agreement, viewState: dispose?.getState() });
+    writeAgreementDraft(next, nextOptions);
+    history.push({ agreement, options, viewState: dispose?.getState() });
     agreement = next;
+    options = nextOptions;
+    selectedSource = '';
+    el('#connection-selection').textContent = '';
+    if (restored === null)
+      for (const name of ['source', 'target', 'action'])
+        form.querySelector<HTMLInputElement>(`[name=${name}]`)!.value = '';
     revision++;
     render(rebuildPanels, requestedPerspective, restored);
   }
@@ -137,10 +201,6 @@ export function mountAgreementEditor(root: HTMLElement): void {
     event.preventDefault();
     const fields = new FormData(form);
     try {
-      if ((dispose?.getState().chapterIndex ?? 0) !== 0)
-        throw new Error(
-          '追加できるのは最初の章です。図の「章」で最初の章を選んでください。章の編集は次の段階で追加します。',
-        );
       change(
         addAgreementStep(agreement, {
           source: String(fields.get('source')),
@@ -149,6 +209,7 @@ export function mountAgreementEditor(root: HTMLElement): void {
           perspective: fields.get('perspective') as AgreementPerspective,
           intent: fields.get('intent') as 'allow' | 'block',
           tentative: fields.get('status') === 'tentative',
+          placement: options.placement,
         }),
         true,
         fields.get('perspective') as AgreementPerspective,
@@ -164,6 +225,9 @@ export function mountAgreementEditor(root: HTMLElement): void {
     const previous = history.pop();
     if (!previous) return;
     agreement = previous.agreement;
+    options = previous.options;
+    selectedSource = '';
+    el('#connection-selection').textContent = '';
     revision++;
     render(true, undefined, previous.viewState ?? null);
     message('ひとつ前の変更を取り消しました。');
@@ -230,7 +294,7 @@ export function mountAgreementEditor(root: HTMLElement): void {
   });
   el('#save').addEventListener('click', () => {
     const url = URL.createObjectURL(
-      new Blob([writeAgreementDraft(agreement)], { type: 'application/json' }),
+      new Blob([writeAgreementDraft(agreement, options)], { type: 'application/json' }),
     );
     const link = document.createElement('a');
     link.href = url;
@@ -247,15 +311,191 @@ export function mountAgreementEditor(root: HTMLElement): void {
     try {
       if (file.size > agreementDraftMaxBytes)
         throw new Error('設計ファイルは 2 MB 以下にしてください。');
-      const next = readAgreementDraft(await file.text());
+      const next = readAgreementSession(await file.text());
       if (started !== revision)
         throw new Error('読み込み中に設計が変わりました。もう一度ファイルを選んでください。');
-      change(next, true, undefined, null);
+      change(next.agreement, true, undefined, null, next.options);
       message('保存した設計を開きました。入力順・部品・仮の状態を復元しました。');
     } catch (cause) {
       error(cause);
     } finally {
       input.value = '';
+    }
+  });
+  function renderFactKeys(selectedKey?: string): void {
+    const owner = el<HTMLSelectElement>('#fact-form [name=owner]').value;
+    const item = [
+      ...agreement.components,
+      ...agreement.flows.flatMap((f) => f.chapters.flatMap((c) => c.steps)),
+    ].find((o) => o.id === owner);
+    const keys = !item
+      ? []
+      : agreement.components.some((c) => c.id === owner)
+        ? ['product', 'cidr', 'trustLevel', 'zoneReason', 'redundancy']
+        : [
+            'protocol',
+            'port',
+            'authMethod',
+            'tokenType',
+            'permission',
+            'permissionScope',
+            'encryption',
+            'authenticationKind',
+          ];
+    el<HTMLSelectElement>('#fact-form [name=key]').innerHTML = keys
+      .map((key) => `<option value="${key}">${escape(factLabels[key] ?? key)}</option>`)
+      .join('');
+    if (selectedKey && keys.includes(selectedKey))
+      el<HTMLSelectElement>('#fact-form [name=key]').value = selectedKey;
+    renderFactValue();
+  }
+  function renderFactValue(): void {
+    const key = el<HTMLSelectElement>('#fact-form [name=key]').value;
+    const ownerId = el<HTMLSelectElement>('#fact-form [name=owner]').value;
+    const owner = [
+      ...agreement.components,
+      ...agreement.flows.flatMap((f) => f.chapters.flatMap((c) => c.steps)),
+    ].find((o) => o.id === ownerId);
+    const product = agreement.components.find((c) => c.id === ownerId)?.product;
+    const fact =
+      owner?.facts.find((f) => f.key === key) ??
+      (key === 'product' && product ? { state: 'confirmed', value: product } : undefined);
+    const input = el<HTMLInputElement>('#fact-form [name=value]');
+    input.value = fact?.state === 'undecided' ? '' : String(fact?.value ?? '');
+    // テキスト欄が改行を除いた場合も、表示されたままなら元の値を保持する。
+    input.dataset.originalDisplay = input.value;
+    el<HTMLSelectElement>('#fact-form [name=state]').value = fact?.state ?? 'undecided';
+    const choices =
+      key === 'authenticationKind'
+        ? [
+            ['identity', '本人確認'],
+            ['system', 'システム自身の権限'],
+          ]
+        : key === 'trustLevel'
+          ? [
+              ['external', '外部'],
+              ['public', '公開'],
+              ['internal', '内部'],
+              ['confidential', '機密'],
+            ]
+          : [];
+    el<HTMLInputElement>('#fact-form [name=value]').hidden = !!choices.length;
+    const select = el<HTMLSelectElement>('#fact-form [name=choice]');
+    select.hidden = !choices.length;
+    select.innerHTML =
+      '<option value="">選んでください</option>' +
+      choices.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
+    if (choices.some(([value]) => value === fact?.value)) select.value = String(fact!.value);
+  }
+  for (const id of ['design-method', 'placement-method'])
+    el(`#${id}`).addEventListener('change', () => {
+      const nextOptions = {
+        method: el<HTMLSelectElement>('#design-method').value,
+        placement: el<HTMLSelectElement>('#placement-method').value,
+      } as EditorOptions;
+      try {
+        change(agreement, true, undefined, undefined, nextOptions);
+        message('作り方を切り替えました。既存の情報は保持します。');
+      } catch (cause) {
+        error(cause);
+        render();
+      }
+    });
+  el('#component-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget as HTMLFormElement);
+    try {
+      change(
+        placeAgreementComponent(
+          agreement,
+          String(fields.get('label')),
+          String(fields.get('role')),
+          options.placement,
+        ),
+      );
+      message('部品を置きました。送り手と受け手を選んで接続できます。');
+    } catch (cause) {
+      error(cause);
+    }
+  });
+  el('#placed-components').addEventListener('click', (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('[data-connect]');
+    const component = agreement.components.find((c) => c.id === button?.dataset.connect);
+    if (!component) return;
+    if (!selectedSource) {
+      selectedSource = component.id;
+      form.querySelector<HTMLInputElement>('[name=source]')!.value = component.label;
+      el('#connection-selection').textContent =
+        `送り手：${component.label}。次に受け手を選んでください。`;
+    } else {
+      form.querySelector<HTMLInputElement>('[name=target]')!.value = component.label;
+      el('#connection-selection').textContent =
+        `受け手：${component.label}。「何をする」を書いて流れを追加してください。`;
+      selectedSource = '';
+      form.querySelector<HTMLInputElement>('[name=action]')!.focus();
+    }
+  });
+  el('#question-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget as HTMLFormElement);
+    try {
+      const next = agreementFromAnswers(
+        agreement,
+        {
+          source: String(fields.get('source')),
+          service: String(fields.get('service')),
+          storage: fields.get('storage') === 'yes',
+          authentication: fields.get('authentication') === 'yes',
+        },
+        options.placement,
+      );
+      change(next, true, next.flows[0].chapters.at(-1)!.steps.at(-1)!.perspective);
+      message('回答から仮の流れを追加しました。');
+    } catch (cause) {
+      error(cause);
+    }
+  });
+  el('#fact-form [name=owner]').addEventListener('change', () => renderFactKeys());
+  el('#fact-form [name=key]').addEventListener('change', renderFactValue);
+  el('#fact-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget as HTMLFormElement);
+    try {
+      const next = structuredClone(agreement);
+      const owner = [
+        ...next.components,
+        ...next.flows.flatMap((f) => f.chapters.flatMap((c) => c.steps)),
+      ].find((o) => o.id === fields.get('owner'));
+      if (!owner) throw new Error('対象の部品または流れを選んでください。');
+      const key = String(fields.get('key'));
+      if (['zone', 'flowStatus'].includes(key) || !Object.hasOwn(factLabels, key))
+        throw new Error('編集する情報を選んでください。');
+      const component = next.components.find((c) => c.id === owner.id);
+      if (key === 'product' && component) delete component.product;
+      let fact = owner.facts.find((f) => f.key === key);
+      if (!fact) {
+        fact = { key, state: 'undecided' };
+        owner.facts.push(fact);
+      }
+      fact.state = fields.get('state') as 'tentative' | 'confirmed' | 'undecided';
+      if (fact.state === 'undecided') delete fact.value;
+      else {
+        const choice = ['authenticationKind', 'trustLevel'].includes(fact.key);
+        const input = String(fields.get(choice ? 'choice' : 'value'));
+        const originalDisplay = choice
+          ? String(fact.value ?? '')
+          : el<HTMLInputElement>('#fact-form [name=value]').dataset.originalDisplay;
+        // 状態だけの変更で、旧ファイルの数値・真偽値・配列を文字列へ変えない。
+        if (input !== originalDisplay || fact.value === undefined) {
+          const value = input.trim();
+          if (!value) throw new Error('値を入力するか未定を選んでください。');
+          fact.value = value;
+        }
+      }
+      change(next);
+      message('情報を更新しました。');
+    } catch (cause) {
+      error(cause);
     }
   });
   render();
