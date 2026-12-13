@@ -16,14 +16,14 @@ v0.2.0 以降の変更をまとめています。
 - AWS 構成図の専用画面を追加しました。白紙から部品・AZ・SG・接続を配置して保存・点検できます。
   「要件から始める」では 6 問の回答から、リージョン数・AZ 数・DR の型・セキュリティの段階を勧めます。
   3 AZ・2 リージョンの描画、WAF・KMS・Secrets Manager・バックアップ保管庫の配置と点検に対応します。
-  勧める水準はセキュリティを最優先にしています。根拠と Omnodi 独自の判断は [水準の対応表](2d-aws-levels.md) を参照してください。
+  勧める水準はセキュリティを最優先にしています。根拠と Omnodi 独自の判断は [水準の対応表](https://github.com/tqer39/omnodi/blob/v0.3.0/docs/2d-aws-levels.md) を参照してください。
   点検は図から分かる項目に限り、業界基準・法令・復旧目標の達成は判定しません。
 - 合意用の図を共有 HTML と新しい見た目の SVG で書き出せます。
   共有 HTML は 4 観点・詳しさ・章・ステップ再生を同梱し、外部通信を Content Security Policy でも禁止します。
   CLI では `html` と `svg` に `--style agreement` を指定します。
   指定なしの `html`・`svg` と `validate` の挙動は従来どおりです。
 
-詳しい使い方は [用途の入口と共有用の書き出し](2d-entry-export.md) と [DSL](dsl.md) を参照してください。
+詳しい使い方は [用途の入口と共有用の書き出し](https://github.com/tqer39/omnodi/blob/v0.3.0/docs/2d-entry-export.md) と [DSL](https://github.com/tqer39/omnodi/blob/v0.3.0/docs/dsl.md) を参照してください。
 
 ## そのほかの変更
 
