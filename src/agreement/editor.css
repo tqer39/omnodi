@@ -6,6 +6,44 @@
 #flow-editor #agreement-root {
   padding: 18px 0 0;
 }
+#flow-editor [hidden] {
+  display: none !important;
+}
+.editor-options,
+#component-form,
+#question-form,
+#fact-form,
+#placed-components {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  padding: 12px 0;
+}
+.editor-options label,
+#component-form label,
+#question-form label,
+#fact-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.editor-options p {
+  margin: 0;
+  color: var(--muted);
+}
+#flow-editor select {
+  max-width: 100%;
+}
+#placed-components button,
+#placed-facts li {
+  overflow-wrap: anywhere;
+}
+#fact-form select {
+  width: 210px;
+}
 .editor-heading {
   align-items: start;
 }

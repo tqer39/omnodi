@@ -134,6 +134,15 @@ export function mountAgreement(
     pointers.clear();
   };
   const currentChapter = () => chapters[chapterIndex]?.chapter;
+  const adjacentChapter = (delta: number): number | undefined => {
+    for (let i = chapterIndex + delta; i >= 0 && i < chapters.length; i += delta)
+      if (
+        chapters[i].flow === chapters[chapterIndex]?.flow &&
+        chapters[i].chapter.steps.some((s) => s.perspective === perspective)
+      )
+        return i;
+    return undefined;
+  };
   let cachedKey = '';
   let cachedMap: ReturnType<typeof layoutAgreement> | undefined;
   const map = () => {
@@ -617,9 +626,12 @@ export function mountAgreement(
             : '番号は処理の順番です。隣の列へ進み、分岐先は縦に並びます。'
           : '番号の順に説明します。線は設計上の意図で、通信成立や実効権限を示しません。';
     el('#progress').textContent = `${displayedPosition} / ${layout.steps.length}`;
-    el<HTMLButtonElement>('#previous').disabled = position === 0;
-    el<HTMLButtonElement>('#next').disabled = position === layout.steps.length;
-    el<HTMLButtonElement>('#play').disabled = !layout.steps.length;
+    el<HTMLButtonElement>('#previous').disabled =
+      position === 0 && adjacentChapter(-1) === undefined;
+    el<HTMLButtonElement>('#next').disabled =
+      position === layout.steps.length && adjacentChapter(1) === undefined;
+    el<HTMLButtonElement>('#play').disabled =
+      !layout.steps.length && adjacentChapter(1) === undefined;
     el('#play').textContent = playing ? '一時停止' : '再生';
     el('#play').setAttribute('aria-pressed', String(playing));
     const keys =
@@ -761,8 +773,17 @@ export function mountAgreement(
   }
   function go(delta: number): void {
     resetPreview();
-    position = Math.max(0, Math.min(map().steps.length, position + delta));
-    if (position === map().steps.length) stop();
+    const adjacent = adjacentChapter(delta > 0 ? 1 : -1);
+    if (
+      ((delta > 0 && position >= map().steps.length) || (delta < 0 && position === 0)) &&
+      adjacent !== undefined
+    ) {
+      chapterIndex = adjacent;
+      select.value = String(chapterIndex);
+      resetCamera();
+      position = delta > 0 ? 1 : map().steps.length;
+    } else position = Math.max(0, Math.min(map().steps.length, position + delta));
+    if (position === map().steps.length && adjacentChapter(1) === undefined) stop();
     draw();
   }
   el<HTMLButtonElement>('#previous').onclick = () => {
@@ -780,7 +801,18 @@ export function mountAgreement(
       return;
     }
     resetPreview();
-    if (position === map().steps.length) position = 0;
+    if (position === map().steps.length && adjacentChapter(1) === undefined) {
+      const first = chapters.findIndex(
+        ({ flow, chapter }) =>
+          flow === chapters[chapterIndex]?.flow &&
+          chapter.steps.some((s) => s.perspective === perspective),
+      );
+      if (first >= 0) {
+        chapterIndex = first;
+        select.value = String(first);
+      }
+      position = 0;
+    }
     free = false;
     resetCamera();
     playing = true;
