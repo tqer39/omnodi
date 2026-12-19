@@ -466,6 +466,59 @@ nav button {
   fill: var(--ink);
 }
 
+.branch-panel,
+.sequence-panel {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.branch-panel button {
+  margin: 4px;
+  max-width: 100%;
+  white-space: normal;
+}
+.branch-panel button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.sequence-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.sequence-panel .sequence {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.sequence text {
+  fill: var(--ink);
+  font-size: 13px;
+}
+.sequence path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+.sequence marker path {
+  fill: var(--accent);
+  stroke: none;
+}
+.sequence .lifeline {
+  stroke: var(--line);
+  stroke-dasharray: 4 4;
+}
+.sequence .sequence-message.tentative path {
+  stroke-dasharray: 5 4;
+}
+.sequence .active path {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.sequence .active text {
+  fill: var(--accent);
+  font-weight: 700;
+}
+
 @media (min-width: 1240px) {
   html {
     scrollbar-gutter: stable;
