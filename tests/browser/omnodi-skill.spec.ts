@@ -1,0 +1,61 @@
+import { test, expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+test('公式スキルの作成・修正例を検証し、オフライン HTML の4観点を再生できる', async ({ page }) => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-skill-browser-'));
+  try {
+    const reference = readFileSync('skills/omnodi/references/agreement.md', 'utf8');
+    const examples = [...reference.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1]);
+    const source = examples[0].replace(
+      '        step connect',
+      `${examples[1]}        step connect`,
+    );
+    const input = join(folder, 'design.infra');
+    const html = join(folder, 'shared.html');
+    writeFileSync(input, source);
+    const cli = (...args: string[]) => execFileSync(process.execPath, ['dist/cli.js', ...args]);
+    cli('validate', input);
+    cli('html', input, '--style', 'agreement', '--out', html);
+    const requests: string[] = [];
+    page.on('request', (request) => {
+      if (/^https?:/.test(request.url())) requests.push(request.url());
+    });
+    await page.goto(pathToFileURL(html).href);
+    await expect(page.getByRole('heading', { name: '架空の受付サービス' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '説明（固定）', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    for (const [view, count] of [
+      ['処理の流れ', 3],
+      ['ネットワーク', 1],
+      ['認証', 1],
+      ['セキュリティ', 1],
+    ] as const) {
+      await page.getByRole('button', { name: view, exact: true }).click();
+      await expect(page.locator('#progress')).toHaveText(`0 / ${count}`);
+      const geometry = await page
+        .locator('.node rect')
+        .evaluateAll((nodes) =>
+          nodes.map((node) => [node.getAttribute('x'), node.getAttribute('y')]),
+        );
+      await page.getByRole('button', { name: '再生', exact: true }).click();
+      await expect(page.locator('#progress')).toHaveText(`${count} / ${count}`, { timeout: 10000 });
+      expect(
+        await page
+          .locator('.node rect')
+          .evaluateAll((nodes) =>
+            nodes.map((node) => [node.getAttribute('x'), node.getAttribute('y')]),
+          ),
+      ).toEqual(geometry);
+    }
+    await expect(page.locator('.blocked .stop-mark')).toHaveCount(1);
+    expect(requests).toEqual([]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

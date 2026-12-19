@@ -367,11 +367,8 @@ ELK のアルゴリズム、seed、入力 ID 順序を固定します。同じ�
 
 ## LLM への生成指示
 
-「DSL v1 の `diagram` 一つを書いてください。ID を図全体で一意にしてください。
-クラウドの管理境界を入れ子で示し、複数 Subnet と SG は配列で関連付けてください。
-接続の意図に合う `kind` を付け、通信の根拠がなければ `dependency` を使ってください。
-未知の所属を推測せず `unresolved` に記録してください。機密値を含めないでください。
-`parseDSL` の診断があれば対象行を修正してください。」
+エージェントによる図の作成・修正・検証の手順は、公式スキル [omnodi](../skills/omnodi/SKILL.md) に集約しています。
+合意用の提案と既存構成の読み取りを使い分け、詳しい構文はこの仕様を参照します。
 
 実例は `examples/aws.infra`、`examples/gcp-azure.infra`、`examples/multicloud.infra`、
 `examples/large.infra` にあります。大規模例はサービス 300 個、境界 18 個、接続 299 本です。

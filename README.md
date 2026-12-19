@@ -195,6 +195,61 @@ HTML は JavaScript・CSS・アイコンを同梱した単一ファイルで、�
 CLI は Terraform を実行せず、ローカルのファイルを読み取ります。
 詳しい操作と対応範囲は [Terraform 取り込み](docs/terraform.md) に記載しています。
 
+## 公式 Agent Skill: omnodi
+
+[Agent Skills 仕様](https://agentskills.io/specification)に沿った単一の公式スキル
+[`skills/omnodi`](skills/omnodi/SKILL.md) を同梱しています。自然言語からの図の作成・修正、
+コード・Terraform・設計書の読み取り、構成・セキュリティ上の課題の説明を扱います。
+必要な場合だけ `references/` を読み、DSL の検証と合意用 HTML の出力まで進めます。
+「公式」は Omnodi が保守するスキルという意味です。Agent Skills の仕様元や各エージェント製品による認定を示すものではありません。
+
+### 読み込み・導入
+
+まずこのリポジトリを取得し、CLI は前述の開発セットアップで用意します。
+スキルだけをコピーしても CLI は入りません。npm 公開はしていません。
+コピーせず試す場合は、エージェントに次のように指示できます。
+これはファイルを指定した読み込みであり、自動発見への登録ではありません。
+
+```text
+/path/to/omnodi/skills/omnodi/SKILL.md を読み、このスキルで架空の受付サービスの図を作って。
+Omnodi CLI の checkout は /path/to/omnodi。生成物は作業用ディレクトリに保存して。
+```
+
+Claude Code で自動発見と `/omnodi` を使う場合は、利用先プロジェクトのルートで以下を実行します。
+既存の `omnodi` がある場合は上書きせず、内容を確認してください。
+`references/` も必要なので、フォルダー全体をコピーします。
+
+```sh
+mkdir -p .claude/skills
+test ! -e .claude/skills/omnodi && cp -R /path/to/omnodi/skills/omnodi .claude/skills/omnodi
+```
+
+新しい Claude Code セッションで `/omnodi` を呼び出せます。
+個人用に導入したい場合は、コピー先を `~/.claude/skills/omnodi` に変えます。
+これは利用者が選んで実行する導入手順で、Omnodi のセットアップが個人環境へ自動導入することはありません。
+ほかの Agent Skills 対応エージェントでは、その製品のスキル検索先へ同じフォルダーを配置してください。
+[Claude Code のスキル導入仕様](https://code.claude.com/docs/en/skills)も参照してください。
+
+### 利用例
+
+```text
+/omnodi 架空の受付サービスを作って。利用者が API に依頼し、API が記録する。
+ネットワークは API から保存先へ、認証は利用者から API へ。
+利用者から保存先への直接接続は止める。方式・ポートは未定。
+4 観点とステップ再生のある合意用 HTML を書き出して開いて。
+```
+
+続けて「受付結果を利用者に返す処理を追加して、再検証して」と頼めます。
+既存資料を使う例は「匿名化した Terraform から実際の構成を整理し、改善提案は別の合意用図にして」です。
+`validate` は DSL の構文・参照を検証し、安全性や実環境の通信成立は判定しません。
+AWS 構成図の点検が使える場合はその結果を確認し、実行していなければ未実行、図で確認できない項目は未点検と明示します。
+
+生成した `.infra` と共有 HTML のパスを受け取ってください。共有 HTML はブラウザーへドラッグしてオフラインで開けます。
+Orca 内では組み込みブラウザーの右ペインで開き、4 観点の切り替えと再生を確認します。
+合意用の画面内チャットによる生成ではなく、このスキルを読み込んだエージェントによるファイル編集です。
+合意用 SVG の CLI には開発環境の Playwright・Chromium が必要で、npm 配布向けの開発依存なしの構成と現在の Docker では使えません。
+AWS 構成図は合意用の共有 HTML・新しい SVG の対象外です。
+
 ## 公開 API
 
 ```typescript

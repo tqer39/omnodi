@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { parse } from 'yaml';
+import { parseDSL } from '../src/core/parser.js';
+import { serializeDSL } from '../src/core/serialize.js';
+import { agreementPerspectives } from '../src/core/model.js';
+
+const root = 'skills/omnodi';
+const reference = readFileSync(`${root}/references/agreement.md`, 'utf8');
+const examples = [...reference.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1]);
+
+test('同梱スキルを仕様のメタデータで発見し、必要な参照を読み込める', () => {
+  const discovered = readdirSync('skills', { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => {
+      const source = readFileSync(`skills/${entry.name}/SKILL.md`, 'utf8');
+      const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(source);
+      assert.ok(frontmatter);
+      const metadata = parse(frontmatter[1]);
+      assert.equal(metadata.name, entry.name);
+      assert.match(metadata.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+      assert.ok(metadata.name.length <= 64);
+      assert.equal(typeof metadata.description, 'string');
+      assert.ok(metadata.description.trim().length > 0 && metadata.description.length <= 1024);
+      for (const link of source.matchAll(/\]\((references\/[^)]+)\)/g)) {
+        assert.ok(readFileSync(`skills/${entry.name}/${link[1]}`, 'utf8').trim());
+      }
+      return metadata.name;
+    });
+  assert.deepEqual(discovered, ['omnodi']);
+});
+
+test('スキルの架空例は4観点・仮・未定・遮断を保ち、戻りの処理を追加できる', () => {
+  assert.equal(examples.length, 2);
+  const original = parseDSL(examples[0]);
+  assert.deepEqual(original.diagnostics, []);
+  const agreement = original.diagram!.agreement!;
+  const chapter = agreement.flows[0].chapters[0];
+  assert.deepEqual(
+    new Set(chapter.steps.map((step) => step.perspective)),
+    new Set(agreementPerspectives),
+  );
+  assert.equal(chapter.steps.find((step) => step.perspective === 'security')!.intent, 'block');
+  const updated = examples[0].replace('        step connect', `${examples[1]}        step connect`);
+  const revised = parseDSL(updated);
+  assert.deepEqual(revised.diagnostics, []);
+  const steps = revised.diagram!.agreement!.flows[0].chapters[0].steps;
+  assert.deepEqual(
+    steps.filter((step) => step.perspective === 'process').map((step) => step.id),
+    ['submit', 'save', 'reply'],
+  );
+  const restored = parseDSL(serializeDSL(revised.diagram!));
+  assert.deepEqual(restored.diagnostics, []);
+  const facts = (value: typeof agreement) =>
+    value.components.map((component) =>
+      component.facts.map(({ key, state, value }) => ({ key, state, value })),
+    );
+  assert.deepEqual(facts(restored.diagram!.agreement!), facts(agreement));
+});
+
+test('架空例の参照エラーを CLI で検出し、修正後だけ正常終了する', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-skill-'));
+  try {
+    const input = join(folder, 'design.infra');
+    const run = () =>
+      spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'validate', input], {
+        encoding: 'utf8',
+      });
+    writeFileSync(input, examples[0].replace('step save api -> store', 'step save api -> missing'));
+    const invalid = run();
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /\[agreement\.step\.reference\]/);
+    writeFileSync(input, examples[0]);
+    assert.equal(run().status, 0);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
