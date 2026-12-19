@@ -225,7 +225,13 @@ test ! -e .claude/skills/omnodi && cp -R /path/to/omnodi/skills/omnodi .claude/s
 ```
 
 新しい Claude Code セッションで `/omnodi` を呼び出せます。
-個人用に導入したい場合は、コピー先を `~/.claude/skills/omnodi` に変えます。
+個人用に導入したい場合は、親ディレクトリを用意し、同様に既存の配置を確認してからコピーします。
+
+```sh
+mkdir -p ~/.claude/skills
+test ! -e ~/.claude/skills/omnodi && cp -R /path/to/omnodi/skills/omnodi ~/.claude/skills/omnodi
+```
+
 これは利用者が選んで実行する導入手順で、Omnodi のセットアップが個人環境へ自動導入することはありません。
 ほかの Agent Skills 対応エージェントでは、その製品のスキル検索先へ同じフォルダーを配置してください。
 [Claude Code のスキル導入仕様](https://code.claude.com/docs/en/skills)も参照してください。

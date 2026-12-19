@@ -11,16 +11,21 @@ import { agreementPerspectives } from '../src/core/model.js';
 
 const root = 'skills/omnodi';
 const reference = readFileSync(`${root}/references/agreement.md`, 'utf8');
-const examples = [...reference.matchAll(/```text\n([\s\S]*?)```/g)].map((match) => match[1]);
+const extractExamples = (source: string) =>
+  [...source.matchAll(/```text\r?\n([\s\S]*?)```/g)].map((match) => match[1]);
+const metadataFrom = (source: string) => {
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(source);
+  assert.ok(frontmatter);
+  return parse(frontmatter[1]);
+};
+const examples = extractExamples(reference);
 
 test('同梱スキルを仕様のメタデータで発見し、必要な参照を読み込める', () => {
   const discovered = readdirSync('skills', { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => {
       const source = readFileSync(`skills/${entry.name}/SKILL.md`, 'utf8');
-      const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(source);
-      assert.ok(frontmatter);
-      const metadata = parse(frontmatter[1]);
+      const metadata = metadataFrom(source);
       assert.equal(metadata.name, entry.name);
       assert.match(metadata.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
       assert.ok(metadata.name.length <= 64);
@@ -32,6 +37,28 @@ test('同梱スキルを仕様のメタデータで発見し、必要な参照�
       return metadata.name;
     });
   assert.deepEqual(discovered, ['omnodi']);
+});
+
+test('CRLF の checkout でもスキルのメタデータと実行可能な DSL 例を読める', () => {
+  const crlf = (source: string) => source.replace(/\r?\n/g, '\r\n');
+  const skill = readFileSync(`${root}/SKILL.md`, 'utf8');
+  assert.deepEqual(metadataFrom(crlf(skill)), metadataFrom(skill));
+  const windowsExamples = extractExamples(crlf(reference));
+  assert.equal(windowsExamples.length, 2);
+  const revised = windowsExamples[0].replace(
+    '        step connect',
+    `${windowsExamples[1]}        step connect`,
+  );
+  const parsed = parseDSL(revised);
+  assert.deepEqual(parsed.diagnostics, []);
+  assert.deepEqual(
+    parsed
+      .diagram!.agreement!.flows[0].chapters[0].steps.filter(
+        (step) => step.perspective === 'process',
+      )
+      .map((step) => step.id),
+    ['submit', 'save', 'reply'],
+  );
 });
 
 test('スキルの架空例は4観点・仮・未定・遮断を保ち、戻りの処理を追加できる', () => {
