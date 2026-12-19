@@ -1,0 +1,164 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseDSL } from '../src/core/parser.js';
+import { serializeDSL } from '../src/core/serialize.js';
+import { agreementDiagnostics } from '../src/core/agreement.js';
+import { agreementPlayback, rewindAgreementChoices } from '../src/core/agreement-playback.js';
+import { readAgreementDraft, writeAgreementDraft } from '../src/core/agreement-editor.js';
+import { agreementSequence } from '../src/agreement/sequence.js';
+
+const source = readFileSync('examples/agreement-branch.infra', 'utf8');
+const parsed = () => parseDSL(source).diagram!;
+const steps = () => parsed().agreement!.flows[0].chapters[0].steps;
+
+test('判定まで共通部分を一度だけ読み、選択した経路の終了で止まる', () => {
+  assert.deepEqual(agreementPlayback(steps(), {}), [1, 2]);
+  assert.deepEqual(agreementPlayback(steps(), { check: '不足している' }), [1, 2, 3]);
+  assert.deepEqual(agreementPlayback(steps(), { check: 'そろっている' }), [1, 2, 4, 5]);
+  assert.deepEqual(agreementPlayback(steps(), { check: '不明な結果' }), [1, 2]);
+});
+
+test('入れ子の判定は親経路を尊重し、選び直す地点以降の選択を捨てる', () => {
+  const items = steps();
+  items[3] = { ...items[3], decision: '保管できたか', outcomes: ['できた', 'できない'] };
+  items[4] = { ...items[4], branch: 'store', outcome: 'できた' };
+  items.push({ ...items[2], id: 'unavailable', branch: 'store', outcome: 'できない' });
+  assert.deepEqual(agreementPlayback(items, { check: 'そろっている' }), [1, 2, 4]);
+  assert.deepEqual(
+    agreementPlayback(items, { check: 'そろっている', store: 'できない' }),
+    [1, 2, 4, 6],
+  );
+  assert.deepEqual(agreementPlayback(items, { check: '不足している', store: 'できた' }), [1, 2, 3]);
+  assert.deepEqual(
+    rewindAgreementChoices(items, { check: 'そろっている', store: 'できた' }, 'store'),
+    { check: 'そろっている' },
+  );
+  assert.deepEqual(
+    rewindAgreementChoices(items, { check: 'そろっている', store: 'できた' }, 'check'),
+    {},
+  );
+});
+
+test('分岐なしの直線は記述順を保つ', () => {
+  assert.deepEqual(
+    agreementPlayback(
+      steps().map(
+        ({ decision: _d, outcomes: _o, branch: _b, outcome: _r, terminal: _t, ...s }) => s,
+      ),
+      {},
+    ),
+    [1, 2, 3, 4, 5],
+  );
+});
+
+test('DSL と保存 JSON を往復しても判定・経路・終了地点を失わない', () => {
+  const result = parseDSL(source);
+  assert.deepEqual(result.diagnostics, []);
+  const encoded = serializeDSL(result.diagram!);
+  assert.equal(serializeDSL(parseDSL(encoded).diagram!), encoded);
+  const agreement = result.diagram!.agreement!;
+  assert.deepEqual(readAgreementDraft(writeAgreementDraft(agreement)), agreement);
+});
+
+test('不正な判定、存在しない結果、前方参照、別観点、経路の欠落を日本語で診断する', () => {
+  for (const [before, after, code] of [
+    [
+      'outcomes=["そろっている", "不足している"]',
+      'outcomes=["同じ", "同じ"]',
+      'agreement.decision',
+    ],
+    [
+      'branch=check outcome="不足している"',
+      'branch=missing outcome="不足している"',
+      'agreement.branch',
+    ],
+    ['branch=check outcome="不足している"', 'branch=check outcome="別の結果"', 'agreement.branch'],
+    [
+      'branch=check outcome="不足している"',
+      'branch=accepted outcome="不足している"',
+      'agreement.branch',
+    ],
+    [
+      'step rejected desk -> visitor perspective=process',
+      'step rejected desk -> visitor perspective=network',
+      'agreement.branch',
+    ],
+    ['terminal=true', 'terminal="true"', 'agreement.terminal'],
+  ]) {
+    const result = parseDSL(source.replace(before, after));
+    assert.ok(
+      result.diagnostics.some((d) => d.code === code),
+      `${code}: ${after}`,
+    );
+    assert.ok(result.diagnostics.every((d) => d.line > 0 && d.column > 0));
+  }
+  const agreement = parsed().agreement!;
+  agreement.flows[0].chapters[0].steps.splice(2, 1);
+  assert.ok(agreementDiagnostics(agreement).some((d) => d.code === 'agreement.decision.empty'));
+});
+
+test('シーケンスは選択した経路だけを表示し、現在の処理と仮を残す', () => {
+  const agreement = parsed().agreement!;
+  const items = steps();
+  const sequence = agreementSequence(agreement, items, [1, 2, 4], 4);
+  assert.match(sequence, /data-step="store"/);
+  assert.doesNotMatch(sequence, /data-step="rejected"/);
+  assert.match(sequence, /active tentative/);
+  assert.match(sequence.replace(/<[^>]*>/g, ''), /（仮）/);
+  assert.match(sequence, /data-source="desk" data-target="archive"/);
+});
+
+test('外部 JSON の不正な分岐も保存・読込・DSL 書き出しで拒否する', () => {
+  const diagram = parsed();
+  const agreement = diagram.agreement!;
+  const draft = JSON.parse(writeAgreementDraft(agreement));
+  agreement.flows[0].chapters[0].steps[2].branch = 'missing';
+  draft.agreement = agreement;
+  assert.throws(() => readAgreementDraft(JSON.stringify(draft)), /同じ章・観点で先に書いた判定/);
+  assert.throws(() => writeAgreementDraft(agreement), /同じ章・観点で先に書いた判定/);
+  assert.throws(() => serializeDSL(diagram), /同じ章・観点で先に書いた判定/);
+});
+
+test('シーケンスの遮断は正方向・逆方向・自己参照とも宛先の手前で停止する', () => {
+  const agreement = parsed().agreement!;
+  const base = steps()[0];
+  for (const [source, target, expected] of [
+    ['visitor', 'desk', /H 216/],
+    ['desk', 'visitor', /H 104/],
+    ['desk', 'desk', /h 46 v 25 H 104/],
+  ] as const) {
+    const blocked = { ...base, source, target, intent: 'block' as const };
+    // 主体の列順は初出順なので、逆方向は先に通常の送信を置いて固定する。
+    const items = source === 'desk' && target === 'visitor' ? [base, blocked] : [blocked];
+    const index = items.length;
+    const sequence = agreementSequence(agreement, items, [index], index);
+    assert.match(sequence, /sequence-blocked/);
+    assert.match(sequence, /class="sequence-stop"/);
+    assert.match(sequence, /止める設計/);
+    assert.doesNotMatch(sequence, /marker-end=/);
+    assert.match(sequence, expected);
+  }
+  const allowed = agreementSequence(agreement, [base], [1], 1);
+  assert.match(allowed, /marker-end="url\(#sequence-arrow\)"/);
+  assert.doesNotMatch(allowed, /class="sequence-stop"/);
+});
+
+test('重複した不正な outcomes に結果ごとの不足診断を大量に追加しない', () => {
+  const agreement = parsed().agreement!;
+  agreement.flows[0].chapters[0].steps[1].outcomes = Array(20000).fill('同じ結果');
+  const diagnostics = agreementDiagnostics(agreement);
+  assert.ok(diagnostics.some((d) => d.code === 'agreement.decision'));
+  assert.equal(diagnostics.filter((d) => d.code === 'agreement.decision.empty').length, 0);
+});
+
+test('同じ観点の共通の終了後にある分岐を拒否し、別観点と兄弟経路の終了は妨げない', () => {
+  const agreement = parsed().agreement!;
+  const chapter = agreement.flows[0].chapters[0];
+  const stop = { ...chapter.steps[0], id: 'commonStop', terminal: true };
+  chapter.steps.splice(2, 0, stop);
+  assert.ok(agreementDiagnostics(agreement).some((d) => d.code === 'agreement.branch.unreachable'));
+  stop.perspective = 'network';
+  assert.deepEqual(agreementDiagnostics(agreement), []);
+  assert.deepEqual(agreementDiagnostics(parsed().agreement!), []);
+});

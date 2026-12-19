@@ -197,6 +197,17 @@ CLI は Terraform を実行せず、ローカルのファイルを読み取り�
 
 ## 公式 Agent Skill: omnodi
 
+合意用の新しい 2D と共有 HTML は、再生途中の判定・経路選択とシーケンス図に対応します。共通の処理を一度だけ再生し、判定で停止して条件を表示します。結果を選ぶと同じ地図で経路を進め、最後の応答で停止し、直前の分岐に戻って選び直せます。説明・矢印・シーケンスを同期し、狭い幅ではシーケンスだけ横スクロールできます。
+
+この機能はリリース前です。公開済み v0.3.0 のイメージでは使えません。変更を含む checkout のルートで `mise run setup` を実行し、以下を使ってください。既存のセットアップ済み環境は `mise run build` で更新できます。版番号は 0.3.0 のままなので、`git rev-parse HEAD` とサンプルの `validate` でも対応を確かめます。
+
+```sh
+node dist/cli.js validate examples/agreement-branch.infra
+node dist/cli.js html examples/agreement-branch.infra --style agreement --out branch.html
+```
+
+DSL の書き方と旧 CLI のエラーは [分岐の参照例](skills/omnodi/references/branch.md) と [DSL 仕様](docs/dsl.md#再生途中の判定と経路) を参照してください。分岐のない図の直線再生も引き続き使えます。
+
 [Agent Skills 仕様](https://agentskills.io/specification)に沿った単一の公式スキル
 [`skills/omnodi`](skills/omnodi/SKILL.md) を同梱しています。自然言語からの図の作成・修正、
 コード・Terraform・設計書の読み取り、構成・セキュリティ上の課題の説明を扱います。

@@ -132,6 +132,13 @@ export interface AgreementStep {
   description: string;
   /** 設計上の意図であり、通信成立や実効権限を証明しない。 */
   intent: 'allow' | 'block';
+  /** 判定地点で再生を止め、利用者が結果を選ぶ。 */
+  decision?: string;
+  outcomes?: string[];
+  /** 同じ章・観点に先行する判定と、その選択結果。 */
+  branch?: string;
+  outcome?: string;
+  terminal?: boolean;
   facts: AgreementFact[];
   location?: SourceLocation;
 }

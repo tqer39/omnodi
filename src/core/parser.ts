@@ -437,7 +437,17 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
               const source = word('送り手').value;
               expect('->');
               const target = word('受け手').value;
-              const attributes = fields(['perspective', 'action', 'description', 'intent']);
+              const attributes = fields([
+                'perspective',
+                'action',
+                'description',
+                'intent',
+                'decision',
+                'outcomes',
+                'branch',
+                'outcome',
+                'terminal',
+              ]);
               steps.push({ id, source, target, ...attributes, facts: facts(), location: stepAt });
             });
             chapters.push({ ...chapterName, ...attributes, steps, location: chapterAt });
