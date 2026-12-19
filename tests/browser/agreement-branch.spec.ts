@@ -12,6 +12,102 @@ const reference = readFileSync('skills/omnodi/references/branch.md', 'utf8');
 const source = /```text\r?\n([\s\S]*?)```/.exec(reference)![1];
 
 for (const surface of ['共有 HTML', '本体'] as const) {
+  for (const width of [1280, 400]) {
+    test(`シーケンスの遮断は到達矢印を出さず、地図と同じ停止を示す（${surface}、${width}px）`, async ({
+      page,
+    }) => {
+      const agreement = parseDSL(source).diagram!.agreement!;
+      const chapter = agreement.flows[0].chapters[0];
+      const baseStep = chapter.steps[0];
+      chapter.steps = [
+        baseStep,
+        ...[
+          ['denyForward', 'desk', 'archive'],
+          ['denyReverse', 'archive', 'desk'],
+          ['denySelf', 'desk', 'desk'],
+        ].map(([id, source, target]) => ({
+          ...baseStep,
+          id,
+          source,
+          target,
+          intent: 'block' as const,
+          action: '接続を止める',
+          description: 'この接続を止める設計です。',
+          facts: [{ key: 'permission', state: 'tentative' as const, value: '停止を検討中' }],
+        })),
+      ];
+      const folder = mkdtempSync(join(tmpdir(), 'omnodi-blocked-sequence-'));
+      try {
+        await page.setViewportSize({ width, height: 900 });
+        const draft = writeAgreementDraft(agreement);
+        if (surface === '本体') {
+          await page.goto(`${base}/flow-editor.html`);
+          await page.locator('#open').setInputFiles({
+            name: 'fictional-blocked.json',
+            mimeType: 'application/json',
+            buffer: Buffer.from(draft),
+          });
+        } else {
+          const input = join(folder, 'model.json');
+          const html = join(folder, 'shared.html');
+          const diagram = parseDSL(source).diagram!;
+          diagram.agreement = agreement;
+          writeFileSync(input, JSON.stringify(diagram));
+          execFileSync(process.execPath, [
+            'dist/cli.js',
+            'html',
+            input,
+            '--style',
+            'agreement',
+            '--out',
+            html,
+          ]);
+          await page.goto(pathToFileURL(html).href);
+        }
+        await page.locator('#next').click();
+        await expect(page.locator('.sequence-message.active .sequence-line')).toHaveAttribute(
+          'marker-end',
+          'url(#sequence-arrow)',
+        );
+        for (const step of chapter.steps.slice(1)) {
+          await page.locator('#next').click();
+          await page.mouse.move(0, 0);
+          const message = page.locator('.sequence-message.active');
+          await expect(message).toHaveAttribute('data-step', step.id);
+          await expect(message).toHaveClass(/sequence-blocked/);
+          await expect(message).toContainText('止める設計');
+          await expect(message).toContainText('仮');
+          await expect(message.locator('[marker-end]')).toHaveCount(0);
+          await expect(message.locator('.sequence-stop')).toHaveCount(1);
+          await expect(page.locator('.edge.active .stop-mark')).toHaveCount(1);
+          await expect(page.locator('#explanation')).toContainText('止める設計');
+          const targetLabel = agreement.components.find((c) => c.id === step.target)!.label;
+          const geometry = await message.evaluate((group, label) => {
+            const line = group.querySelector<SVGPathElement>('.sequence-line')!;
+            const end = line.getPointAtLength(line.getTotalLength());
+            const lifeline = [
+              ...group.closest('svg')!.querySelectorAll<SVGPathElement>('.lifeline'),
+            ].find((item) => item.parentElement!.querySelector('title')!.textContent === label)!;
+            const targetX = lifeline.getPointAtLength(0).x;
+            return {
+              distance: Math.abs(end.x - targetX),
+              stopDash: getComputedStyle(group.querySelector('.sequence-stop')!).strokeDasharray,
+            };
+          }, targetLabel);
+          expect(geometry.distance).toBe(24);
+          expect(geometry.stopDash).toBe('none');
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
+for (const surface of ['共有 HTML', '本体'] as const) {
   for (const width of [1280, 400, 500, 600]) {
     test(`公式スキルの分岐：停止・選び直し・シーケンス同期（${surface}、${width}px）`, async ({
       page,

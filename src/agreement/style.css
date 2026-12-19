@@ -518,6 +518,17 @@ nav button {
   fill: var(--accent);
   font-weight: 700;
 }
+.sequence .sequence-blocked path,
+.sequence .sequence-blocked text {
+  stroke: var(--danger);
+}
+.sequence .sequence-blocked text {
+  fill: var(--danger);
+  stroke: none;
+}
+.sequence .sequence-message path.sequence-stop {
+  stroke-dasharray: none;
+}
 
 @media (min-width: 1240px) {
   html {

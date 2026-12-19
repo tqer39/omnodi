@@ -31,6 +31,7 @@ export function agreementSequence(
       `${at}. ${step.action}`,
       Math.max(10, Math.abs(b - a) / 13 - 2),
     );
+    if (step.intent === 'block') lines.push('（止める設計）');
     if (tentative(step.facts)) lines.push('（仮）');
     const top = cursor;
     const y = top + lines.length * 17 + 8;
@@ -52,8 +53,15 @@ export function agreementSequence(
     .map(({ at, step, a, b, lines, top, y }) => {
       const provisional = tentative(step.facts);
       const self = a === b;
-      const d = self ? `M ${a} ${y} h 46 v 25 h -46` : `M ${a} ${y} H ${b}`;
-      return `<g class="sequence-message ${at === position ? 'active' : ''} ${provisional ? 'tentative' : ''}" data-step="${escape(step.id)}" data-source="${escape(step.source)}" data-target="${escape(step.target)}" ${at === position ? 'aria-current="step"' : ''}><title>${escape(`${step.source} → ${step.target}：${step.action}`)}</title><text x="${(a + b) / 2}" y="${top}" text-anchor="middle">${lines.map((line, j) => `<tspan x="${(a + b) / 2}" dy="${j ? 17 : 0}">${escape(line)}</tspan>`).join('')}</text><path d="${d}" marker-end="url(#sequence-arrow)"/></g>`;
+      const blocked = step.intent === 'block';
+      // 遮断は宛先のライフラインより手前で止め、到達する矢印と区別する。
+      const endX = blocked ? (self ? a + 24 : b - Math.sign(b - a) * 24) : b;
+      const endY = self ? y + 25 : y;
+      const d = self ? `M ${a} ${y} h 46 v 25 H ${endX}` : `M ${a} ${y} H ${endX}`;
+      const stop = blocked
+        ? `<path class="sequence-stop" d="M ${endX - 6} ${endY - 6} l 12 12 m 0 -12 l -12 12"/>`
+        : '';
+      return `<g class="sequence-message ${at === position ? 'active' : ''} ${provisional ? 'tentative' : ''} ${blocked ? 'sequence-blocked' : ''}" data-step="${escape(step.id)}" data-source="${escape(step.source)}" data-target="${escape(step.target)}" ${at === position ? 'aria-current="step"' : ''}><title>${escape(`${step.source} → ${step.target}：${step.action}${blocked ? '。止める設計で、宛先への到達を示しません。' : ''}`)}</title><text x="${(a + b) / 2}" y="${top}" text-anchor="middle">${lines.map((line, j) => `<tspan x="${(a + b) / 2}" dy="${j ? 17 : 0}">${escape(line)}</tspan>`).join('')}</text><path class="sequence-line" d="${d}" ${blocked ? '' : 'marker-end="url(#sequence-arrow)"'}/>${stop}</g>`;
     })
     .join('');
   return `<svg class="sequence" role="img" aria-label="選んだ経路のシーケンス図。横は登場主体、縦は時系列" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px"><defs><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;

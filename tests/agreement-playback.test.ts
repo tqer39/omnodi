@@ -119,3 +119,27 @@ test('外部 JSON の不正な分岐も保存・読込・DSL 書き出しで拒�
   assert.throws(() => writeAgreementDraft(agreement), /同じ章・観点で先に書いた判定/);
   assert.throws(() => serializeDSL(diagram), /同じ章・観点で先に書いた判定/);
 });
+
+test('シーケンスの遮断は正方向・逆方向・自己参照とも宛先の手前で停止する', () => {
+  const agreement = parsed().agreement!;
+  const base = steps()[0];
+  for (const [source, target, expected] of [
+    ['visitor', 'desk', /H 216/],
+    ['desk', 'visitor', /H 104/],
+    ['desk', 'desk', /h 46 v 25 H 104/],
+  ] as const) {
+    const blocked = { ...base, source, target, intent: 'block' as const };
+    // 主体の列順は初出順なので、逆方向は先に通常の送信を置いて固定する。
+    const items = source === 'desk' && target === 'visitor' ? [base, blocked] : [blocked];
+    const index = items.length;
+    const sequence = agreementSequence(agreement, items, [index], index);
+    assert.match(sequence, /sequence-blocked/);
+    assert.match(sequence, /class="sequence-stop"/);
+    assert.match(sequence, /止める設計/);
+    assert.doesNotMatch(sequence, /marker-end=/);
+    assert.match(sequence, expected);
+  }
+  const allowed = agreementSequence(agreement, [base], [1], 1);
+  assert.match(allowed, /marker-end="url\(#sequence-arrow\)"/);
+  assert.doesNotMatch(allowed, /class="sequence-stop"/);
+});
