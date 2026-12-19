@@ -199,6 +199,10 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
         facts(step);
       }
       const preceding = new Map<unknown, Record<string, unknown>>();
+      const outcomesByDecision = new Map<unknown, Set<unknown>>();
+      const referencedOutcomes = new Map<unknown, Set<unknown>>();
+      const invalidDecisions = new Set<unknown>();
+      const terminatedPerspectives = new Set<unknown>();
       for (const step of chapter.steps) {
         if (!record(step)) continue;
         const decision = step.decision !== undefined || step.outcomes !== undefined;
@@ -210,12 +214,15 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
             !step.outcomes.every(text) ||
             new Set(step.outcomes).size !== step.outcomes.length ||
             step.terminal === true)
-        )
+        ) {
+          invalidDecisions.add(step.id);
           report(
             step,
             'decision',
             '判定には空でない decision と、重複のない 2 つ以上の outcomes を指定し、terminal=true は付けないでください。',
           );
+        }
+        if (Array.isArray(step.outcomes)) outcomesByDecision.set(step.id, new Set(step.outcomes));
         if (step.terminal !== undefined && typeof step.terminal !== 'boolean')
           report(step, 'terminal', 'terminal は true または false で指定してください。');
         if (step.branch !== undefined || step.outcome !== undefined) {
@@ -224,25 +231,31 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
             !parent ||
             parent.perspective !== step.perspective ||
             !text(parent.decision) ||
-            !Array.isArray(parent.outcomes) ||
-            !parent.outcomes.includes(step.outcome)
+            !outcomesByDecision.get(step.branch)?.has(step.outcome)
           )
             report(
               step,
               'branch',
               'branch は同じ章・観点で先に書いた判定 ID、outcome はその outcomes のいずれかを指定してください。',
             );
+          if (step.branch !== undefined && terminatedPerspectives.has(step.perspective))
+            report(
+              step,
+              'branch.unreachable',
+              '同じ章・観点の共通の終了ステップより後には、分岐のステップを置けません。',
+            );
+          const referenced = referencedOutcomes.get(step.branch) ?? new Set<unknown>();
+          referenced.add(step.outcome);
+          referencedOutcomes.set(step.branch, referenced);
         }
+        if (step.terminal === true && step.branch === undefined)
+          terminatedPerspectives.add(step.perspective);
         preceding.set(step.id, step);
       }
       for (const step of chapter.steps) {
-        if (!record(step) || !Array.isArray(step.outcomes)) continue;
-        for (const outcome of step.outcomes)
-          if (
-            !chapter.steps.some(
-              (child) => record(child) && child.branch === step.id && child.outcome === outcome,
-            )
-          )
+        if (!record(step) || !text(step.decision) || invalidDecisions.has(step.id)) continue;
+        for (const outcome of outcomesByDecision.get(step.id) ?? [])
+          if (!referencedOutcomes.get(step.id)?.has(outcome))
             report(
               step,
               'decision.empty',

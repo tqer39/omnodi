@@ -11,6 +11,44 @@ const base = `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`;
 const reference = readFileSync('skills/omnodi/references/branch.md', 'utf8');
 const source = /```text\r?\n([\s\S]*?)```/.exec(reference)![1];
 
+for (const width of [1280, 400]) {
+  for (const focus of ['一覧', '図']) {
+    test(`分岐ボタンはフォーカス移動後も最初のクリックで進み、操作後に図へフォーカスを戻す（${width}px、${focus}）`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base}/flow-editor.html`);
+      await page.locator('#open').setInputFiles({
+        name: 'fictional.infra',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(source),
+      });
+      await page.locator('#next').click();
+      await page.locator('#next').click();
+      await page.mouse.move(0, 0);
+      await (
+        focus === '一覧' ? page.locator('.step-list [data-position="2"]') : page.locator('.canvas')
+      ).focus();
+      await page.getByRole('button', { name: '不足している', exact: true }).click();
+      await page.mouse.move(0, 0);
+      await expect(page.locator('.sequence-message.active')).toHaveAttribute(
+        'data-step',
+        'rejected',
+      );
+      await expect(page.locator('.canvas')).toBeFocused();
+      const back = page.getByRole('button', { name: '直前の分岐に戻る', exact: true });
+      await back.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.canvas')).toBeFocused();
+      await expect(page.locator('.sequence-message.active')).toHaveAttribute('data-step', 'check');
+      await page.getByRole('button', { name: 'そろっている', exact: true }).focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('.canvas')).toBeFocused();
+      await expect(page.locator('.sequence-message.active')).toHaveAttribute('data-step', 'store');
+    });
+  }
+}
+
 for (const surface of ['共有 HTML', '本体'] as const) {
   for (const width of [1280, 400]) {
     test(`シーケンスの遮断は到達矢印を出さず、地図と同じ停止を示す（${surface}、${width}px）`, async ({

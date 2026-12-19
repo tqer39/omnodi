@@ -79,6 +79,7 @@ export function mountAgreement(
   let remaining = 3200,
     due = 0;
   let listKey = '';
+  let branchKey = '';
   let rebuildingList = false;
   let followedKey = '';
   let focusFirst = false;
@@ -667,45 +668,52 @@ export function mountAgreement(
       .map((i) => layout.steps[i - 1])
       .reverse()
       .find((s) => !!s.decision);
-    branchPanel.replaceChildren();
-    if (decisionStep?.decision) {
-      const condition = document.createElement('p');
-      condition.textContent = `判定条件：${decisionStep.decision}`;
-      branchPanel.append(condition);
-      for (const outcome of decisionStep.outcomes ?? []) {
-        const button = document.createElement('button');
-        button.textContent = outcome;
-        button.setAttribute('aria-pressed', String(choices[decisionStep.id] === outcome));
-        button.onclick = () => {
+    const newBranchKey = `${cachedKey}:${position}:${JSON.stringify(choices)}`;
+    // 一覧からボタンへフォーカスが移る途中でも、押下中のボタンを置き換えない。
+    if (branchKey !== newBranchKey) {
+      branchKey = newBranchKey;
+      branchPanel.replaceChildren();
+      if (decisionStep?.decision) {
+        const condition = document.createElement('p');
+        condition.textContent = `判定条件：${decisionStep.decision}`;
+        branchPanel.append(condition);
+        for (const outcome of decisionStep.outcomes ?? []) {
+          const button = document.createElement('button');
+          button.textContent = outcome;
+          button.setAttribute('aria-pressed', String(choices[decisionStep.id] === outcome));
+          button.onclick = () => {
+            stop();
+            resetPreview();
+            choices = {
+              ...rewindAgreementChoices(layout.steps, choices, decisionStep.id),
+              [decisionStep.id]: outcome,
+            };
+            go(1);
+            canvas.focus({ preventScroll: true });
+          };
+          branchPanel.append(button);
+        }
+      }
+      if (terminal()) {
+        const message = document.createElement('p');
+        message.textContent = 'この応答で経路は終了です。';
+        branchPanel.append(message);
+      }
+      if (lastDecision && lastDecision !== decisionStep) {
+        const back = document.createElement('button');
+        back.textContent = '直前の分岐に戻る';
+        back.onclick = () => {
           stop();
           resetPreview();
-          choices = {
-            ...rewindAgreementChoices(layout.steps, choices, decisionStep.id),
-            [decisionStep.id]: outcome,
-          };
-          go(1);
+          choices = rewindAgreementChoices(layout.steps, choices, lastDecision.id);
+          position = layout.steps.indexOf(lastDecision) + 1;
+          draw();
+          canvas.focus({ preventScroll: true });
         };
-        branchPanel.append(button);
+        branchPanel.append(back);
       }
+      branchPanel.hidden = !branchPanel.childElementCount;
     }
-    if (terminal()) {
-      const message = document.createElement('p');
-      message.textContent = 'この応答で経路は終了です。';
-      branchPanel.append(message);
-    }
-    if (lastDecision && lastDecision !== decisionStep) {
-      const back = document.createElement('button');
-      back.textContent = '直前の分岐に戻る';
-      back.onclick = () => {
-        stop();
-        resetPreview();
-        choices = rewindAgreementChoices(layout.steps, choices, lastDecision.id);
-        position = layout.steps.indexOf(lastDecision) + 1;
-        draw();
-      };
-      branchPanel.append(back);
-    }
-    branchPanel.hidden = !branchPanel.childElementCount;
     el('.sequence-scroll').innerHTML = agreementSequence(
       agreement,
       layout.steps,

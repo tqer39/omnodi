@@ -143,3 +143,22 @@ test('シーケンスの遮断は正方向・逆方向・自己参照とも宛�
   assert.match(allowed, /marker-end="url\(#sequence-arrow\)"/);
   assert.doesNotMatch(allowed, /class="sequence-stop"/);
 });
+
+test('重複した不正な outcomes に結果ごとの不足診断を大量に追加しない', () => {
+  const agreement = parsed().agreement!;
+  agreement.flows[0].chapters[0].steps[1].outcomes = Array(20000).fill('同じ結果');
+  const diagnostics = agreementDiagnostics(agreement);
+  assert.ok(diagnostics.some((d) => d.code === 'agreement.decision'));
+  assert.equal(diagnostics.filter((d) => d.code === 'agreement.decision.empty').length, 0);
+});
+
+test('同じ観点の共通の終了後にある分岐を拒否し、別観点と兄弟経路の終了は妨げない', () => {
+  const agreement = parsed().agreement!;
+  const chapter = agreement.flows[0].chapters[0];
+  const stop = { ...chapter.steps[0], id: 'commonStop', terminal: true };
+  chapter.steps.splice(2, 0, stop);
+  assert.ok(agreementDiagnostics(agreement).some((d) => d.code === 'agreement.branch.unreachable'));
+  stop.perspective = 'network';
+  assert.deepEqual(agreementDiagnostics(agreement), []);
+  assert.deepEqual(agreementDiagnostics(parsed().agreement!), []);
+});
