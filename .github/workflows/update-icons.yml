@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
         with:
-          version: '2026.10.25'
+          version: '2026.12.3'
           install_args: node python
           cache: false
       - name: 最新版の収集・ブランドカラー適用・出典とハッシュの更新
@@ -70,7 +70,7 @@ jobs:
       - name: 1PasswordからApp認証情報を取得
         if: steps.diff.outputs.changed == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
         id: secrets
-        uses: 1Password/load-secrets-action@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           export-env: false
         env:
@@ -80,7 +80,7 @@ jobs:
       - name: このリポジトリだけに有効なAppトークンを発行
         if: steps.diff.outputs.changed == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ steps.secrets.outputs.APP_CLIENT_ID }}
           private-key: ${{ steps.secrets.outputs.APP_PRIVATE_KEY }}
