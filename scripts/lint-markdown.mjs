@@ -23,6 +23,9 @@ const files = [
     .filter((f) => f.endsWith('.md'))
     .map((f) => `.rulesync/rules/${f}`),
   ...(await readdir('docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`),
+  ...(await readdir('skills', { recursive: true }))
+    .filter((f) => f.endsWith('.md'))
+    .map((f) => `skills/${f}`),
 ];
 const result = {
   ...(await lint({ files, config: { default: true, MD013: false } })),
