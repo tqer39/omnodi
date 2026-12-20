@@ -1,0 +1,77 @@
+import type { Agreement, AgreementStep } from '../core/model.js';
+import { agreementTextLines, tentative } from '../core/agreement-view.js';
+
+const escape = (value: string) =>
+  value.replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
+  );
+
+/** 時間を縦、主体を横に固定し、再生済みの経路だけを表示する。 */
+export function agreementSequence(
+  agreement: Agreement,
+  steps: AgreementStep[],
+  route: number[],
+  position: number,
+): string {
+  if (!route.length) return '<p>再生すると、選んだ経路のやり取りがここに並びます。</p>';
+  const participants = [...new Set(steps.flatMap((s) => [s.source, s.target]))];
+  const name = (id: string) =>
+    agreement.components.find((component) => component.id === id)?.label ?? id;
+  const used = [...new Set(route.flatMap((at) => [steps[at - 1].source, steps[at - 1].target]))];
+  const description = `選んだ経路のシーケンス図。登場主体：${used.map(name).join('、')}。${route
+    .map((at, index) => {
+      const step = steps[at - 1];
+      return `${index + 1}番目、${name(step.source)}から${name(step.target)}へ「${step.action}」。${step.intent === 'block' ? '止める設計で、宛先への到達を示しません。' : ''}${tentative(step.facts) ? '仮の情報があります。' : ''}${at === position ? '現在の処理です。' : ''}`;
+    })
+    .join(' ')}`;
+  const width = Math.max(360, participants.length * 160);
+  const x = (id: string) => 80 + participants.indexOf(id) * 160;
+  const nameLines = participants.map((id) =>
+    agreementTextLines(agreement.components.find((c) => c.id === id)?.label ?? id, 10),
+  );
+  const header = 34 + Math.max(...nameLines.map((lines) => lines.length)) * 17;
+  let cursor = header + 20;
+  const rows = route.map((at) => {
+    const step = steps[at - 1];
+    const a = x(step.source),
+      b = x(step.target);
+    const lines = agreementTextLines(
+      `${at}. ${step.action}`,
+      Math.max(10, Math.abs(b - a) / 13 - 2),
+    );
+    if (step.intent === 'block') lines.push('（止める設計）');
+    if (tentative(step.facts)) lines.push('（仮）');
+    const top = cursor;
+    const y = top + lines.length * 17 + 8;
+    cursor = y + (a === b ? 60 : 36);
+    return { at, step, a, b, lines, top, y };
+  });
+  const height = cursor;
+  const labels = participants
+    .map((id, index) => {
+      const name = agreement.components.find((c) => c.id === id)?.label ?? id;
+      return `<g><title>${escape(name)}</title><text x="${x(id)}" y="20" text-anchor="middle">${nameLines[
+        index
+      ]
+        .map((line, i) => `<tspan x="${x(id)}" dy="${i ? 17 : 0}">${escape(line)}</tspan>`)
+        .join('')}</text><path class="lifeline" d="M ${x(id)} ${header} V ${height}"/></g>`;
+    })
+    .join('');
+  const messages = rows
+    .map(({ at, step, a, b, lines, top, y }) => {
+      const provisional = tentative(step.facts);
+      const self = a === b;
+      const blocked = step.intent === 'block';
+      // 遮断は宛先のライフラインより手前で止め、到達する矢印と区別する。
+      const endX = blocked ? (self ? a + 24 : b - Math.sign(b - a) * 24) : b;
+      const endY = self ? y + 25 : y;
+      const d = self ? `M ${a} ${y} h 46 v 25 H ${endX}` : `M ${a} ${y} H ${endX}`;
+      const stop = blocked
+        ? `<path class="sequence-stop" d="M ${endX - 6} ${endY - 6} l 12 12 m 0 -12 l -12 12"/>`
+        : '';
+      return `<g class="sequence-message ${at === position ? 'active' : ''} ${provisional ? 'tentative' : ''} ${blocked ? 'sequence-blocked' : ''}" data-step="${escape(step.id)}" data-source="${escape(step.source)}" data-target="${escape(step.target)}" ${at === position ? 'aria-current="step"' : ''}><title>${escape(`${step.source} → ${step.target}：${step.action}${blocked ? '。止める設計で、宛先への到達を示しません。' : ''}`)}</title><text x="${(a + b) / 2}" y="${top}" text-anchor="middle">${lines.map((line, j) => `<tspan x="${(a + b) / 2}" dy="${j ? 17 : 0}">${escape(line)}</tspan>`).join('')}</text><path class="sequence-line" d="${d}" ${blocked ? '' : 'marker-end="url(#sequence-arrow)"'}/>${stop}</g>`;
+    })
+    .join('');
+  return `<svg class="sequence" role="img" aria-label="${escape(description)}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px"><defs><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;
+}

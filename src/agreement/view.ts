@@ -18,6 +18,9 @@ import {
   agreementHeadingColumns,
   agreementHeading,
 } from '../core/agreement-view.js';
+import { agreementPlayback, rewindAgreementChoices } from '../core/agreement-playback.js';
+import { agreementSequence } from './sequence.js';
+import { agreementBranchLegend } from '../core/agreement-legend.js';
 
 const escape = (text: string): string =>
   text.replace(
@@ -50,6 +53,8 @@ export interface AgreementViewState {
   build: boolean;
   free: boolean;
   position: number;
+  choices?: Record<string, string>;
+  choicesByContext?: Record<string, Record<string, string>>;
   camera: { x: number; y: number; scale: number };
 }
 /** DOM とイベントをこの入口に閉じ、既存の構成探索画面への影響を避ける。 */
@@ -70,11 +75,27 @@ export function mountAgreement(
   let build = initial?.build ?? false;
   let free = options.allowFree !== false && (initial?.free ?? false);
   let position = initial?.position ?? 0;
+  const choicesByContext = structuredClone(initial?.choicesByContext ?? {});
+  const contextKey = (index = chapterIndex, view = perspective) =>
+    JSON.stringify([chapters[index]?.chapter.id, view]);
+  let choices: Record<string, string> = {
+    ...(choicesByContext[contextKey()] ?? (initial?.choicesByContext ? {} : initial?.choices)),
+  };
+  const saveChoices = () => {
+    choicesByContext[contextKey()] = { ...choices };
+  };
+  const changeContext = (index: number, view = perspective) => {
+    saveChoices();
+    chapterIndex = index;
+    perspective = view;
+    choices = { ...choicesByContext[contextKey()] };
+  };
   let playing = false;
   let hoverIndex: number | undefined, focusIndex: number | undefined;
   let remaining = 3200,
     due = 0;
   let listKey = '';
+  let branchKey = '';
   let rebuildingList = false;
   let followedKey = '';
   let focusFirst = false;
@@ -88,6 +109,8 @@ export function mountAgreement(
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
       <div class="diagram-layout"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div><aside class="step-panel" aria-label="処理の一覧"><ol class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
       <footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button></nav></footer>
+      <section class="branch-panel" aria-label="判定と経路" aria-live="polite"></section>
+      <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横は登場主体、上から下へ処理が進みます。狭い幅では図を横にスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図の横スクロール"></div></section>
     </section><section class="details" aria-label="図の説明"></section>`;
   const el = <T extends Element = HTMLElement>(selector: string): T =>
     root.querySelector<T>(selector)!;
@@ -135,6 +158,12 @@ export function mountAgreement(
     pointers.clear();
   };
   const currentChapter = () => chapters[chapterIndex]?.chapter;
+  const path = () => agreementPlayback(map().steps, choices);
+  const waiting = () => {
+    const step = map().steps[position - 1];
+    return !!step?.decision && !step.outcomes?.includes(choices[step.id]);
+  };
+  const terminal = () => map().steps[position - 1]?.terminal === true;
   const adjacentChapter = (delta: number): number | undefined => {
     for (let i = chapterIndex + delta; i >= 0 && i < chapters.length; i += delta)
       if (
@@ -204,6 +233,9 @@ export function mountAgreement(
     const focusValue = focused?.dataset.value;
     const focusGroup = focusValue ? focused?.parentElement?.id : undefined;
     const layout = map();
+    const route = path();
+    const routePositions = new Set(route);
+    const restrictBuild = build && layout.steps.some((step) => !!step.decision);
     canvas.style.setProperty(
       '--map-height',
       `${(layout.height * canvas.clientWidth) / layout.width}px`,
@@ -215,7 +247,7 @@ export function mountAgreement(
       'perspectives',
       agreementPerspectives.map((p) => [p, perspectiveLabels[p], perspective === p]),
       (value) => {
-        perspective = value as AgreementPerspective;
+        changeContext(chapterIndex, value as AgreementPerspective);
         position = 0;
         resetPreview();
         stop();
@@ -263,7 +295,9 @@ export function mountAgreement(
     ].filter((f) => f.state === 'tentative').length;
     el('#tentative-count').textContent = `この図の仮の情報：残り ${pending} 件`;
     const seenNodes = new Set(
-      layout.steps.slice(0, displayedPosition).flatMap((s) => [s.source, s.target]),
+      route
+        .filter((i) => i <= displayedPosition)
+        .flatMap((i) => [layout.steps[i - 1].source, layout.steps[i - 1].target]),
     );
     const visible = (id: string) =>
       !build ||
@@ -275,7 +309,7 @@ export function mountAgreement(
     const description = layout.steps
       .map(
         (s, i) =>
-          `${i + 1}. ${agreement.components.find((c) => c.id === s.source)?.label}から${agreement.components.find((c) => c.id === s.target)?.label}へ、${s.action}。${s.description}`,
+          `${i + 1}. ${agreement.components.find((c) => c.id === s.source)?.label}から${agreement.components.find((c) => c.id === s.target)?.label}へ、${s.action}。${s.description}${s.decision ? ` 判定条件：${s.decision}。結果：${s.outcomes?.join('、')}。` : ''}${s.branch ? ` 経路：${s.branch} の「${s.outcome}」。` : ''}${s.terminal ? ' この応答で経路を終了。' : ''}`,
       )
       .join(' ');
     const headings = layout.groups.map((g) => ({ group: g, heading: agreementHeading(g) }));
@@ -309,6 +343,12 @@ export function mountAgreement(
       el('#play').textContent = '再生';
       el('#play').setAttribute('aria-pressed', 'false');
       el('.details').textContent = '';
+      el('.branch-panel').replaceChildren();
+      el('.branch-panel').hidden = true;
+      el('.branch-panel').setAttribute('aria-live', 'off');
+      el('.sequence-scroll').replaceChildren();
+      delete svg.dataset.branchLegend;
+      branchKey = '';
       position = 0;
       resetPreview();
       listKey = '';
@@ -327,10 +367,16 @@ export function mountAgreement(
       .map(({ s, indexes }) => {
         const i = indexes[0];
         const line = routeAgreement(layout, s, i);
-        const hidden = build && (displayedPosition === 0 || i >= displayedPosition);
-        const active = indexes.includes(displayedPosition - 1);
+        const shownIndexes = restrictBuild
+          ? indexes.filter((j) => routePositions.has(j + 1) && j < displayedPosition)
+          : indexes;
+        const hidden =
+          build && !indexes.some((j) => routePositions.has(j + 1) && j < displayedPosition);
+        const active = shownIndexes.includes(displayedPosition - 1);
         const status = (
-          active ? tentative(step.facts) : indexes.some((j) => tentative(layout.steps[j].facts))
+          active
+            ? tentative(step.facts)
+            : shownIndexes.some((j) => tentative(layout.steps[j].facts))
         )
           ? 'tentative'
           : '';
@@ -363,13 +409,13 @@ export function mountAgreement(
                 return `<g mask="url(#flow-mask)"><path class="flow-direction" d="M ${x + dx * 6} ${y + dy * 6} L ${x - dx * 5 + dy * 4} ${y - dy * 5 - dx * 4} L ${x - dx * 5 - dy * 4} ${y - dy * 5 + dx * 4} Z"/></g>`;
               })()
             : '';
-        const numbers = indexes.map((j) => j + 1);
+        const numbers = shownIndexes.map((j) => j + 1);
         const all = numbers.join('・');
-        const overviewLabel = agreementStepLabel(indexes);
+        const overviewLabel = shownIndexes.length ? agreementStepLabel(shownIndexes) : '';
         const label = active ? String(displayedPosition) : overviewLabel;
         const badgeWidth = Math.max(22, overviewLabel.length * 8 + 10);
         const badge = `<rect class="step-badge" x="${line.x - badgeWidth / 2}" y="${line.y - 11}" width="${badgeWidth}" height="22" rx="11"/><text x="${line.x}" y="${line.y + 4}">${label}</text>${status ? `<text class="provisional ${line.boundary ? 'stop-status' : ''}" x="${line.x}" y="${line.y + 27}">仮</text>` : ''}`;
-        return `<g class="edge ${status} ${s.intent === 'block' ? 'blocked' : ''} ${active ? 'active' : step ? 'unrelated' : ''}" data-step="${escape(s.id)}" data-source="${escape(s.source)}" data-target="${escape(s.target)}" ${hidden ? 'visibility="hidden"' : ''}><title>ステップ ${all}${status ? '、仮の情報あり' : ''}</title><path d="${line.d}" ${s.intent === 'block' ? '' : 'marker-end="url(#arrow)"'}/>${active && !reduced.matches ? `<g mask="url(#flow-mask)"><circle class="flow-dot" r="4" aria-hidden="true"><animateMotion dur="1.6s" repeatCount="indefinite" path="${line.d}" ${s.intent === 'block' ? 'keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"' : ''}/></circle></g>` : ''}${directionArrow}${s.intent === 'block' ? `<path class="stop-mark" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}${badge}</g>`;
+        return `<g class="edge ${status} ${s.intent === 'block' ? 'blocked' : ''} ${active ? 'active' : step ? 'unrelated' : ''}" data-step="${escape(s.id)}" data-current-step="${active ? escape(step.id) : ''}" data-source="${escape(s.source)}" data-target="${escape(s.target)}" ${hidden ? 'visibility="hidden"' : ''}><title>ステップ ${all}${status ? '、仮の情報あり' : ''}</title><path d="${line.d}" ${s.intent === 'block' ? '' : 'marker-end="url(#arrow)"'}/>${active && !reduced.matches ? `<g mask="url(#flow-mask)"><circle class="flow-dot" r="4" aria-hidden="true"><animateMotion dur="1.6s" repeatCount="indefinite" path="${line.d}" ${s.intent === 'block' ? 'keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"' : ''}/></circle></g>` : ''}${directionArrow}${s.intent === 'block' ? `<path class="stop-mark" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}${badge}</g>`;
       })
       .join('');
     const edgeKeys =
@@ -412,16 +458,22 @@ export function mountAgreement(
     const requests: Parameters<typeof agreementAnnotations>[1] = [];
     if (detailed) {
       for (const { s, indexes } of bundles.values()) {
-        const current = indexes.includes(displayedPosition - 1);
-        if (build && (displayedPosition === 0 || indexes[0] >= displayedPosition)) continue;
+        const shownIndexes = restrictBuild
+          ? indexes.filter((j) => routePositions.has(j + 1) && j < displayedPosition)
+          : indexes;
+        const current = shownIndexes.includes(displayedPosition - 1);
+        if (build && !indexes.some((j) => routePositions.has(j + 1) && j < displayedPosition))
+          continue;
         if ((crowded || step) && !current) continue;
-        const actualFacts = current ? step.facts : indexes.flatMap((i) => layout.steps[i].facts);
+        const actualFacts = current
+          ? step.facts
+          : shownIndexes.flatMap((i) => layout.steps[i].facts);
         const text = diagramFacts(actualFacts, edgeKeys, current);
         if (text) {
           const line = routeAgreement(layout, s, indexes[0]);
           requests.push({
             id: current ? step.id : s.id,
-            text: `${current ? displayedPosition : agreementStepLabel(indexes)} ${text}`,
+            text: `${current ? displayedPosition : agreementStepLabel(shownIndexes)} ${text}`,
             provisional: actualFacts.some(
               (f) => edgeKeys.includes(f.key) && f.state === 'tentative',
             ),
@@ -566,6 +618,9 @@ export function mountAgreement(
     // 新しい点を古い時刻で開始してから巻き戻すと、次の周期まで始点で待ってしまう。
     svg.setCurrentTime(0);
     svg.innerHTML = content;
+    const legend = agreementBranchLegend(layout.steps);
+    if (legend.length) svg.dataset.branchLegend = JSON.stringify(legend);
+    else delete svg.dataset.branchLegend;
     // OS ごとの混植フォントの上下幅を測り、箱を動かさず名前と補助行を収める。
     for (const node of svg.querySelectorAll<SVGGElement>('.node')) {
       const subtitle = node.querySelector<SVGTextElement>('.node-subtitle');
@@ -628,15 +683,78 @@ export function mountAgreement(
             ? '上から下へ、番号の順に読みます。'
             : '番号は処理の順番です。隣の列へ進み、分岐先は縦に並びます。'
           : '番号の順に説明します。線は設計上の意図で、通信成立や実効権限を示しません。';
-    el('#progress').textContent = `${displayedPosition} / ${layout.steps.length}`;
+    el('#progress').textContent =
+      `${Math.max(0, route.indexOf(displayedPosition) + 1)} / ${route.length}`;
     el<HTMLButtonElement>('#previous').disabled =
       position === 0 && adjacentChapter(-1) === undefined;
     el<HTMLButtonElement>('#next').disabled =
-      position === layout.steps.length && adjacentChapter(1) === undefined;
+      waiting() ||
+      terminal() ||
+      (position === (route.at(-1) ?? 0) && adjacentChapter(1) === undefined);
     el<HTMLButtonElement>('#play').disabled =
-      !layout.steps.length && adjacentChapter(1) === undefined;
+      waiting() || terminal() || (!layout.steps.length && adjacentChapter(1) === undefined);
     el('#play').textContent = playing ? '一時停止' : '再生';
     el('#play').setAttribute('aria-pressed', String(playing));
+    const branchPanel = el('.branch-panel');
+    branchPanel.setAttribute('aria-live', !silent && preview() === undefined ? 'polite' : 'off');
+    const decisionStep = layout.steps[position - 1];
+    const lastDecision = route
+      .filter((i) => i < position)
+      .map((i) => layout.steps[i - 1])
+      .reverse()
+      .find((s) => !!s.decision);
+    const newBranchKey = `${cachedKey}:${position}:${JSON.stringify(choices)}`;
+    // 一覧からボタンへフォーカスが移る途中でも、押下中のボタンを置き換えない。
+    if (branchKey !== newBranchKey) {
+      branchKey = newBranchKey;
+      branchPanel.replaceChildren();
+      if (decisionStep?.decision) {
+        const condition = document.createElement('p');
+        condition.textContent = `判定条件：${decisionStep.decision}`;
+        branchPanel.append(condition);
+        for (const outcome of decisionStep.outcomes ?? []) {
+          const button = document.createElement('button');
+          button.textContent = outcome;
+          button.setAttribute('aria-pressed', String(choices[decisionStep.id] === outcome));
+          button.onclick = () => {
+            stop();
+            resetPreview();
+            choices = {
+              ...rewindAgreementChoices(layout.steps, choices, decisionStep.id),
+              [decisionStep.id]: outcome,
+            };
+            go(1);
+            canvas.focus({ preventScroll: true });
+          };
+          branchPanel.append(button);
+        }
+      }
+      if (terminal()) {
+        const message = document.createElement('p');
+        message.textContent = 'この応答で経路は終了です。';
+        branchPanel.append(message);
+      }
+      if (lastDecision && lastDecision !== decisionStep) {
+        const back = document.createElement('button');
+        back.textContent = '直前の分岐に戻る';
+        back.onclick = () => {
+          stop();
+          resetPreview();
+          choices = rewindAgreementChoices(layout.steps, choices, lastDecision.id);
+          position = layout.steps.indexOf(lastDecision) + 1;
+          draw();
+          canvas.focus({ preventScroll: true });
+        };
+        branchPanel.append(back);
+      }
+      branchPanel.hidden = !branchPanel.childElementCount;
+    }
+    el('.sequence-scroll').innerHTML = agreementSequence(
+      agreement,
+      layout.steps,
+      route.filter((i) => i <= displayedPosition),
+      displayedPosition,
+    );
     const keys =
       perspective === 'process'
         ? ['protocol']
@@ -656,11 +774,12 @@ export function mountAgreement(
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
     el('.details').innerHTML =
       `<p class="design-note">設計上の意図です。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
-    const newListKey = `${cachedKey}:${detailed}`;
+    const newListKey = `${cachedKey}:${detailed}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;
       rebuildingList = true;
       el('.step-list').innerHTML = `${layout.steps
+        .filter((_s, i) => route.includes(i + 1))
         .map(
           (s) =>
             `<li role="option" tabindex="-1" data-position="${layout.steps.indexOf(s) + 1}" value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><span class="step-indicator" aria-hidden="true">▶</span><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(s.description)} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${
@@ -770,8 +889,10 @@ export function mountAgreement(
     ];
     if (silent)
       requestAnimationFrame(() => {
-        if (!disposed && preview() === undefined)
+        if (!disposed && preview() === undefined) {
           el('.caption').setAttribute('aria-live', 'polite');
+          el('.branch-panel').setAttribute('aria-live', 'polite');
+        }
       });
     if (pendingFacts.length)
       el('.details').insertAdjacentHTML(
@@ -781,17 +902,31 @@ export function mountAgreement(
   }
   function go(delta: number): void {
     resetPreview();
+    if (delta > 0 && (waiting() || terminal())) {
+      stop();
+      draw();
+      return;
+    }
+    const route = path();
     const adjacent = adjacentChapter(delta > 0 ? 1 : -1);
     if (
-      ((delta > 0 && position >= map().steps.length) || (delta < 0 && position === 0)) &&
+      ((delta > 0 && position === (route.at(-1) ?? 0)) || (delta < 0 && position === 0)) &&
       adjacent !== undefined
     ) {
-      chapterIndex = adjacent;
+      changeContext(adjacent);
       select.value = String(chapterIndex);
       resetCamera();
-      position = delta > 0 ? 1 : map().steps.length;
-    } else position = Math.max(0, Math.min(map().steps.length, position + delta));
-    if (position === map().steps.length && adjacentChapter(1) === undefined) stop();
+      position = delta > 0 ? (path()[0] ?? 0) : (path().at(-1) ?? 0);
+    } else {
+      const index = route.indexOf(position);
+      position = delta > 0 ? (route[index + 1] ?? position) : (route[index - 1] ?? 0);
+    }
+    if (
+      waiting() ||
+      terminal() ||
+      (position === (path().at(-1) ?? 0) && adjacentChapter(1) === undefined)
+    )
+      stop();
     draw();
   }
   el<HTMLButtonElement>('#previous').onclick = () => {
@@ -809,17 +944,21 @@ export function mountAgreement(
       return;
     }
     resetPreview();
-    if (position === map().steps.length && adjacentChapter(1) === undefined) {
+    if (waiting() || terminal()) return;
+    if (position === (path().at(-1) ?? 0) && adjacentChapter(1) === undefined) {
       const first = chapters.findIndex(
         ({ flow, chapter }) =>
           flow === chapters[chapterIndex]?.flow &&
           chapter.steps.some((s) => s.perspective === perspective),
       );
       if (first >= 0) {
-        chapterIndex = first;
+        changeContext(first);
         select.value = String(first);
       }
       position = 0;
+      for (const [index, item] of chapters.entries())
+        if (item.flow === chapters[chapterIndex]?.flow) delete choicesByContext[contextKey(index)];
+      choices = {};
     }
     free = false;
     resetCamera();
@@ -830,7 +969,7 @@ export function mountAgreement(
   select.onchange = () => {
     stop();
     resetPreview();
-    chapterIndex = Number(select.value);
+    changeContext(Number(select.value));
     position = 0;
     resetCamera();
     draw();
@@ -896,6 +1035,7 @@ export function mountAgreement(
       stop();
       resetPreview();
       position = next;
+      if (waiting() || terminal()) stop();
       draw();
     }
   };
@@ -907,12 +1047,21 @@ export function mountAgreement(
     } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       const index = rowPosition(e.target) ?? 1;
+      const route = path();
       const next =
         e.key === 'Home'
-          ? 1
+          ? route[0]
           : e.key === 'End'
-            ? map().steps.length
-            : Math.max(1, Math.min(map().steps.length, index + (e.key === 'ArrowDown' ? 1 : -1)));
+            ? route.at(-1)
+            : route[
+                Math.max(
+                  0,
+                  Math.min(
+                    route.length - 1,
+                    route.indexOf(index) + (e.key === 'ArrowDown' ? 1 : -1),
+                  ),
+                )
+              ];
       list
         .querySelector<HTMLElement>(`[data-position="${next}"]`)
         ?.focus({ preventScroll: window.innerWidth >= 1240 });
@@ -929,6 +1078,7 @@ export function mountAgreement(
   };
   document.addEventListener('visibilitychange', visibilityChange);
   const keydown = (event: KeyboardEvent): void => {
+    if (event.target instanceof Element && event.target.closest('.sequence-scroll')) return;
     if (event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey || event.metaKey)
       return;
     if (free && event.target === canvas && ['+', '-', '0'].includes(event.key)) {
@@ -1011,6 +1161,7 @@ export function mountAgreement(
   };
   window.addEventListener('resize', resize);
   position = Math.max(0, Math.min(position, map().steps.length));
+  if (!path().includes(position)) position = 0;
   draw();
   const dispose = () => {
     disposed = true;
@@ -1023,14 +1174,19 @@ export function mountAgreement(
     root.replaceChildren();
   };
   return Object.assign(dispose, {
-    getState: (): AgreementViewState => ({
-      chapterIndex,
-      perspective,
-      detailed,
-      build,
-      free,
-      position,
-      camera: { ...camera },
-    }),
+    getState: (): AgreementViewState => {
+      saveChoices();
+      return {
+        chapterIndex,
+        perspective,
+        detailed,
+        build,
+        free,
+        position,
+        choices: { ...choices },
+        choicesByContext: structuredClone(choicesByContext),
+        camera: { ...camera },
+      };
+    },
   });
 }
