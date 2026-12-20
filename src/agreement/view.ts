@@ -83,10 +83,12 @@ export function mountAgreement(
   let build = initial?.build ?? false;
   let free = options.allowFree !== false && (initial?.free ?? false);
   let position = initial?.position ?? 0;
-  let choices: Record<string, string> = { ...initial?.choices };
   const choicesByContext = structuredClone(initial?.choicesByContext ?? {});
   const contextKey = (index = chapterIndex, view = perspective) =>
     JSON.stringify([chapters[index]?.chapter.id, view]);
+  let choices: Record<string, string> = {
+    ...(choicesByContext[contextKey()] ?? (initial?.choicesByContext ? {} : initial?.choices)),
+  };
   const saveChoices = () => {
     choicesByContext[contextKey()] = { ...choices };
   };
@@ -257,6 +259,7 @@ export function mountAgreement(
     const layout = map();
     const route = path();
     const routePositions = new Set(route);
+    const restrictBuild = build && layout.steps.some((step) => !!step.decision);
     canvas.style.setProperty(
       '--map-height',
       `${(layout.height * canvas.clientWidth) / layout.width}px`,
@@ -370,6 +373,12 @@ export function mountAgreement(
       el('#play').textContent = '再生';
       el('#play').setAttribute('aria-pressed', 'false');
       el('.details').textContent = '';
+      el('.branch-panel').replaceChildren();
+      el('.branch-panel').hidden = true;
+      el('.branch-panel').setAttribute('aria-live', 'off');
+      el('.sequence-scroll').replaceChildren();
+      delete svg.dataset.branchLegend;
+      branchKey = '';
       position = 0;
       resetPreview();
       listKey = '';
@@ -388,10 +397,11 @@ export function mountAgreement(
       .map(({ s, indexes }) => {
         const i = indexes[0];
         const line = routeAgreement(layout, s, i);
-        const shownIndexes = build
+        const shownIndexes = restrictBuild
           ? indexes.filter((j) => routePositions.has(j + 1) && j < displayedPosition)
           : indexes;
-        const hidden = build && !shownIndexes.length;
+        const hidden =
+          build && !indexes.some((j) => routePositions.has(j + 1) && j < displayedPosition);
         const active = shownIndexes.includes(displayedPosition - 1);
         const status = (
           active
@@ -478,11 +488,12 @@ export function mountAgreement(
     const requests: Parameters<typeof agreementAnnotations>[1] = [];
     if (detailed) {
       for (const { s, indexes } of bundles.values()) {
-        const shownIndexes = build
+        const shownIndexes = restrictBuild
           ? indexes.filter((j) => routePositions.has(j + 1) && j < displayedPosition)
           : indexes;
         const current = shownIndexes.includes(displayedPosition - 1);
-        if (!shownIndexes.length) continue;
+        if (build && !indexes.some((j) => routePositions.has(j + 1) && j < displayedPosition))
+          continue;
         if ((crowded || step) && !current) continue;
         const actualFacts = current
           ? step.facts
@@ -979,8 +990,10 @@ export function mountAgreement(
     ];
     if (silent)
       requestAnimationFrame(() => {
-        if (!disposed && preview() === undefined)
+        if (!disposed && preview() === undefined) {
           el('.caption').setAttribute('aria-live', 'polite');
+          el('.branch-panel').setAttribute('aria-live', 'polite');
+        }
       });
     if (pendingFacts.length)
       el('.details').insertAdjacentHTML(
