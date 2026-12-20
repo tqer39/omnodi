@@ -16,6 +16,7 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   const rows = page.locator('.step-list li');
   await expect(rows).toHaveCount(5);
   await rows.nth(2).hover();
+  await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'persist');
   await expect(progress(page)).toHaveText('0 / 5');
   await expect(rows.nth(2)).toHaveClass(/preview/);
   await expect(rows.nth(2)).not.toHaveAttribute('aria-current', 'step');
@@ -36,6 +37,7 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   await expect(progress(page)).toHaveText('0 / 5');
   await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'polite');
   await rows.nth(3).focus();
+  await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'receipt');
   await expect(progress(page)).toHaveText('0 / 5');
   await page.keyboard.press('Enter');
   await page.locator('.canvas').focus();
@@ -68,6 +70,7 @@ for (const method of ['hover', 'focus'] as const)
     await expect(progress(page)).toHaveText('1 / 5');
     await page.clock.runFor(1000);
     await page.locator('.step-list li').nth(3)[method]();
+    await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'receipt');
     await expect(progress(page)).toHaveText('1 / 5');
     await expect(page.locator('.preview-layer')).toHaveCount(1);
     await page.clock.runFor(5000);
@@ -578,11 +581,13 @@ test('フォーカスが一覧を離れてもマウスが残る間は再生を�
   await rows.nth(3).hover();
   // ポインターを同じ行に残す条件なので、明示フォーカスではページを動かさない。
   await rows.nth(1).evaluate((row) => (row as HTMLElement).focus({ preventScroll: true }));
+  await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'accept');
   await expect(progress(page)).toHaveText('1 / 5');
   await page
     .locator('.canvas')
     .evaluate((canvas) => (canvas as HTMLElement).focus({ preventScroll: true }));
   await page.clock.runFor(5000);
+  await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'receipt');
   await expect(progress(page)).toHaveText('1 / 5');
   await page.locator('h1').hover();
   await expect(progress(page)).toHaveText('1 / 5');
@@ -650,6 +655,10 @@ for (const width of [1280, 375])
         await page.keyboard.press('ArrowDown');
         const rows = page.locator('.step-list li');
         await expect(rows.nth(2)).toBeFocused();
+        await expect(page.locator('.preview-layer')).toHaveAttribute(
+          'data-preview-step',
+          'persist',
+        );
         await expect(progress(page)).toHaveText(`${saved} / 5`);
         await expect(rows.nth(saved - 1)).toHaveAttribute('aria-selected', 'true');
         await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'off');
@@ -746,6 +755,7 @@ for (const label of ['くわしく', 'ネットワーク'])
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await expect(progress(page)).toHaveText('1 / 5');
+    await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'persist');
     await page.clock.runFor(5000);
     await expect(progress(page)).toHaveText('1 / 5');
     const target = page.getByRole('button', { name: label, exact: true });

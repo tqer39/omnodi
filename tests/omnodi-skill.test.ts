@@ -20,6 +20,33 @@ const metadataFrom = (source: string) => {
 };
 const examples = extractExamples(reference);
 
+test('新規作成向けの配布例は読み手別の両文を持ち、旧例は従来どおり開ける', () => {
+  for (const source of [
+    examples[0],
+    examples[0].replace('        step connect', `${examples[1]}        step connect`),
+    extractExamples(readFileSync(`${root}/references/branch.md`, 'utf8'))[0],
+    readFileSync('examples/agreement-audience.infra', 'utf8'),
+  ]) {
+    const parsed = parseDSL(source);
+    assert.deepEqual(parsed.diagnostics, []);
+    for (const step of parsed.diagram!.agreement!.flows.flatMap((flow) =>
+      flow.chapters.flatMap((chapter) => chapter.steps),
+    )) {
+      assert.ok(step.description.trim() && step.simpleDescription?.trim());
+      assert.notEqual(step.description, step.simpleDescription);
+    }
+  }
+  for (const file of ['examples/agreement-order.infra', 'examples/agreement-branch.infra']) {
+    const parsed = parseDSL(readFileSync(file, 'utf8'));
+    assert.deepEqual(parsed.diagnostics, []);
+    assert(
+      parsed.diagram!.agreement!.flows[0].chapters[0].steps.some(
+        (step) => step.simpleDescription === undefined,
+      ),
+    );
+  }
+});
+
 test('同梱スキルを仕様のメタデータで発見し、必要な参照を読み込める', () => {
   const discovered = readdirSync('skills', { withFileTypes: true })
     .filter((entry) => entry.isDirectory())

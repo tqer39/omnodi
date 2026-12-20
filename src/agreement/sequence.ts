@@ -20,6 +20,15 @@ export function agreementSequence(
     route = [...new Set([...route, previewPosition])].sort((a, b) => a - b);
   if (!route.length) return '<p>再生すると、選んだ経路のやり取りがここに並びます。</p>';
   const participants = [...new Set(steps.flatMap((s) => [s.source, s.target]))];
+  const name = (id: string) =>
+    agreement.components.find((component) => component.id === id)?.label ?? id;
+  const used = [...new Set(route.flatMap((at) => [steps[at - 1].source, steps[at - 1].target]))];
+  const description = `選んだ経路のシーケンス図。やり取りする相手：${used.map(name).join('、')}。${route
+    .map((at, index) => {
+      const step = steps[at - 1];
+      return `${index + 1}番目、${name(step.source)}から${name(step.target)}へ「${step.action}」。${step.intent === 'block' ? '止める設計で、宛先への到達を示しません。' : ''}${tentative(step.facts) ? '仮の情報があります。' : ''}${at === position ? '現在の処理です。' : ''}${at === previewPosition ? (played.has(at) ? '一覧で確認中です。' : '未再生の手順を一覧で確認中です。') : ''}`;
+    })
+    .join(' ')}`;
   const width = Math.max(360, participants.length * 160);
   const x = (id: string) => 80 + participants.indexOf(id) * 160;
   const nameLines = participants.map((id) =>
@@ -73,5 +82,5 @@ export function agreementSequence(
       return `<g class="${['sequence-message', at === position ? 'active' : '', provisional ? 'tentative' : '', at === previewPosition ? 'preview' : '', blocked ? 'sequence-blocked' : ''].filter(Boolean).join(' ')}" data-step="${escape(step.id)}" ${!played.has(at) ? 'data-preview-only="true"' : ''} data-source="${escape(step.source)}" data-target="${escape(step.target)}" ${at === position ? 'aria-current="step"' : ''}><title>${escape(`${step.source} → ${step.target}：${step.action}${blocked ? '。止める設計で、宛先への到達を示しません。' : ''}`)}</title><text x="${(a + b) / 2}" y="${top}" text-anchor="middle">${lines.map((line, j) => `<tspan x="${(a + b) / 2}" dy="${j ? 17 : 0}">${escape(line)}</tspan>`).join('')}</text><path class="sequence-line" d="${d}" ${blocked ? '' : 'marker-end="url(#sequence-arrow)"'}/>${stop}${at === previewPosition ? `<path class="sequence-preview-line" d="${d}" ${blocked ? '' : 'marker-end="url(#sequence-preview-arrow)"'}/>` : ''}</g>`;
     })
     .join('');
-  return `<div class="sequence-heading" aria-hidden="true" style="width:${width}px;height:${header}px"><svg viewBox="0 0 ${width} ${header}">${participants.map((id, index) => `<g>${label(id, index)}</g>`).join('')}</svg></div><svg class="sequence" role="img" aria-label="選んだ経路のシーケンス図。横はやり取りする人や窓口、上から下へやり取りの順に読みます" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px;margin-top:-${header}px"><defs><marker id="sequence-preview-arrow" class="preview-marker" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;
+  return `<div class="sequence-heading" aria-hidden="true" style="width:${width}px;height:${header}px"><svg viewBox="0 0 ${width} ${header}">${participants.map((id, index) => `<g>${label(id, index)}</g>`).join('')}</svg></div><svg class="sequence" role="img" aria-label="${escape(description)}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px;margin-top:-${header}px"><defs><marker id="sequence-preview-arrow" class="preview-marker" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;
 }

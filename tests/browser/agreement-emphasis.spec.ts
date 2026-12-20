@@ -11,6 +11,7 @@ test('共有線の別手順の番号・遮断の停止・未再生の仮部品�
   page,
 }) => {
   await page.setViewportSize({ width: 400, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const source = `diagram "架空の受付の保護" {
     agreement {
       component visitor "利用者" role="外部の人"
@@ -37,6 +38,7 @@ test('共有線の別手順の番号・遮断の停止・未再生の仮部品�
   await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'write');
   await expect(page.locator('#preview-status')).toContainText('手順 2');
   await expect(page.locator('.preview-stop')).toHaveCount(1);
+  await expect(page.locator('.flow-dot')).toHaveCount(0);
   await expect(page.locator('.preview-layer [marker-end]')).toHaveCount(0);
   await expect(page.locator('.sequence-message.preview [marker-end]')).toHaveCount(0);
   await page.mouse.move(0, 0);
@@ -187,6 +189,7 @@ for (const surface of ['本体', '共有 HTML'])
           await page.locator('#previous').click();
           await current('check');
           const choices = await page.locator('.branch-panel').textContent();
+          const committedViewBox = await page.locator('.sequence').getAttribute('viewBox');
           await row(4).hover();
           await expect(
             page.locator('.preview-only-node[data-preview-component="archive"]'),
@@ -207,11 +210,14 @@ for (const surface of ['本体', '共有 HTML'])
             );
             expect(svg).not.toContain('preview-layer');
           }
+          await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+          expect(await page.locator('.sequence').getAttribute('viewBox')).toBe(committedViewBox);
           await page.emulateMedia({ media: 'print' });
           await expect(page.locator('.preview-layer')).toBeHidden();
           await expect(page.locator('.sequence-message[data-preview-only]')).toBeHidden();
           await expect(page.locator('.reader-help')).toBeHidden();
           await page.emulateMedia({ media: 'screen' });
+          await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
           await clear();
           await expect(page.locator('.preview-only-node')).toHaveCount(0);
           expect(await page.locator('.branch-panel').textContent()).toBe(choices);

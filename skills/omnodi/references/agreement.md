@@ -7,16 +7,16 @@
 diagram "架空の受付サービス" {
   agreement {
     component user "利用者" role="利用者"
-    component api "受付 API" role="API" {
+    component api "受付" role="依頼を受ける窓口" {
       fact zone state=tentative value="アプリ区画"
       fact cidr state=undecided
     }
     component store "受付記録" role="保存先"
     flow request "依頼を受け付ける" {
       chapter receive "受付" components=[user, api, store] {
-        step submit user -> api perspective=process action="依頼する" description="利用者から受付へ依頼を送信し、受付が内容を確認する設計で、通信方式と失敗時の応答は未定です。" simpleDescription="利用者が受付に依頼します。" intent=allow
-        step save api -> store perspective=process action="記録する" description="受付から保管先へ依頼内容を書き込む設計で、保存方式・確認方法・失敗時の応答は未定です。" simpleDescription="受付が受付内容を保存します。" intent=allow
-        step connect api -> store perspective=network action="保存先へ接続する" description="受付から保管先へ接続する設計で、通信方式・ポート・接続を確かめる方法・接続できない場合の応答は未定です。" simpleDescription="受付から保存先へ接続する設計です。" intent=allow {
+        step submit user -> api perspective=process action="依頼する" description="利用者から受付へ依頼を送る設計で、通信方式・受信を確認する方法・失敗時の応答は未定です。" simpleDescription="利用者が受付に依頼します。" intent=allow
+        step save api -> store perspective=process action="記録する" description="受付から受付記録へ依頼内容を書き込む設計で、保存方式・確認方法・失敗時の応答は未定です。" simpleDescription="受付が受付内容を保存します。" intent=allow
+        step connect api -> store perspective=network action="保存先へ接続する" description="受付から受付記録へ接続する設計で、通信方式・ポート・接続を確かめる方法・接続できない場合の応答は未定です。" simpleDescription="受付から受付記録へ接続する設計です。" intent=allow {
           fact protocol state=undecided
           fact port state=undecided
           fact permission state=tentative value="許可が必要（仮）"
@@ -24,7 +24,7 @@ diagram "架空の受付サービス" {
         step identify user -> api perspective=authentication action="本人を確認する" description="利用者と受付の間で本人確認を行う設計で、確認方式と失敗時の応答は未定です。" simpleDescription="受付が利用者の本人確認を行う設計です。" intent=allow {
           fact authMethod state=undecided
         }
-        step deny user -> store perspective=security action="直接接続を止める" description="利用者から保管先への直接接続を止める設計で、遮断方式と遮断の確認方法、利用者へ返す応答は未定です。" simpleDescription="利用者から保存先への直接接続を止める設計です。" intent=block
+        step deny user -> store perspective=security action="直接接続を止める" description="利用者から受付記録への直接接続を止める設計で、遮断方式と遮断の確認方法、利用者へ返す応答は未定です。" simpleDescription="利用者から保存先への直接接続を止める設計です。" intent=block
       }
     }
   }
@@ -58,7 +58,7 @@ diagram "架空の受付サービス" {
 既存の図を修正するときは、`description` を残して `simpleDescription` を足せる。新しい図では初めから両方を書く。
 
 ```text
-step save api -> store perspective=process action="記録する" description="受付から保管先へ依頼内容を書き込む設計で、保存方式・確認方法・失敗時の応答は未定です。" simpleDescription="受付が依頼の内容を保管し、あとで確認できるようにします。" intent=allow
+step save api -> store perspective=process action="記録する" description="受付から受付記録へ依頼内容を書き込む設計で、保存方式・確認方法・失敗時の応答は未定です。" simpleDescription="受付が依頼の内容を保管し、あとで確認できるようにします。" intent=allow
 ```
 
 「やさしく」は `simpleDescription`、「くわしく」は `description` を表示する。`simpleDescription` を書かない既存ファイルは両方で従来の文を使う。空の文は指定できない。自動の言い換えは行わない。この属性も分岐と同様にリリース前の機能なので、対応する checkout でビルドした CLI を使う。旧 CLI は未知の属性として拒否する。

@@ -31,3 +31,38 @@ export function rewindAgreementChoices(
       .map((step) => [step.id, choices[step.id]]),
   );
 }
+
+/** 検証済みのステップで、全結果が終了した判定を親の経路へまとめる。 */
+export function unreachableAgreementSteps(steps: AgreementStep[]): AgreementStep[] {
+  const decisions = new Map<string, AgreementStep>();
+  const closed = new Map<string, Set<string>>();
+  const unreachable = new Set<string>();
+  let ended = false;
+  const unavailable = (step: AgreementStep): boolean => {
+    if (ended) return true;
+    for (let owner = step; owner.branch; owner = decisions.get(owner.branch)!) {
+      if (unreachable.has(owner.branch) || closed.get(owner.branch)?.has(owner.outcome!))
+        return true;
+    }
+    return false;
+  };
+  for (const step of steps) {
+    if (unavailable(step)) {
+      unreachable.add(step.id);
+      continue;
+    }
+    if (step.decision) decisions.set(step.id, step);
+    if (!step.terminal) continue;
+    let owner = step;
+    while (owner.branch) {
+      const decision = decisions.get(owner.branch)!;
+      const results = closed.get(decision.id) ?? new Set<string>();
+      results.add(owner.outcome!);
+      closed.set(decision.id, results);
+      if (results.size !== decision.outcomes!.length) break;
+      owner = decision;
+    }
+    if (!owner.branch) ended = true;
+  }
+  return steps.filter((step) => unreachable.has(step.id));
+}

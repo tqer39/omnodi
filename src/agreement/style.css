@@ -7,7 +7,7 @@
   --line: #93a4b8;
   --accent: #1556ad;
   --danger: #ad263e;
-  --preview: #9a4b00;
+  --preview: #006c61;
 }
 @media print {
   .toolbar,
@@ -356,7 +356,7 @@ nav button {
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --preview: #ffbf69;
+    --preview: #64e6d0;
     --paper: #142236;
     --surface: #1c2e45;
     --ink: #e3edf9;
