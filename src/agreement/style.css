@@ -546,6 +546,9 @@ nav button {
   max-width: 100%;
 }
 @media (max-width: 1239px) {
+  .step-panel {
+    max-height: none !important;
+  }
   .sequence-scroll {
     max-height: calc(55vh - 16px);
   }
@@ -663,4 +666,14 @@ nav button {
   html {
     scrollbar-gutter: stable;
   }
+}
+
+.preview-provisional {
+  fill: var(--preview);
+  stroke: var(--paper);
+  stroke-width: 4px;
+  paint-order: stroke;
+  text-anchor: middle;
+  font-size: 12px;
+  font-weight: 700;
 }

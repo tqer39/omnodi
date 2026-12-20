@@ -741,6 +741,14 @@ export function mountAgreement(
             frame.setAttribute(key, String(value));
           layer.append(frame);
         }
+        if (tentative(previewStep.facts)) {
+          const status = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          status.setAttribute('class', 'preview-provisional');
+          status.setAttribute('x', String(line.x));
+          status.setAttribute('y', String(line.y + 27));
+          status.textContent = '確認中：仮';
+          layer.append(status);
+        }
         // 確定中の図を変えず、重なる線と部品の確認表示だけを最後に描く。
         svg.querySelector('.world')!.append(layer);
       }
@@ -1310,7 +1318,13 @@ export function mountAgreement(
   reduced.addEventListener('change', motionChange);
   const resize = (): void => {
     resetCamera();
+    el('.step-panel').style.maxHeight = '';
+    followedKey = '';
+    followedSequenceKey = '';
     draw();
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.matches('.step-list li:focus-visible'))
+      revealRow(focused);
   };
   window.addEventListener('resize', resize);
   const beforePrint = () => {
