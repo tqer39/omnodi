@@ -94,7 +94,7 @@ ID は従来と同じ形式で、合意用データ全体で一意です。情�
 
 「やさしく」は非エンジニア向けの `simpleDescription`、「くわしく」はエンジニア向けの `description` です。新しい図を公式スキルで作る場合は両方を書きます。非エンジニア向けには誰が何をして何が起きるか、エンジニア向けには通信相手・方式・確かめる内容・失敗時の応答を書き、不明な項目は未定とします。既存の `description` だけの図は今までどおり両方で同じ文を表示します。
 
-合意用の `step` に任意の `simpleDescription="平易な説明"` を指定できます。「やさしく」ではこの文を、「くわしく」では必須の `description` を表示します。省略時は両方で従来どおり `description` を使います。指定する文は空にできません。説明欄・処理の一覧・地図の読み上げに同じ選択を適用します。
+合意用の `step` に任意の `simpleDescription="平易な説明"` を指定できます。「やさしく」ではこの文を、「くわしく」では必須の `description` を表示します。`simpleDescription` の省略時は両方で従来どおり `description` を使います。`description` は常に必須で、省略・空文字は検証エラーです。`simpleDescription` も指定する場合は空にできません。説明欄・処理の一覧・地図の読み上げに同じ選択を適用します。
 
 ```text
 step save desk -> archive perspective=process action="資料を保管する" description="受付が保存先への書き込みを要求します。" simpleDescription="受付が資料を保管先へ送り、あとで取り出せるようにします。" intent=allow
