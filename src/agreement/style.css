@@ -21,6 +21,7 @@
   }
   .sequence-scroll {
     height: auto !important;
+    max-height: none !important;
     overflow: visible !important;
   }
   .playback-panel,
@@ -38,6 +39,9 @@
     display: none !important;
   }
   .reader-help {
+    display: none !important;
+  }
+  .perspective-help {
     display: none !important;
   }
 }
@@ -540,6 +544,11 @@ nav button {
   height: 260px;
   overflow: auto;
   max-width: 100%;
+}
+@media (max-width: 1239px) {
+  .sequence-scroll {
+    max-height: calc(55vh - 16px);
+  }
 }
 .sequence-panel .sequence {
   display: block;

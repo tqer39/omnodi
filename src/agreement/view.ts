@@ -118,7 +118,7 @@ export function mountAgreement(
       <p class="perspective-help" id="perspective-help">薄い文字の観点は、この章に手順がないため選べません。</p>
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
       <p class="emphasis-key"><span class="current-key">太線：現在の手順</span><span class="preview-key" id="preview-status">点線：一覧で確認中（手順 —）</span></p>
-      <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向けの説明です。</p>
+      <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け。説明が1つなら共通表示。</p>
       <div class="diagram-layout"><div class="diagram-main"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
       <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><ol class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
       <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button></nav></footer>
@@ -772,9 +772,11 @@ export function mountAgreement(
       .reverse()
       .find((s) => !!s.decision);
     const newBranchKey = `${cachedKey}:${position}:${JSON.stringify(choices)}`;
+    const branchChanged = branchKey !== newBranchKey;
     // 一覧からボタンへフォーカスが移る途中でも、押下中のボタンを置き換えない。
-    if (branchKey !== newBranchKey) {
+    if (branchChanged) {
       branchKey = newBranchKey;
+      el('.playback-panel').scrollTop = 0;
       branchPanel.replaceChildren();
       if (decisionStep?.decision) {
         const condition = document.createElement('p');
@@ -985,6 +987,13 @@ export function mountAgreement(
         'beforeend',
         `<section aria-label="仮の情報"><p>仮の情報 ${pendingFacts.length} 件</p><ul class="pending-facts">${pendingFacts.map(({ owner, fact }) => `<li class="fact tentative">${escape(owner)}：${escape(factLabel(fact.key))} — ${escape(agreementFactDetail(fact))}</li>`).join('')}</ul></section>`,
       );
+    if (branchChanged && waiting()) {
+      const panel = el('.playback-panel');
+      panel.scrollTop += Math.max(
+        0,
+        branchPanel.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom,
+      );
+    }
   }
   function go(delta: number): void {
     resetPreview();
@@ -1075,7 +1084,9 @@ export function mountAgreement(
       const bounds = row.getBoundingClientRect();
       const bottom =
         Math.min(window.innerHeight, el('.playback-panel').getBoundingClientRect().top) - 8;
-      if (bounds.bottom > bottom) window.scrollBy(0, bounds.bottom - bottom);
+      if (bounds.height > bottom - 8) {
+        if (bounds.top < 8 || bounds.top >= bottom) window.scrollBy(0, bounds.top - 8);
+      } else if (bounds.bottom > bottom) window.scrollBy(0, bounds.bottom - bottom);
       else if (bounds.top < 8) window.scrollBy(0, bounds.top - 8);
       return;
     }
@@ -1085,6 +1096,13 @@ export function mountAgreement(
     if (a.top < b.top + 8 || a.height > b.height - 16) panel.scrollTop += a.top - b.top - 8;
     else if (a.bottom > b.bottom - 8) panel.scrollTop += a.bottom - b.bottom + 8;
   }
+  el('.sequence-scroll').onfocus = (event) => {
+    const target = event.currentTarget as HTMLElement;
+    if (window.innerWidth < 1240 && target.matches(':focus-visible'))
+      requestAnimationFrame(() => {
+        if (!disposed && document.activeElement === target) revealRow(target);
+      });
+  };
 
   const rowPosition = (target: EventTarget | null): number | undefined => {
     const row = target instanceof Element ? target.closest<HTMLElement>('.step-list li') : null;
@@ -1121,7 +1139,14 @@ export function mountAgreement(
     focusFirst = true;
     focusIndex = rowPosition(e.target);
     if (before !== preview()) previewChanged();
-    if (e.target instanceof HTMLElement && window.innerWidth >= 1240) revealRow(e.target);
+    if (e.target instanceof HTMLElement) {
+      const target = e.target;
+      if (window.innerWidth >= 1240) revealRow(target);
+      else if (target.matches(':focus-visible'))
+        requestAnimationFrame(() => {
+          if (!disposed && document.activeElement === target) revealRow(target);
+        });
+    }
   });
   list.addEventListener('focusout', (e) => {
     if (rebuildingList) return;

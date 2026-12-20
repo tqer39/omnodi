@@ -11,6 +11,53 @@ const base = `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`;
 const simple = '利用者が受付へ資料を送り、受付が受け取ります。';
 const detailed = '利用者が受付 API に資料を送信します。';
 
+test('低い画面でもTabで入るシーケンスと一覧、判定の選択肢を操作部の裏に隠さない', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 600, height: 400 });
+  await page.goto(`${base}/flow-editor.html`);
+  await page.locator('#open').setInputFiles('examples/agreement-audience.infra');
+  await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+  await page.locator('#next').click();
+  await page.locator('.canvas').focus();
+  const shown = async (selector: string) => {
+    const bounds = await page.locator(selector).evaluate(async (target) => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      return {
+        top: target.getBoundingClientRect().top,
+        bottom: target.getBoundingClientRect().bottom,
+        controls: document.querySelector('.playback-panel')!.getBoundingClientRect().top,
+      };
+    });
+    expect(bounds.top).toBeGreaterThanOrEqual(0);
+    expect(bounds.bottom).toBeLessThanOrEqual(bounds.controls);
+  };
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.sequence-scroll')).toBeFocused();
+  await shown('.sequence-scroll');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.step-list li').first()).toBeFocused();
+  await shown('.step-list li:first-child');
+  await page.locator('#open').setInputFiles('examples/agreement-branch.infra');
+  await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+  await page.locator('#next').click();
+  await page.locator('#next').click();
+  const choices = await page.locator('.branch-panel').evaluate((panel) => {
+    const shell = panel.closest('.playback-panel')!.getBoundingClientRect();
+    const buttons = [...panel.querySelectorAll('button')].map((button) =>
+      button.getBoundingClientRect(),
+    );
+    return {
+      top: Math.min(...buttons.map((b) => b.top)),
+      bottom: Math.max(...buttons.map((b) => b.bottom)),
+      shellTop: shell.top,
+      shellBottom: shell.bottom,
+    };
+  });
+  expect(choices.top).toBeGreaterThanOrEqual(choices.shellTop);
+  expect(choices.bottom).toBeLessThanOrEqual(choices.shellBottom);
+});
+
 test('代替観点を SVG の再描画で保持し、共有 HTML の章移動でも復元する', async ({ page }) => {
   const source = `diagram "架空の受付" {
     agreement {
