@@ -300,7 +300,7 @@ test('くわしくの描き足しは白紙から始まり、表示済みの線�
   await expect(page.locator('.diagram-annotation')).toHaveCount(0);
 });
 
-test('保存位置からの明示移動と一覧の追従は図をスクロールさせない', async ({ page }) => {
+test('一覧の追従を保ち、固定再生では必要な分だけページを送る', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(offline);
   await page.locator('.canvas').focus();
@@ -317,7 +317,24 @@ test('保存位置からの明示移動と一覧の追従は図をスクロー�
   });
   expect(bounds.top).toBeGreaterThanOrEqual(bounds.panelTop);
   expect(bounds.bottom).toBeLessThanOrEqual(bounds.panelBottom);
-  expect(await page.evaluate(() => scrollY)).toBe(0);
+  const visible = await page.evaluate(() => {
+    const edge = document.querySelector('.edge.active')!;
+    const target = document
+      .querySelector(`.node[data-component="${edge.getAttribute('data-target')}"] rect`)!
+      .getBoundingClientRect();
+    return {
+      top: target.top,
+      bottom: target.bottom,
+      limit: Math.min(
+        innerHeight,
+        document.querySelector('.playback-panel')!.getBoundingClientRect().top,
+      ),
+      inner: document.querySelector('.canvas')!.scrollTop,
+    };
+  });
+  expect(visible.top).toBeGreaterThanOrEqual(0);
+  expect(visible.bottom).toBeLessThanOrEqual(visible.limit);
+  expect(visible.inner).toBe(0);
   await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
   expect(await page.locator('.step-panel').evaluate((n) => n.scrollTop)).toBe(0);
 });

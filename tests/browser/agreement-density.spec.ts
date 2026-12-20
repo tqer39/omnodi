@@ -59,14 +59,15 @@ test('固定再生は枠外の手順だけ追い、詳しさとマウスの確�
   );
   await page.locator('#perspectives [data-value=network]').click();
   const canvas = page.locator('.canvas');
-  const scroll = () => canvas.evaluate((c) => ({ left: c.scrollLeft, top: c.scrollTop }));
+  const scroll = () => page.evaluate(() => scrollY);
   await page.locator('#next').click();
   const firstShown = await scroll();
   await page.locator('#previous').click();
   await page.locator('#next').click();
   expect(await scroll()).toEqual(firstShown);
   await page.locator('.step-list li').nth(2).click();
-  expect((await scroll()).top).toBeGreaterThan(firstShown.top);
+  expect(await scroll()).toBeGreaterThan(firstShown);
+  await page.evaluate(() => scrollTo(0, 0));
   const shown = await scroll();
   await page.getByRole('button', { name: 'くわしく', exact: true }).click();
   expect(await scroll()).toEqual(shown);
@@ -79,7 +80,10 @@ test('固定再生は枠外の手順だけ追い、詳しさとマウスの確�
   await expect(page.locator('.world')).not.toHaveAttribute('transform', 'translate(0 0) scale(1)');
   await page.locator('#interaction [data-value=fixed]').click();
   await expect(page.locator('.world')).toHaveAttribute('transform', 'translate(0 0) scale(1)');
-  expect(await scroll()).toEqual({ left: 0, top: 0 });
+  expect(await canvas.evaluate((c) => ({ left: c.scrollLeft, top: c.scrollTop }))).toEqual({
+    left: 0,
+    top: 0,
+  });
 });
 
 for (const surface of ['本体', '共有 HTML'])
@@ -140,9 +144,15 @@ for (const surface of ['本体', '共有 HTML'])
                   ),
                   left: canvas.scrollLeft,
                   top: canvas.scrollTop,
+                  height: canvas.clientHeight,
+                  scrollHeight: canvas.scrollHeight,
+                  width: canvas.clientWidth,
+                  scrollWidth: canvas.scrollWidth,
                 };
               });
               expect(geometry.font).toBeGreaterThanOrEqual(14);
+              expect(geometry.scrollHeight).toBeLessThanOrEqual(geometry.height + 1);
+              expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width + 1);
               await page.locator('.canvas').hover();
               await page.mouse.wheel(0, 180);
               const after = await page

@@ -89,10 +89,18 @@ export function factText(fact?: AgreementFact): string {
 }
 export const tentative = (facts: AgreementFact[]): boolean =>
   facts.some((f) => f.state === 'tentative');
-const words = new Intl.Segmenter('ja', { granularity: 'word' });
-const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+const words =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('ja', { granularity: 'word' })
+    : undefined;
+const graphemes =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('ja', { granularity: 'grapheme' })
+    : undefined;
+const characters = (text: string): string[] =>
+  graphemes ? [...graphemes.segment(text)].map((s) => s.segment) : [...text];
 export function agreementTextLines(text: string, size: number): string[] {
-  const chars = [...graphemes.segment(text)].map((s) => s.segment);
+  const chars = characters(text);
   const lines: string[] = [];
   let line = '',
     width = 0;
@@ -108,7 +116,7 @@ export function agreementTextLines(text: string, size: number): string[] {
   }
   if (line) lines.push(line);
   // 末尾の一文字だけを残すより、直前の語を同じ行へ移して読む単位を保つ。
-  if (lines.length > 1 && [...graphemes.segment(lines.at(-1)!)].length === 1) {
+  if (words && lines.length > 1 && characters(lines.at(-1)!).length === 1) {
     const joined = lines.at(-2)! + lines.at(-1)!;
     const segments = [...words.segment(joined)];
     const last = segments.at(-1)!;
@@ -119,11 +127,28 @@ export function agreementTextLines(text: string, size: number): string[] {
   return lines;
 }
 function agreementTextWidth(text: string): number {
-  return [...graphemes.segment(text)].reduce(
-    (sum, { segment }) =>
-      sum + (/^[\x20-\x7e]$/.test(segment) && !/[MW@#%&]/.test(segment) ? 0.6 : 1),
+  return characters(text).reduce(
+    (sum, segment) => sum + (/^[\x20-\x7e]$/.test(segment) && !/[MW@#%&]/.test(segment) ? 0.6 : 1),
     0,
   );
+}
+export function agreementComponentLines(text: string, size: number): string[] {
+  if (!words) return agreementTextLines(text, size);
+  const lines: string[] = [];
+  let line = '';
+  for (const { segment } of words.segment(text)) {
+    if (agreementTextWidth(line + segment) <= size) {
+      line += segment;
+      continue;
+    }
+    if (line.trim()) lines.push(line.trimEnd());
+    // 一語自体が箱より長い場合だけ、従来の文字単位の折り返しを使う。
+    const chunks = agreementTextLines(segment.trimStart(), size);
+    lines.push(...chunks.slice(0, -1));
+    line = chunks.at(-1) ?? '';
+  }
+  if (line) lines.push(line.trimEnd());
+  return lines;
 }
 const agreementNumberLabelLimit = 13;
 /** 描画と経路探索が同じ文字幅を使い、和文の区切りやまとめた札も収める。 */
@@ -237,11 +262,9 @@ export function agreementHeading(
   const original = agreementTextLines(group.label, columns);
   if (original.length <= 2) return { text: group.label, lines: original, shortened: false };
   const suffix = `${group.undecided ? '未定' : ''}${group.tentative ? '（仮）' : ''}`;
-  const body = [
-    ...graphemes.segment(
-      group.label.endsWith(suffix) && suffix ? group.label.slice(0, -suffix.length) : group.label,
-    ),
-  ].map((s) => s.segment);
+  const body = characters(
+    group.label.endsWith(suffix) && suffix ? group.label.slice(0, -suffix.length) : group.label,
+  );
   let text: string, lines: string[];
   do {
     text = `${body.join('')}…${suffix}`;
@@ -519,8 +542,8 @@ function layoutAgreementSpacious(
   const entries = [...grouped.values()];
   const zoned = ['network', 'security'].includes(perspective);
   const width = Math.max(320, Math.min(1160, availableWidth));
-  // 名前は縮めず高さへ折り返し、160px の部品と 80px の通路が入る列数を選ぶ。
-  const capacity = Math.max(1, Math.min(4, Math.floor((width - 32) / 240)));
+  // 短い名前の幅を優先し、処理・認証では仮印の通路を削らず列を下段へ回す。
+  const capacity = Math.max(1, Math.min(4, Math.floor((width - 32) / (zoned ? 240 : 264))));
   const needed = entries.reduce(
     (sum, e) => sum + (zoned ? 1 : columnsFor(e.members, steps).length),
     0,
@@ -553,13 +576,13 @@ function layoutAgreementSpacious(
     else row.push(i);
   });
   const fontSize = 24;
-  const nodeWidth = Math.min(202, (width - 32) / capacity - 80);
+  const nodeWidth = Math.min(202, (width - 32) / capacity - (zoned ? 54 : 80));
   const heights = new Map(
     components.map((c) => [
       c.id,
       Math.max(
         76,
-        agreementTextLines(c.label, (nodeWidth - 16) / fontSize).length * (fontSize + 5) + 40,
+        agreementComponentLines(c.label, (nodeWidth - 16) / fontSize).length * (fontSize + 5) + 40,
       ),
     ]),
   );
@@ -764,7 +787,10 @@ function layoutAgreementColumns(
   flat.forEach(({ entry, members }, i) =>
     members.forEach((c) => {
       const font = nodeFonts.get(c.id)!;
-      const lines = agreementTextLines(c.label, Math.max(2, (nodeWidths[i] - 16) / font)).length;
+      const lines = agreementComponentLines(
+        c.label,
+        Math.max(2, (nodeWidths[i] - 16) / font),
+      ).length;
       // 折り返し後の二行名には、製品名も読める補助行の高さを残す。
       const minimum = folded.has(entry.meaning.id) ? 64 : reserveStacked ? 37 : shortRows ? 34 : 76;
       const base = Math.max(

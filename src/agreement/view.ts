@@ -15,6 +15,7 @@ import {
   trustLabel,
   agreementLineKey,
   agreementTextLines,
+  agreementComponentLines,
   agreementStepLabel,
   agreementStepBadgeWidth,
   agreementHeadingColumns,
@@ -44,11 +45,9 @@ const svgText = (
   size: number,
   className = '',
   fontSize?: number,
+  lines = wrap(text, size),
 ): string =>
-  `<text class="${className}" x="${x}" y="${y}" ${fontSize ? `style="font-size:${fontSize}px"` : ''}>${wrap(
-    text,
-    size,
-  )
+  `<text class="${className}" x="${x}" y="${y}" ${fontSize ? `style="font-size:${fontSize}px"` : ''}>${lines
     .map(
       (line, i) =>
         `<tspan x="${x}" dy="${i ? (fontSize ? fontSize + 5 : 19) : 0}">${escape(line)}</tspan>`,
@@ -136,7 +135,7 @@ export function mountAgreement(
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
       <p class="emphasis-key"><span class="current-key">太線：現在の手順</span><span class="preview-key" id="preview-status">点線：一覧で確認中（手順 —）</span></p>
       <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け。説明が1つなら共通表示。</p>
-      <div class="diagram-layout"><div class="diagram-main"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
+      <div class="diagram-layout"><div class="diagram-main"><p class="map-overflow-hint" hidden>図は横に続きます。横スクロールで続きを読めます。</p><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
       <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><div class="step-heading"><h3 aria-live="polite" aria-atomic="true">手順の説明</h3><button id="reading-width" aria-controls="agreement-steps">最大幅で読む</button></div><ol id="agreement-steps" class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
       <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button><button id="loop" aria-pressed="false" title="選んだ経路で、この章を繰り返します">ループ オフ</button></nav></footer>
       <section class="branch-panel" aria-label="判定と経路" aria-live="polite"></section></div>
@@ -252,7 +251,9 @@ export function mountAgreement(
         const value = button.dataset.value!;
         choose(value);
         draw();
-        group.querySelector<HTMLButtonElement>(`[data-value="${value}"]`)?.focus();
+        group
+          .querySelector<HTMLButtonElement>(`[data-value="${value}"]`)
+          ?.focus({ preventScroll: true });
       };
     });
   }
@@ -272,6 +273,7 @@ export function mountAgreement(
   function draw(silent = false): void {
     if (disposed) return;
     root.classList.toggle('wide-steps', wideSteps);
+    root.classList.toggle('free', free);
     const widthButton = el<HTMLButtonElement>('#reading-width');
     if (window.innerWidth < 1240 && document.activeElement === widthButton)
       el<HTMLElement>('.sequence-scroll').focus({ preventScroll: true });
@@ -293,17 +295,15 @@ export function mountAgreement(
     const route = path();
     const routePositions = new Set(route);
     const restrictBuild = build && layout.steps.some((step) => !!step.decision);
-    canvas.style.setProperty(
-      '--map-height',
-      `${(layout.height * canvas.clientWidth) / layout.width}px`,
-    );
-    // 注記・番号札・区画名・補助行も図内で 14px。高さで縮小せず、全ての文字を守る。
+    // 全体像を隠さず、固定表示では図の高さをそのままページへ展開する。
     const mapWidth = Math.ceil(Math.max(canvas.clientWidth, layout.width));
-    const fits =
-      mapWidth <= canvas.clientWidth &&
-      (layout.height * mapWidth) / layout.width <= canvas.clientHeight;
+    const mapHeight = Math.ceil((layout.height * mapWidth) / layout.width);
+    const horizontalOverflow = !free && mapWidth > canvas.clientWidth;
+    canvas.classList.toggle('horizontal-overflow', horizontalOverflow);
+    el('.map-overflow-hint').hidden = !horizontalOverflow;
+    canvas.style.setProperty('--map-height', `${mapHeight}px`);
     svg.style.width = `${mapWidth}px`;
-    svg.style.height = `${Math.ceil(Math.max(canvas.clientHeight, (layout.height * mapWidth) / layout.width))}px`;
+    svg.style.height = `${free ? Math.max(canvas.clientHeight, mapHeight) : mapHeight}px`;
     const step = layout.steps[displayedPosition - 1];
     const crowded =
       layout.nodes.length > 8 && layout.nodes.some((n) => n.height < 50 || n.width < 100);
@@ -667,7 +667,7 @@ export function mountAgreement(
         const c = n.component;
         const provisional = tentative(c.facts);
         const labelChars = Math.max(2, (n.width - 16) / n.fontSize);
-        const labelLines = wrap(c.label, labelChars);
+        const labelLines = agreementComponentLines(c.label, labelChars);
         const product = c.facts.find((f) => f.key === 'product');
         const subtitle = product
           ? product.state === 'undecided'
@@ -701,7 +701,7 @@ export function mountAgreement(
           n.y + n.height - 3,
           labelY + (labelLines.length - 1) * (n.fontSize + 5) + subGap,
         );
-        return `<g class="node ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${provisional ? `<text class="node-badge" x="${badge.x + badge.width / 2}" y="${badge.y + badge.height / 2}" dominant-baseline="central">仮</text>` : ''}</g>`;
+        return `<g class="node ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize, labelLines)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${provisional ? `<text class="node-badge" x="${badge.x + badge.width / 2}" y="${badge.y + badge.height / 2}" dominant-baseline="central">仮</text>` : ''}</g>`;
       })
       .join('');
     content += '</g>';
@@ -886,7 +886,6 @@ export function mountAgreement(
         svg.querySelector('.world')!.append(layer);
       }
     }
-    root.classList.toggle('free', free);
     el('h2').textContent = step
       ? `${displayedPosition}. ${layout.nodes.find((n) => n.component.id === step.source)?.component.label} → ${layout.nodes.find((n) => n.component.id === step.target)?.component.label}：${step.action}${tentative(step.facts) ? '（仮）' : ''}`
       : build
@@ -1181,16 +1180,10 @@ export function mountAgreement(
         );
     }
     const mapKey = `${cachedKey}:${displayedPosition}`;
-    if (
-      !free &&
-      step &&
-      followedMapKey !== mapKey &&
-      (!fits ||
-        canvas.getBoundingClientRect().bottom >
-          window.innerHeight - el('.playback-panel').getBoundingClientRect().height)
-    ) {
+    if (!free && step && followedMapKey !== mapKey) {
       const bundle = [...bundles.values()].find((b) => b.indexes.includes(displayedPosition - 1))!;
       const line = routeAgreement(layout, step, bundle.indexes[0]);
+      const target = layout.nodes.find((n) => n.component.id === step.target)!;
       const boxes = [
         ...layout.nodes.filter(
           (n) => n.component.id === step.source || n.component.id === step.target,
@@ -1199,69 +1192,42 @@ export function mountAgreement(
         ...line.points.map((p) => ({ ...p, width: 0, height: 0 })),
       ];
       const matrix = svg.getScreenCTM()!;
-      const ratio = matrix.a;
-      const frame = canvas.getBoundingClientRect();
-      const offsetX = matrix.e - frame.left + canvas.scrollLeft;
-      const offsetY = matrix.f - frame.top + canvas.scrollTop;
-      const left = Math.min(...boxes.map((b) => b.x)) * ratio + offsetX - 12;
-      const right = Math.max(...boxes.map((b) => b.x + b.width)) * ratio + offsetX + 12;
-      const top = Math.min(...boxes.map((b) => b.y)) * ratio + offsetY - 12;
-      const bottom = Math.max(...boxes.map((b) => b.y + b.height)) * ratio + offsetY + 12;
-      // 狭い画面で操作部が枠を覆うときは、まず枠を必要な分だけ画面内へ出す。
-      const panelHeight = el('.playback-panel').getBoundingClientRect().height;
-      const canvasTop = canvas.getBoundingClientRect().top;
-      if (window.innerWidth <= 700 && canvasTop > 12) {
-        const available = window.innerHeight - canvasTop - panelHeight;
-        const needed = Math.min(canvas.clientHeight, Math.max(0, bottom - canvas.scrollTop));
-        if (available < needed)
-          window.scrollBy({
-            top: Math.min(canvasTop - 12, needed - available),
-            behavior: 'instant',
-          });
+      const bounds = (
+        items: { x: number; y: number; width: number; height: number }[],
+        axis: 'x' | 'y',
+      ) => {
+        const size = axis === 'x' ? 'width' : 'height';
+        const offset = axis === 'x' ? matrix.e : matrix.f;
+        return [
+          Math.min(...items.map((b) => b[axis])) * matrix.a + offset,
+          Math.max(...items.map((b) => b[axis] + b[size])) * matrix.a + offset,
+        ];
+      };
+      const delta = (axis: 'x' | 'y', visibleStart: number, visibleEnd: number) => {
+        let [start, end] = bounds(boxes, axis);
+        if (end - start > visibleEnd - visibleStart) {
+          [start, end] = bounds(boxes.slice(0, step.source === step.target ? 2 : 3), axis);
+          if (end - start > visibleEnd - visibleStart)
+            [start, end] = bounds([target, line.badge], axis);
+          if (end - start > visibleEnd - visibleStart) [start, end] = bounds([target], axis);
+        }
+        return start < visibleStart
+          ? start - visibleStart
+          : end > visibleEnd
+            ? end - visibleEnd
+            : 0;
+      };
+      const panel = el('.playback-panel').getBoundingClientRect();
+      const bottom = Math.min(window.innerHeight, panel.top >= 0 ? panel.top : window.innerHeight);
+      const vertical = delta('y', 0, Math.max(80, bottom));
+      if (vertical)
+        window.scrollBy({ top: vertical, behavior: reduced.matches ? 'instant' : 'smooth' });
+      if (horizontalOverflow) {
+        const frame = canvas.getBoundingClientRect();
+        const horizontal = delta('x', frame.left, frame.right);
+        if (horizontal)
+          canvas.scrollBy({ left: horizontal, behavior: reduced.matches ? 'instant' : 'smooth' });
       }
-      const target = layout.nodes.find((n) => n.component.id === step.target)!;
-      const reveal = (
-        start: number,
-        end: number,
-        current: number,
-        size: number,
-        focus: number,
-        extent: number,
-      ) =>
-        start >= current && end <= current + size
-          ? current
-          : end - start > size
-            ? focus >= current && focus + extent <= current + size
-              ? current
-              : Math.max(0, focus + extent - size)
-            : start < current
-              ? start
-              : end - size;
-      canvas.scrollTo({
-        left: reveal(
-          left,
-          right,
-          canvas.scrollLeft,
-          canvas.clientWidth,
-          target.x * ratio + offsetX - 12,
-          target.width * ratio + 24,
-        ),
-        top: reveal(
-          top,
-          bottom,
-          canvas.scrollTop,
-          Math.max(
-            80,
-            Math.min(
-              canvas.clientHeight,
-              window.innerHeight - canvas.getBoundingClientRect().top - panelHeight,
-            ),
-          ),
-          target.y * ratio + offsetY - 12,
-          target.height * ratio + 24,
-        ),
-        behavior: reduced.matches ? 'instant' : 'smooth',
-      });
     }
     followedMapKey = mapKey;
   }
@@ -1362,6 +1328,7 @@ export function mountAgreement(
   el<HTMLButtonElement>('#reading-width').onclick = () => {
     wideSteps = !wideSteps;
     root.classList.toggle('wide-steps', wideSteps);
+    root.classList.toggle('free', free);
     el<HTMLElement>('.step-panel').style.maxHeight = '';
     followedKey = '';
     followedSequenceKey = '';

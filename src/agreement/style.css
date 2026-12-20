@@ -162,9 +162,17 @@ select:focus-visible,
   font-size: 14px;
 }
 .canvas {
-  height: clamp(310px, 61vh, 500px);
+  height: var(--map-height, 420px);
   overflow: hidden;
-  touch-action: none;
+  touch-action: pan-y;
+}
+.canvas.horizontal-overflow {
+  height: calc(var(--map-height, 420px) + 15px);
+  overflow-x: auto;
+}
+.map-overflow-hint {
+  margin: 0;
+  padding: 8px 16px;
 }
 svg {
   display: block;
@@ -366,6 +374,8 @@ nav button {
 }
 .free .canvas {
   cursor: grab;
+  height: clamp(310px, 61vh, 500px);
+  touch-action: none;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -397,14 +407,11 @@ nav button {
   .toolbar button {
     padding: 5px 8px;
   }
-  .canvas {
-    height: min(var(--map-height, 420px), 61vh);
-    touch-action: none;
-  }
   svg {
     min-width: 0;
   }
   .free .canvas {
+    height: min(var(--map-height, 420px), 61vh);
     touch-action: none;
   }
   footer {

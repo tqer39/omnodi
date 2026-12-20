@@ -163,3 +163,65 @@ for (const width of [320, 338, 363, 392])
         assert.doesNotThrow(() => routeAgreement(map, step, i));
     }
   });
+
+test('部品名は語の途中を避けて折り返す', async () => {
+  const { agreementComponentLines } = await import('../src/core/agreement-view.js');
+  assert.deepEqual(agreementComponentLines('架空の操作ツール', 6.6), ['架空の操作', 'ツール']);
+});
+test('7文字の部品名を一行で読める幅を残す', async () => {
+  const { agreementComponentLines } = await import('../src/core/agreement-view.js');
+  const data = densityFixture(8, true),
+    chapter = data.flows[0].chapters[0];
+  data.components.forEach((c) => {
+    c.label = 'ブラウザの入口';
+  });
+  for (const perspective of ['process', 'network', 'authentication', 'security'] as const) {
+    const map = layoutAgreement(data, chapter, perspective, false, 1040);
+    for (const node of map.nodes)
+      assert.equal(
+        agreementComponentLines(node.component.label, (node.width - 16) / node.fontSize).length,
+        1,
+      );
+  }
+});
+
+test('語の区切りを取得できない環境でも文字単位で部品名を読める', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const moduleURL = new URL('../src/core/agreement-view.ts', import.meta.url).href;
+  const result = execFileSync(
+    process.execPath,
+    [
+      '--import',
+      'tsx',
+      '--input-type',
+      'module',
+      '-e',
+      `
+ Reflect.set(Intl,'Segmenter',undefined);
+ const {agreementComponentLines}=await import(${JSON.stringify(moduleURL)});
+ process.stdout.write(JSON.stringify(agreementComponentLines('架空の操作ツール',6.6)));
+ `,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.deepEqual(JSON.parse(result), ['架空の操作ツ', 'ール']);
+});
+
+test('仮の印を持つ長い直列も折り返した列で配置できる', async () => {
+  const { emptyAgreement, addAgreementStep } = await import('../src/core/agreement-editor.js');
+  let data = emptyAgreement();
+  for (let i = 1; i < 13; i++)
+    data = addAgreementStep(data, {
+      source: `役割${i}`,
+      target: `役割${i + 1}`,
+      action: '渡す',
+      perspective: 'process',
+      intent: 'allow',
+      tentative: true,
+    });
+  for (const width of [750, 843, 1040, 1160]) {
+    const map = layoutAgreement(data, data.flows[0].chapters[0], 'process', false, width);
+    for (const [i, step] of map.steps.entries())
+      assert.doesNotThrow(() => routeAgreement(map, step, i));
+  }
+});
