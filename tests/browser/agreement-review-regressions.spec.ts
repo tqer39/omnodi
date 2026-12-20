@@ -90,6 +90,7 @@ test('混雑のため最初から描かなかった補助行も SVG の全文に
       ).replace('perspective=process', 'perspective=authentication'),
     ).join('\n'),
     async () => {
+      await page.locator('#reading-width').click();
       await page.getByRole('button', { name: '認証', exact: true }).click();
       await page.getByRole('button', { name: 'くわしく', exact: true }).click();
       await expect(page.locator('.node-subtitle')).toHaveCount(0);

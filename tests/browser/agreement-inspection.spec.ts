@@ -522,9 +522,16 @@ test('一区画の12部品は必要時だけ折り返し、12文字名と線と�
     const positions = await page
       .locator('.node rect')
       .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
-    expect(new Set(positions.map((p) => p[0])).size).toBe(longCount === 0 ? 4 : 3);
+    expect(new Set(positions.map((p) => p[0])).size).toBe(longCount === 0 ? 2 : 3);
     if (longCount === 0) {
       await expect(page.locator('.region')).toHaveCount(2);
+      const regions = await page.locator('.region rect').evaluateAll((nodes) =>
+        nodes.map((n) => ({
+          y: Number(n.getAttribute('y')),
+          height: Number(n.getAttribute('height')),
+        })),
+      );
+      expect(regions[1].y).toBeGreaterThanOrEqual(regions[0].y + regions[0].height);
       expect(new Set(positions.slice(0, 6).map((p) => p[0])).size).toBe(2);
       expect(new Set(positions.slice(6).map((p) => p[0])).size).toBe(2);
     } else await expect(page.locator('.region')).toHaveCount(1);
