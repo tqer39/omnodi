@@ -12,6 +12,28 @@ const source = readFileSync('examples/agreement-branch.infra', 'utf8');
 const parsed = () => parseDSL(source).diagram!;
 const steps = () => parsed().agreement!.flows[0].chapters[0].steps;
 
+test('シーケンスの確定位置とプレビューを別々に描き、重複と未再生の経路混入を防ぐ', () => {
+  const agreement = parsed().agreement!;
+  const items = steps();
+  const route = [1, 2];
+  const before = agreementSequence(agreement, items, route, 2);
+  const overlap = agreementSequence(agreement, items, route, 2, 2);
+  const classes = /<g class="([^"]*)" data-step="check"[^>]*aria-current="step"/
+    .exec(overlap)![1]
+    .split(/\s+/);
+  assert(classes.includes('active') && classes.includes('preview'));
+  assert.equal((overlap.match(/data-step="check"/g) ?? []).length, 1);
+  assert.match(overlap, /class="sequence-preview-line"/);
+  const currentLine = (svg: string) =>
+    /data-step="check"[\s\S]*?class="sequence-line" d="([^"]+)"/.exec(svg)![1];
+  assert.equal(currentLine(overlap), currentLine(before));
+  const future = agreementSequence(agreement, items, route, 2, 4);
+  assert.match(future, /data-step="store" data-preview-only="true"/);
+  assert.doesNotMatch(future, /data-step="rejected"/);
+  assert.deepEqual(route, [1, 2]);
+  assert.equal(agreementSequence(agreement, items, route, 2), before);
+});
+
 test('判定まで共通部分を一度だけ読み、選択した経路の終了で止まる', () => {
   assert.deepEqual(agreementPlayback(steps(), {}), [1, 2]);
   assert.deepEqual(agreementPlayback(steps(), { check: '不足している' }), [1, 2, 3]);

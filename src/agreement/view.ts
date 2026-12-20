@@ -101,6 +101,8 @@ export function mountAgreement(
       <div class="toolbar"><div role="group" aria-label="観点" aria-describedby="perspective-help" id="perspectives"></div><div role="group" aria-label="詳しさ" id="detail"></div></div>
       <p class="perspective-help" id="perspective-help">薄い文字の観点は、この章に手順がないため選べません。</p>
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
+      <p class="emphasis-key"><span class="current-key">太線：現在の手順</span><span class="preview-key" id="preview-status" aria-live="polite" aria-atomic="true">点線：一覧で確認中（手順 —）</span></p>
+      <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向けの説明です。</p>
       <div class="diagram-layout"><div class="diagram-main"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
       <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><ol class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
       <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button></nav></footer>
@@ -227,8 +229,10 @@ export function mountAgreement(
   }
   function draw(silent = false): void {
     if (disposed) return;
-    const displayedPosition = preview() ?? position;
-    el('.caption').setAttribute('aria-live', !silent && preview() === undefined ? 'polite' : 'off');
+    const displayedPosition = position;
+    const previewPosition = preview();
+    el('.caption').setAttribute('aria-live', !silent ? 'polite' : 'off');
+    el('#preview-status').textContent = `点線：一覧で確認中（手順 ${previewPosition ?? '—'}）`;
     const focused = root.contains(document.activeElement)
       ? (document.activeElement as HTMLElement | null)
       : null;
@@ -658,6 +662,53 @@ export function mountAgreement(
     if (document.hidden) svg.pauseAnimations();
     else if (!reduced.matches) svg.unpauseAnimations();
     svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
+    if (previewPosition !== undefined) {
+      const previewStep = layout.steps[previewPosition - 1];
+      if (previewStep) {
+        const bundle = [...bundles.values()].find((b) => b.indexes.includes(previewPosition - 1))!;
+        const line = routeAgreement(layout, previewStep, bundle.indexes[0]);
+        const layer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        layer.setAttribute('class', 'preview-layer');
+        layer.setAttribute('aria-hidden', 'true');
+        layer.setAttribute('data-preview-step', previewStep.id);
+        const previewBoxes = [
+          ...svg.querySelectorAll<SVGGraphicsElement>(
+            '.node rect, .step-badge, .diagram-annotation rect',
+          ),
+        ]
+          .filter((shape) => getComputedStyle(shape).visibility !== 'hidden')
+          .map((shape) => shape.getBBox());
+        layer.innerHTML = `<defs><mask id="preview-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${layout.width}" height="${layout.height}"><rect width="${layout.width}" height="${layout.height}" fill="white"/>${previewBoxes.map((b) => `<rect x="${b.x - 2}" y="${b.y - 2}" width="${b.width + 4}" height="${b.height + 4}" fill="black"/>`).join('')}</mask><marker id="preview-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><path class="preview-edge" mask="url(#preview-mask)" d="${line.d}" ${previewStep.intent === 'block' ? '' : 'marker-end="url(#preview-arrow)"'}/>${previewStep.intent === 'block' ? `<path class="preview-stop" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}`;
+        for (const id of new Set([previewStep.source, previewStep.target])) {
+          const node = svg.querySelector<SVGGElement>(`.node[data-component="${id}"]`)!;
+          const box = layout.nodes.find((n) => n.component.id === id)!;
+          if (!visible(id)) {
+            const copy = node.cloneNode(true) as SVGGElement;
+            copy.removeAttribute('visibility');
+            copy.setAttribute(
+              'class',
+              `preview-only-node ${node.classList.contains('tentative') ? 'tentative' : ''}`,
+            );
+            copy.removeAttribute('data-component');
+            copy.setAttribute('data-preview-component', id);
+            layer.append(copy);
+          }
+          const frame = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+          frame.setAttribute('class', 'preview-node');
+          for (const [key, value] of Object.entries({
+            x: box.x - 4,
+            y: box.y - 4,
+            width: box.width + 8,
+            height: box.height + 8,
+            rx: 9,
+          }))
+            frame.setAttribute(key, String(value));
+          layer.append(frame);
+        }
+        // 確定中の図を変えず、重なる線と部品の確認表示だけを最後に描く。
+        svg.querySelector('.world')!.append(layer);
+      }
+    }
     root.classList.toggle('free', free);
     el('h2').textContent = step
       ? `${displayedPosition}. ${layout.nodes.find((n) => n.component.id === step.source)?.component.label} → ${layout.nodes.find((n) => n.component.id === step.target)?.component.label}：${step.action}${tentative(step.facts) ? '（仮）' : ''}`
@@ -745,10 +796,13 @@ export function mountAgreement(
       layout.steps,
       route.filter((i) => i <= displayedPosition),
       displayedPosition,
+      previewPosition,
     );
     const sequence = el('.sequence-scroll');
-    const message = sequence.querySelector('.sequence-message.active');
-    const sequenceKey = `${cachedKey}:${displayedPosition}`;
+    const message = sequence.querySelector(
+      previewPosition === undefined ? '.sequence-message.active' : '.sequence-message.preview',
+    );
+    const sequenceKey = `${cachedKey}:${displayedPosition}:${previewPosition ?? ''}`;
     if (message && followedSequenceKey !== sequenceKey) {
       const row = message.getBoundingClientRect(),
         panel = sequence.getBoundingClientRect();
@@ -826,6 +880,7 @@ export function mountAgreement(
         if (current) row.setAttribute('aria-current', 'step');
         else row.removeAttribute('aria-current');
         row.classList.toggle('current', current);
+        row.classList.toggle('preview', Number(row.dataset.position) === previewPosition);
         row.setAttribute('aria-selected', String(Number(row.dataset.position) === position));
         row.tabIndex = Number(row.dataset.position) === (focusIndex ?? (position || 1)) ? 0 : -1;
       });
@@ -1047,11 +1102,11 @@ export function mountAgreement(
       previewChanged();
     }
   });
-  const commitRow = (target: EventTarget | null) => {
+  const commitRow = (target: EventTarget | null, keyboard = false) => {
     const next = rowPosition(target);
     if (next !== undefined) {
       stop();
-      resetPreview();
+      focusIndex = keyboard ? next : undefined;
       position = next;
       if (waiting() || terminal()) stop();
       draw();
@@ -1061,7 +1116,7 @@ export function mountAgreement(
   list.onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      commitRow(e.target);
+      commitRow(e.target, true);
     } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       const index = rowPosition(e.target) ?? 1;

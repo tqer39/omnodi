@@ -16,8 +16,9 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   const rows = page.locator('.step-list li');
   await expect(rows).toHaveCount(5);
   await rows.nth(2).hover();
-  await expect(progress(page)).toHaveText('3 / 5');
-  await expect(rows.nth(2)).toHaveAttribute('aria-current', 'step');
+  await expect(progress(page)).toHaveText('0 / 5');
+  await expect(rows.nth(2)).toHaveClass(/preview/);
+  await expect(rows.nth(2)).not.toHaveAttribute('aria-current', 'step');
   await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'off');
   expect(await page.evaluate(() => scrollY)).toBe(0);
   const frames = await page.locator('.node rect').evaluateAll((nodes) =>
@@ -35,7 +36,7 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   await expect(progress(page)).toHaveText('0 / 5');
   await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'polite');
   await rows.nth(3).focus();
-  await expect(progress(page)).toHaveText('4 / 5');
+  await expect(progress(page)).toHaveText('0 / 5');
   await page.keyboard.press('Enter');
   await page.locator('.canvas').focus();
   await expect(progress(page)).toHaveText('4 / 5');
@@ -50,8 +51,8 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   await page.getByRole('button', { name: 'くわしく', exact: true }).click();
   await page.getByRole('button', { name: '描き足し', exact: true }).click();
   await rows.nth(4).hover();
-  await expect(progress(page)).toHaveText('5 / 5');
-  await expect(page.locator('.edge[visibility="hidden"]')).toHaveCount(0);
+  await expect(progress(page)).toHaveText('2 / 5');
+  await expect(page.locator('.preview-edge')).toHaveCount(1);
   await expect(rows).toHaveCount(5);
   await page.locator('h1').hover();
   await expect(progress(page)).toHaveText('2 / 5');
@@ -67,9 +68,10 @@ for (const method of ['hover', 'focus'] as const)
     await expect(progress(page)).toHaveText('1 / 5');
     await page.clock.runFor(1000);
     await page.locator('.step-list li').nth(3)[method]();
-    await expect(progress(page)).toHaveText('4 / 5');
+    await expect(progress(page)).toHaveText('1 / 5');
+    await expect(page.locator('.preview-layer')).toHaveCount(1);
     await page.clock.runFor(5000);
-    await expect(progress(page)).toHaveText('4 / 5');
+    await expect(progress(page)).toHaveText('1 / 5');
     if (method === 'hover') await page.locator('h1').hover();
     else await page.locator('.canvas').focus();
     await expect(progress(page)).toHaveText('1 / 5');
@@ -287,7 +289,8 @@ test('くわしくの描き足しは白紙から始まり、表示済みの線�
   await page.getByRole('button', { name: '描き足し', exact: true }).click();
   await expect(page.locator('.diagram-annotation')).toHaveCount(0);
   await page.locator('.step-list li').first().hover();
-  await expect(page.locator('.diagram-annotation')).toHaveCount(1);
+  await expect(page.locator('.preview-edge')).toHaveCount(1);
+  await expect(page.locator('.diagram-annotation')).toHaveCount(0);
   await page.locator('h1').hover();
   await expect(page.locator('.diagram-annotation')).toHaveCount(0);
   await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
@@ -299,7 +302,7 @@ test('保存位置からの明示移動と一覧の追従は図をスクロー�
   await page.goto(offline);
   await page.locator('.canvas').focus();
   await page.locator('.step-list li').nth(3).hover();
-  await expect(progress(page)).toHaveText('4 / 5');
+  await expect(progress(page)).toHaveText('0 / 5');
   await page.keyboard.press('ArrowRight');
   await page.locator('h1').hover();
   await expect(progress(page)).toHaveText('1 / 5');
@@ -412,8 +415,8 @@ test('処理の一覧は上下キーで一時表示し、確定と区別してTa
   const enteredScroll = await page.evaluate(() => scrollY);
   await page.keyboard.press('End');
   await expect(rows.last()).toBeFocused();
-  await expect(progress(page)).toHaveText('5 / 5');
-  await expect(rows.last().locator('.step-indicator')).toBeVisible();
+  await expect(progress(page)).toHaveText('0 / 5');
+  await expect(rows.last()).toHaveClass(/preview/);
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: '次のステップ' })).toBeFocused();
   await expect(progress(page)).toHaveText('0 / 5');
@@ -575,12 +578,12 @@ test('フォーカスが一覧を離れてもマウスが残る間は再生を�
   await rows.nth(3).hover();
   // ポインターを同じ行に残す条件なので、明示フォーカスではページを動かさない。
   await rows.nth(1).evaluate((row) => (row as HTMLElement).focus({ preventScroll: true }));
-  await expect(progress(page)).toHaveText('2 / 5');
+  await expect(progress(page)).toHaveText('1 / 5');
   await page
     .locator('.canvas')
     .evaluate((canvas) => (canvas as HTMLElement).focus({ preventScroll: true }));
   await page.clock.runFor(5000);
-  await expect(progress(page)).toHaveText('4 / 5');
+  await expect(progress(page)).toHaveText('1 / 5');
   await page.locator('h1').hover();
   await expect(progress(page)).toHaveText('1 / 5');
   await page.clock.runFor(3200);
@@ -595,7 +598,8 @@ test('狭い画面のEndキーは画面外の最終処理を見える位置へ�
   await page.keyboard.press('End');
   await expect(rows.last()).toBeFocused();
   await expect(rows.last()).toBeInViewport();
-  await expect(progress(page)).toHaveText('5 / 5');
+  await expect(progress(page)).toHaveText('0 / 5');
+  await expect(rows.last()).toHaveClass(/preview/);
 });
 
 test('省略した通信方式も明示的な未定と同じ未定一覧に残す', async ({ page }) => {
@@ -646,7 +650,7 @@ for (const width of [1280, 375])
         await page.keyboard.press('ArrowDown');
         const rows = page.locator('.step-list li');
         await expect(rows.nth(2)).toBeFocused();
-        await expect(progress(page)).toHaveText('3 / 5');
+        await expect(progress(page)).toHaveText(`${saved} / 5`);
         await expect(rows.nth(saved - 1)).toHaveAttribute('aria-selected', 'true');
         await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'off');
         const target = page.getByRole('button', { name: label, exact: true });
@@ -741,9 +745,9 @@ for (const label of ['くわしく', 'ネットワーク'])
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await expect(progress(page)).toHaveText('3 / 5');
+    await expect(progress(page)).toHaveText('1 / 5');
     await page.clock.runFor(5000);
-    await expect(progress(page)).toHaveText('3 / 5');
+    await expect(progress(page)).toHaveText('1 / 5');
     const target = page.getByRole('button', { name: label, exact: true });
     await target.click();
     await expect(target).toHaveAttribute('aria-pressed', 'true');

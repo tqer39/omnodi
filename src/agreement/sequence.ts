@@ -7,13 +7,17 @@ const escape = (value: string) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
 
-/** 時間を縦、主体を横に固定し、再生済みの経路だけを表示する。 */
+/** 再生済みの経路を保ち、未再生の確認表示だけを一時的に足す。 */
 export function agreementSequence(
   agreement: Agreement,
   steps: AgreementStep[],
   route: number[],
   position: number,
+  previewPosition?: number,
 ): string {
+  const played = new Set(route);
+  if (previewPosition !== undefined)
+    route = [...new Set([...route, previewPosition])].sort((a, b) => a - b);
   if (!route.length) return '<p>再生すると、選んだ経路のやり取りがここに並びます。</p>';
   const participants = [...new Set(steps.flatMap((s) => [s.source, s.target]))];
   const width = Math.max(360, participants.length * 160);
@@ -33,6 +37,7 @@ export function agreementSequence(
     );
     if (step.intent === 'block') lines.push('（止める設計）');
     if (tentative(step.facts)) lines.push('（仮）');
+    if (!played.has(at)) lines.push('（未再生・確認中）');
     const top = cursor;
     const y = top + lines.length * 17 + 8;
     cursor = y + (a === b ? 60 : 36);
@@ -65,8 +70,8 @@ export function agreementSequence(
       const stop = blocked
         ? `<path class="sequence-stop" d="M ${endX - 6} ${endY - 6} l 12 12 m 0 -12 l -12 12"/>`
         : '';
-      return `<g class="sequence-message ${at === position ? 'active' : ''} ${provisional ? 'tentative' : ''} ${blocked ? 'sequence-blocked' : ''}" data-step="${escape(step.id)}" data-source="${escape(step.source)}" data-target="${escape(step.target)}" ${at === position ? 'aria-current="step"' : ''}><title>${escape(`${step.source} → ${step.target}：${step.action}${blocked ? '。止める設計で、宛先への到達を示しません。' : ''}`)}</title><text x="${(a + b) / 2}" y="${top}" text-anchor="middle">${lines.map((line, j) => `<tspan x="${(a + b) / 2}" dy="${j ? 17 : 0}">${escape(line)}</tspan>`).join('')}</text><path class="sequence-line" d="${d}" ${blocked ? '' : 'marker-end="url(#sequence-arrow)"'}/>${stop}</g>`;
+      return `<g class="${['sequence-message', at === position ? 'active' : '', provisional ? 'tentative' : '', at === previewPosition ? 'preview' : '', blocked ? 'sequence-blocked' : ''].filter(Boolean).join(' ')}" data-step="${escape(step.id)}" ${!played.has(at) ? 'data-preview-only="true"' : ''} data-source="${escape(step.source)}" data-target="${escape(step.target)}" ${at === position ? 'aria-current="step"' : ''}><title>${escape(`${step.source} → ${step.target}：${step.action}${blocked ? '。止める設計で、宛先への到達を示しません。' : ''}`)}</title><text x="${(a + b) / 2}" y="${top}" text-anchor="middle">${lines.map((line, j) => `<tspan x="${(a + b) / 2}" dy="${j ? 17 : 0}">${escape(line)}</tspan>`).join('')}</text><path class="sequence-line" d="${d}" ${blocked ? '' : 'marker-end="url(#sequence-arrow)"'}/>${stop}${at === previewPosition ? `<path class="sequence-preview-line" d="${d}" ${blocked ? '' : 'marker-end="url(#sequence-preview-arrow)"'}/>` : ''}</g>`;
     })
     .join('');
-  return `<div class="sequence-heading" aria-hidden="true" style="width:${width}px;height:${header}px"><svg viewBox="0 0 ${width} ${header}">${participants.map((id, index) => `<g>${label(id, index)}</g>`).join('')}</svg></div><svg class="sequence" role="img" aria-label="選んだ経路のシーケンス図。横はやり取りする人や窓口、上から下へやり取りの順に読みます" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px;margin-top:-${header}px"><defs><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;
+  return `<div class="sequence-heading" aria-hidden="true" style="width:${width}px;height:${header}px"><svg viewBox="0 0 ${width} ${header}">${participants.map((id, index) => `<g>${label(id, index)}</g>`).join('')}</svg></div><svg class="sequence" role="img" aria-label="選んだ経路のシーケンス図。横はやり取りする人や窓口、上から下へやり取りの順に読みます" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px;margin-top:-${header}px"><defs><marker id="sequence-preview-arrow" class="preview-marker" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;
 }

@@ -67,6 +67,11 @@ test('スキルの架空例は4観点・仮・未定・遮断を保ち、戻り�
   assert.deepEqual(original.diagnostics, []);
   const agreement = original.diagram!.agreement!;
   const chapter = agreement.flows[0].chapters[0];
+  for (const step of chapter.steps) {
+    assert.ok(step.simpleDescription?.trim());
+    assert.ok(step.description.trim());
+    assert.notEqual(step.simpleDescription, step.description);
+  }
   assert.deepEqual(
     new Set(chapter.steps.map((step) => step.perspective)),
     new Set(agreementPerspectives),

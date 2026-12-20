@@ -7,6 +7,7 @@
   --line: #93a4b8;
   --accent: #1556ad;
   --danger: #ad263e;
+  --preview: #9a4b00;
 }
 @media print {
   .toolbar,
@@ -29,6 +30,15 @@
   .playback-panel {
     max-height: none !important;
     overflow: visible !important;
+  }
+  .preview-layer,
+  .sequence-preview-line,
+  [data-preview-only],
+  .emphasis-key {
+    display: none !important;
+  }
+  .reader-help {
+    display: none !important;
   }
 }
 * {
@@ -346,6 +356,7 @@ nav button {
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    --preview: #ffbf69;
     --paper: #142236;
     --surface: #1c2e45;
     --ink: #e3edf9;
@@ -573,6 +584,70 @@ nav button {
 }
 .sequence .sequence-message path.sequence-stop {
   stroke-dasharray: none;
+}
+
+.emphasis-key,
+.reader-help {
+  margin: 0;
+  padding: 0 12px 8px;
+  font-size: 12px;
+}
+.emphasis-key span {
+  display: inline-block;
+  margin-right: 16px;
+}
+.current-key {
+  border-bottom: 4px solid var(--accent);
+}
+.preview-key {
+  border-bottom: 3px dotted var(--preview);
+  width: 24em;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.edge.active > path:first-of-type,
+.sequence .active .sequence-line {
+  stroke-width: 3;
+}
+.preview-layer {
+  pointer-events: none;
+}
+.preview-layer .preview-edge,
+.preview-layer .preview-node,
+.sequence .sequence-message.preview path.sequence-preview-line {
+  fill: none;
+  stroke: var(--preview);
+  stroke-width: 2;
+  stroke-dasharray: 2 3;
+}
+.preview-layer .preview-node {
+  stroke-width: 3;
+}
+.preview-layer .preview-stop {
+  stroke: var(--preview);
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+.preview-layer marker path {
+  fill: var(--preview);
+}
+.sequence marker.preview-marker path {
+  fill: var(--preview);
+}
+.preview-only-node rect {
+  fill: var(--paper);
+  stroke: var(--muted);
+}
+.step-list li.preview::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 2px dotted var(--preview);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.sequence-message[data-preview-only] .sequence-line {
+  visibility: hidden;
 }
 
 @media (min-width: 1240px) {
