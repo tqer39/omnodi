@@ -2,6 +2,7 @@ import type { AgreementFact } from './model.js';
 import type { AgreementMap, AgreementBox, AgreementPoint } from './agreement-view.js';
 import {
   factText,
+  agreementNodeBadge,
   agreementHeading,
   agreementLineKey,
   agreementSegmentIntersects,
@@ -88,14 +89,7 @@ export function agreementAnnotations(
       width: g.width - 16,
       height: agreementHeading(g).lines.length * 19,
     })),
-    ...map.nodes
-      .filter((n) => tentative(n.component.facts))
-      .map((n) => ({
-        x: n.badgeSide === 'left' ? n.x - 42 : n.x + n.width + (n.badgeSide === 'right' ? 14 : -30),
-        y: n.badgeSide === 'top' ? n.y - 24 : n.y + (n.height - 22) / 2,
-        width: 30,
-        height: 22,
-      })),
+    ...map.nodes.filter((n) => tentative(n.component.facts)).map(agreementNodeBadge),
   ];
   const result: AgreementAnnotation[] = [];
   for (const request of requests) {

@@ -1,0 +1,19 @@
+diagram "架空の窓口" { agreement {
+component n0 "架空の受付1" role="資料窓口" { fact product state=tentative value="架空候補" }
+component n1 "架空の受付2" role="資料窓口" { fact product state=tentative value="架空候補" }
+component n2 "架空の受付3" role="資料窓口" { fact product state=tentative value="架空候補" }
+flow f "資料受付" { chapter c "架空の受付" components=[n0,n1,n2] {
+step s0 n2 -> n0 perspective=process action="渡す" description="資料を渡します。" intent=allow decision="資料があるか" outcomes=["ある","ない"] { fact protocol state=tentative value="架空の方法" }
+step s1 n1 -> n0 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ある" { fact protocol state=tentative value="架空の方法" }
+step s2 n1 -> n0 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ない" { fact protocol state=tentative value="架空の方法" }
+step s3 n2 -> n1 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ある" { fact protocol state=tentative value="架空の方法" }
+step s4 n2 -> n1 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ない" { fact protocol state=tentative value="架空の方法" }
+step s5 n1 -> n2 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ある" { fact protocol state=tentative value="架空の方法" }
+step s6 n1 -> n0 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ない" { fact protocol state=tentative value="架空の方法" }
+step s8 n1 -> n0 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ない" { fact protocol state=tentative value="架空の方法" }
+step s9 n0 -> n2 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ある" { fact protocol state=tentative value="架空の方法" }
+step s13 n0 -> n2 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ある" { fact protocol state=tentative value="架空の方法" }
+step s14 n0 -> n2 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ない" { fact protocol state=tentative value="架空の方法" }
+step s15 n1 -> n0 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ある" { fact protocol state=tentative value="架空の方法" }
+step s19 n0 -> n2 perspective=process action="渡す" description="資料を渡します。" intent=allow branch=s0 outcome="ある" { fact protocol state=tentative value="架空の方法" }
+} } } }

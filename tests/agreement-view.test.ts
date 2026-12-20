@@ -11,7 +11,10 @@ import {
   agreementHeading,
   trustLabel,
   agreementStepBadgeWidth,
+  simpleFactLabels,
+  agreementReachableBadgeWidth,
 } from '../src/core/agreement-view.js';
+import { agreementPlayback } from '../src/core/agreement-playback.js';
 import { agreementPerspectives } from '../src/core/model.js';
 import type { Agreement } from '../src/core/model.js';
 
@@ -19,21 +22,69 @@ const agreement = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8'
   .agreement!;
 const chapter = agreement.flows[0].chapters[0];
 
-test('分岐で連番から一部が抜けても、固定した札幅にすべての表示を収める', () => {
-  const indexes = [2, 3, 4, 5, 6];
-  assert.ok(agreementStepBadgeWidth([2, 4, 6]) > agreementStepBadgeWidth(indexes));
-  for (const input of [
-    indexes,
-    [0, 4, 16, 17, 22, 25, 30],
-    [0, 999, 1000, 1001, 999999, 1000000, 1000001],
-  ]) {
-    const reserved = agreementStepBadgeWidth(input, true);
-    for (let mask = 1; mask < 2 ** input.length; mask++) {
-      const subset = input.filter((_, i) => mask & (1 << i));
-      assert.ok(agreementStepBadgeWidth(subset) <= reserved);
-    }
-  }
+test('システムの区分でも権限であることを平易な項目名に残す', () => {
+  assert.equal(simpleFactLabels.authenticationKind, '本人確認とシステムの操作権限の区分');
 });
+
+test('入れ子・終了・関係しない判定でも到達する番号の全接頭辞を収める', () => {
+  const base = chapter.steps[0];
+  const steps = [
+    { ...base, id: 'unrelated', decision: '別の確認', outcomes: ['x', 'y'] },
+    { ...base, id: 'root', decision: '進めるか', outcomes: ['go', 'stop'] },
+    {
+      ...base,
+      id: 'nested',
+      branch: 'root',
+      outcome: 'go',
+      decision: '次の確認',
+      outcomes: ['x', 'y'],
+    },
+    { ...base, id: 'selected', branch: 'nested', outcome: 'x' },
+    { ...base, id: 'end', branch: 'nested', outcome: 'y', terminal: true },
+    { ...base, id: 'other', branch: 'root', outcome: 'stop' },
+    { ...base, id: 'tail' },
+  ];
+  const indexes = [1, 3, 5, 6];
+  let expected = Math.max(
+    agreementStepBadgeWidth(indexes),
+    ...indexes.map((i) => agreementStepBadgeWidth([i])),
+  );
+  for (const unrelated of ['x', 'y'])
+    for (const root of ['go', 'stop'])
+      for (const nested of ['x', 'y']) {
+        const route = agreementPlayback(steps, { unrelated, root, nested });
+        for (let end = 0; end <= route.length; end++) {
+          const shown = indexes.filter((i) => route.slice(0, end).includes(i + 1));
+          expected = Math.max(expected, agreementStepBadgeWidth(shown));
+        }
+      }
+  assert.equal(agreementReachableBadgeWidth(steps, indexes), expected);
+  assert.equal(agreementStepBadgeWidth([]), 22);
+  assert.ok(agreementStepBadgeWidth([2, 4, 6]) > agreementStepBadgeWidth([2, 3, 4, 5, 6]));
+});
+
+for (const delayed of [false, true])
+  test(`多数の判定でも選択履歴を列挙せず札幅を求める: ${delayed ? '後で参照' : '直後に参照'}`, () => {
+    const base = chapter.steps[0];
+    const decisions = Array.from({ length: 24 }, (_, i) => ({
+      ...base,
+      id: `decision${i}`,
+      decision: '確認',
+      outcomes: ['a', 'b'],
+    }));
+    const branches = decisions.map((decision, i) => [
+      { ...base, id: `a${i}`, branch: decision.id, outcome: 'a' },
+      { ...base, id: `b${i}`, branch: decision.id, outcome: 'b' },
+    ]);
+    const steps = delayed
+      ? [...decisions, ...branches.flat()]
+      : decisions.flatMap((decision, i) => [decision, ...branches[i]]);
+    const indexes = steps.flatMap((step, i) => (step.outcome === 'a' ? [i] : []));
+    const start = performance.now();
+    const width = agreementReachableBadgeWidth(steps, indexes);
+    assert.ok(width >= agreementStepBadgeWidth(indexes));
+    assert.ok(performance.now() - start < 1000);
+  });
 
 test('五行以上の列で仮の部品へ入り複数に分岐しても、側面の仮印で接続点を塞がない', () => {
   const data = structuredClone(agreement),
@@ -65,8 +116,99 @@ test('五行以上の列で仮の部品へ入り複数に分岐しても、側�
   const middle = map.nodes.find((n) => n.component.id === 'c1')!;
   assert.equal(middle.badgeSide, 'left');
   assert.ok(map.nodes.filter((n) => n.x === middle.x).length >= 5);
-  assert.doesNotThrow(() => map.steps.forEach((s, i) => routeAgreement(map, s, i)));
+  for (const [i, step] of map.steps.entries()) {
+    const line = routeAgreement(map, step, i);
+    const target = map.nodes.find((n) => n.component.id === step.target)!;
+    const end = line.points.at(-1)!,
+      before = line.points.at(-2)!;
+    if (end.x === target.x || end.x === target.x + target.width)
+      assert.notEqual(before.x, end.x, `辺に沿って入る線: ${step.id}`);
+  }
 });
+
+test('仮印のある辺へ三本入っても丸角を避けて矢印を十px以上離す', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  const ids = ['a', 'b', 'c', 'target', 'u1', 'u2', 'u3', 'u4', 'v1', 'v2'];
+  data.components = ids.map((id) => ({
+    id,
+    label: `受付${id}`,
+    role: '受付',
+    facts: id === 'target' ? [{ key: 'product', state: 'tentative', value: '架空の候補' }] : [],
+  }));
+  c.components = ids;
+  const pairs = [
+    ['a', 'target'],
+    ['b', 'target'],
+    ['c', 'target'],
+    ...['u1', 'u2', 'u3', 'u4'].map((id) => ['a', id]),
+    ['target', 'v1'],
+    ['target', 'v2'],
+  ];
+  c.steps = pairs.map(([source, target], i) => ({
+    ...c.steps[0],
+    id: `s${i}`,
+    source,
+    target,
+    perspective: 'process',
+    facts: [],
+  }));
+  const map = layoutAgreement(data, c, 'process');
+  const node = map.nodes.find((n) => n.component.id === 'target')!;
+  const ends = map.steps.slice(0, 3).map((step, i) => routeAgreement(map, step, i).points.at(-1)!);
+  for (const end of ends) {
+    assert.ok(end.y >= node.y + 7 && end.y <= node.y + node.height - 7);
+    assert.ok(Math.abs(end.y - node.y - node.height / 2) >= 14);
+  }
+  for (const [i, end] of ends.entries())
+    for (const other of ends.slice(i + 1))
+      assert.ok(Math.hypot(end.x - other.x, end.y - other.y) >= 10);
+});
+
+test('互いに選べない分岐番号を予約せず、到達する接頭辞の最大幅を使う', () => {
+  const data = parseDSL(readFileSync('tests/fixtures/agreement-review/branch-width.infra', 'utf8'))
+    .diagram!.agreement!;
+  const steps = data.flows[0].chapters[0].steps;
+  const indexes = steps.flatMap((s, i) => (s.source === 'n0' && s.target === 'n2' ? [i] : []));
+  assert.equal(agreementReachableBadgeWidth(steps, indexes), 109);
+});
+
+for (const fixture of ['branch-width', 'tentative-routes'])
+  test(`狭い幅でも既存の分岐図を配置する: ${fixture}`, () => {
+    const data = parseDSL(readFileSync(`tests/fixtures/agreement-review/${fixture}.infra`, 'utf8'))
+      .diagram!.agreement!;
+    const map = layoutAgreement(data, data.flows[0].chapters[0], 'process', true);
+    const originalHeight = map.nodes.reduce((sum, node) => sum + node.height + 86, 64);
+    assert.ok(map.height > originalHeight, '初期の余白では足りず、再配置が必要な反例');
+    for (const [i, step] of map.steps.entries())
+      assert.doesNotThrow(() => routeAgreement(map, step, i));
+  });
+
+for (const perspective of ['network', 'security'] as const)
+  test(`狭い幅の再配置でも区画見出しと部品を図内に保つ: ${perspective}`, () => {
+    const data = parseDSL(
+      readFileSync('tests/fixtures/agreement-review/tentative-routes.infra', 'utf8'),
+    ).diagram!.agreement!;
+    const chapter = data.flows[0].chapters[0];
+    chapter.steps.forEach((step) => {
+      step.perspective = perspective;
+    });
+    data.components.forEach((component, i) =>
+      component.facts.push(
+        { key: 'zone', state: 'confirmed', value: i < 2 ? '入口' : '保管先' },
+        { key: 'trustLevel', state: 'confirmed', value: i < 2 ? 'internal' : 'external' },
+      ),
+    );
+    const map = layoutAgreement(data, chapter, perspective, true);
+    for (const [i, step] of map.steps.entries())
+      assert.doesNotThrow(() => routeAgreement(map, step, i));
+    for (const node of map.nodes) {
+      const group = map.groups.find((g) => g.id === node.group)!;
+      assert.ok(node.y > group.y + 38);
+      assert.ok(node.y + node.height <= group.y + group.height);
+      assert.ok(group.y + group.height <= map.height);
+    }
+  });
 
 test('観点の部品は端点と共通部品だけで、同じ入力は同じ座標になる', () => {
   for (const perspective of agreementPerspectives) {

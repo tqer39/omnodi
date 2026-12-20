@@ -43,7 +43,7 @@ export function agreementSequence(
       b = x(step.target);
     const lines = agreementTextLines(
       `${at}. ${step.action}`,
-      Math.max(10, Math.abs(b - a) / 13 - 2),
+      Math.max(10, Math.abs(b - a) / 14 - 2),
     );
     if (step.intent === 'block') lines.push('（止める設計）');
     if (tentative(step.facts)) lines.push('（仮）');

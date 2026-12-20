@@ -201,7 +201,7 @@ svg {
 .node-badge {
   fill: var(--muted);
   font-size: 14px;
-  text-anchor: end;
+  text-anchor: middle;
 }
 .edge path {
   fill: none;
@@ -790,4 +790,8 @@ nav button {
   .sequence-scroll {
     max-height: calc(55vh - 16px);
   }
+}
+
+.annotation-details {
+  overflow-wrap: anywhere;
 }

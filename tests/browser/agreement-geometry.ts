@@ -190,6 +190,17 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
       )
         failures.push(`部品名 ${label.textContent} が枠の外`);
     }
+    for (const badge of [...world.querySelectorAll('.step-badge')].filter(visible)) {
+      const frame = box(badge),
+        text = box(badge.nextElementSibling!);
+      if (
+        text.x < frame.x ||
+        text.y < frame.y ||
+        text.x + text.width > frame.x + frame.width ||
+        text.y + text.height > frame.y + frame.height
+      )
+        failures.push(`番号 ${badge.nextElementSibling!.textContent} が札の枠の外`);
+    }
     for (const subtitle of [...world.querySelectorAll('.node-subtitle')].filter(visible)) {
       const bounds = box(subtitle),
         frame = box(subtitle.closest('.node')!.querySelector('rect')!);
