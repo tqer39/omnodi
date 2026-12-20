@@ -122,33 +122,33 @@ test('代替観点を SVG の再描画で保持し、共有 HTML の章移動で
   }
 });
 
-test('低い画面でも再生操作部が一覧のキーボード選択を覆わず、印刷では全体を表示する', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 600, height: 400 });
-  await page.goto(`${base}/flow-editor.html`);
-  await page.locator('#open').setInputFiles('examples/agreement-order.infra');
-  await expect(page.locator('#perspective-help')).toBeHidden();
-  await page.locator('.step-list li').first().focus();
-  await page.keyboard.press('End');
-  const bounds = await page
-    .locator('.step-list li')
-    .last()
-    .evaluate((row) => ({
-      bottom: row.getBoundingClientRect().bottom,
-      controls: document.querySelector('.playback-panel')!.getBoundingClientRect().top,
-      height: document.querySelector('.playback-panel')!.getBoundingClientRect().height,
-    }));
-  expect(bounds.bottom).toBeLessThanOrEqual(bounds.controls);
-  expect(bounds.height).toBeLessThanOrEqual(181);
-  await page.keyboard.press('Enter');
-  await page.emulateMedia({ media: 'print' });
-  const print = await page
-    .locator('.sequence-scroll')
-    .evaluate((panel) => ({ height: panel.clientHeight, content: panel.scrollHeight }));
-  expect(print.height).toBeGreaterThan(260);
-  expect(print.height).toBeGreaterThanOrEqual(print.content);
-});
+for (const width of [600, 1280]) {
+  test(`操作部が一覧の末尾を覆わず、印刷では全体を表示する（${width}px）`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 1280 ? 600 : 400 });
+    await page.goto(`${base}/flow-editor.html`);
+    await page.locator('#open').setInputFiles('examples/agreement-order.infra');
+    await expect(page.locator('#perspective-help')).toBeHidden();
+    await page.locator('.step-list li').first().focus();
+    await page.keyboard.press('End');
+    const bounds = await page
+      .locator('.step-list li')
+      .last()
+      .evaluate((row) => ({
+        bottom: row.getBoundingClientRect().bottom,
+        controls: document.querySelector('.playback-panel')!.getBoundingClientRect().top,
+        height: document.querySelector('.playback-panel')!.getBoundingClientRect().height,
+      }));
+    expect(bounds.bottom).toBeLessThanOrEqual(bounds.controls);
+    expect(bounds.height).toBeLessThanOrEqual(width === 1280 ? 271 : 181);
+    await page.keyboard.press('Enter');
+    await page.emulateMedia({ media: 'print' });
+    const print = await page
+      .locator('.sequence-scroll')
+      .evaluate((panel) => ({ height: panel.clientHeight, content: panel.scrollHeight }));
+    expect(print.height).toBeGreaterThan(260);
+    expect(print.height).toBeGreaterThanOrEqual(print.content);
+  });
+}
 
 for (const surface of ['本体', '共有 HTML']) {
   for (const width of [1280, 900, 600, 500, 400]) {
@@ -342,6 +342,66 @@ for (const surface of ['本体', '共有 HTML']) {
           true,
         );
         await page.screenshot({ path: info.outputPath('readable.png'), fullPage: true });
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
+for (const surface of ['本体', '共有 HTML']) {
+  for (const width of [400, 1280]) {
+    test(`長い主体名は全文を保ち、現在のやり取りを覆わない（${surface}、${width}px）`, async ({
+      page,
+    }) => {
+      const folder = mkdtempSync(join(tmpdir(), 'omnodi-long-name-'));
+      try {
+        const name = '架空の受付担当者名'.repeat(20);
+        const source = readFileSync('examples/agreement-order.infra', 'utf8').replace(
+          'component customer "利用者"',
+          `component customer "${name}"`,
+        );
+        const input = join(folder, 'long.infra');
+        const output = join(folder, 'long.html');
+        writeFileSync(input, source);
+        await page.setViewportSize({ width, height: 600 });
+        if (surface === '本体') {
+          await page.goto(`${base}/flow-editor.html`);
+          await page.locator('#open').setInputFiles(input);
+        } else {
+          execFileSync(process.execPath, [
+            'dist/cli.js',
+            'html',
+            input,
+            '--style',
+            'agreement',
+            '--out',
+            output,
+          ]);
+          await page.goto(pathToFileURL(output).href);
+        }
+        await page.locator('#next').click();
+        await page.mouse.move(0, 0);
+        await expect(page.locator('.sequence-heading')).toHaveAttribute('data-sticky', 'false');
+        const active = await page.locator('.sequence-message.active').evaluate((row) => {
+          const panel = row.closest('.sequence-scroll')!;
+          const a = row.getBoundingClientRect(),
+            b = panel.getBoundingClientRect();
+          return { top: a.top, bottom: a.bottom, panelTop: b.top, panelBottom: b.bottom };
+        });
+        expect(active.top).toBeGreaterThanOrEqual(active.panelTop - 1);
+        expect(active.bottom).toBeLessThanOrEqual(active.panelBottom + 1);
+        await expect(page.locator('.sequence')).toHaveAttribute('aria-label', new RegExp(name));
+        await page.locator('.sequence-scroll').evaluate((panel) => {
+          panel.scrollTop = 0;
+        });
+        const label = page.locator('.sequence-heading text').first();
+        expect((await label.textContent())!.replace(/\s/g, '')).toBe(name);
+        expect(
+          await page
+            .locator('.sequence-heading')
+            .evaluate((heading) => getComputedStyle(heading).position),
+        ).toBe('static');
       } finally {
         rmSync(folder, { recursive: true, force: true });
       }

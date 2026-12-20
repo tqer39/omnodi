@@ -274,3 +274,13 @@ test('静的な図の凡例は判定条件・結果ごとの番号・終了応�
   assert.ok(legend.includes('3. 不足を知らせる — この応答で経路を終了'));
   assert.deepEqual(agreementBranchLegend([steps()[0]]), []);
 });
+
+test('シーケンスの長い主体名は省略せず固定を外す', () => {
+  const agreement = parsed().agreement!;
+  const name = '架空の長い受付名'.repeat(20);
+  agreement.components[0].label = name;
+  const sequence = agreementSequence(agreement, steps(), [1], 1);
+  assert.match(sequence, /data-sticky="false"/);
+  assert.ok(sequence.includes(`<title>${name}</title>`));
+  assert.match(agreementSequence(parsed().agreement!, steps(), [1], 1), /data-sticky="true"/);
+});

@@ -847,7 +847,8 @@ export function mountAgreement(
         panel = sequence.getBoundingClientRect();
       const top =
         panel.top +
-        (sequence.querySelector('.sequence-heading')?.getBoundingClientRect().height ?? 0);
+        (sequence.querySelector('.sequence-heading[data-sticky="true"]')?.getBoundingClientRect()
+          .height ?? 0);
       if (row.top < top) sequence.scrollTop += row.top - top;
       else if (row.bottom > panel.bottom) sequence.scrollTop += row.bottom - panel.bottom;
       if (row.left < panel.left || row.right > panel.right)
@@ -1104,6 +1105,15 @@ export function mountAgreement(
       return;
     }
     const panel = el<HTMLElement>('.step-panel');
+    let top = panel.getBoundingClientRect().top;
+    const bottom =
+      Math.min(window.innerHeight, el('.playback-panel').getBoundingClientRect().top) - 8;
+    if (top >= bottom - 40) {
+      window.scrollBy(0, top - 8);
+      top = panel.getBoundingClientRect().top;
+    }
+    // 固定操作部に覆われる部分を一覧のスクロール領域に含めない。
+    panel.style.maxHeight = `${Math.max(40, bottom - top)}px`;
     const a = row.getBoundingClientRect(),
       b = panel.getBoundingClientRect();
     if (a.top < b.top + 8 || a.height > b.height - 16) panel.scrollTop += a.top - b.top - 8;
