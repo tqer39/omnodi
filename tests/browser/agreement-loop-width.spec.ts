@@ -11,6 +11,80 @@ import { serializeDSL } from '../../src/core/serialize.js';
 const base = `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`;
 const simple = '利用者が受付へ資料を渡し、受付が受け取ります。';
 const full = '利用者から受付へ資料を送る設計です。方式、確認方法、失敗時の応答は未定です。';
+for (const surface of ['本体', '共有 HTML'])
+  for (const colorScheme of ['light', 'dark'] as const)
+    test(`一覧の見出し上に手順がはみ出さず、幅ボタンが次の操作を伝える（${surface}、${colorScheme}）`, async ({
+      page,
+    }, info) => {
+      const folder = mkdtempSync(join(tmpdir(), 'omnodi-reader-heading-'));
+      try {
+        const diagram = parseDSL(readFileSync('examples/agreement-branch.infra', 'utf8')).diagram!;
+        for (const step of diagram.agreement!.flows[0].chapters[0].steps)
+          step.simpleDescription =
+            '受付担当者が資料を受け取り、必要な項目を確かめ、利用者に結果を知らせます。'.repeat(4);
+        const source = serializeDSL(diagram);
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.emulateMedia({ colorScheme });
+        if (surface === '本体') {
+          await page.goto(`${base}/flow-editor.html`);
+          await page.locator('#open').setInputFiles({
+            name: 'fictional.infra',
+            mimeType: 'text/plain',
+            buffer: Buffer.from(source),
+          });
+        } else {
+          const input = join(folder, 'fictional.infra');
+          writeFileSync(input, source);
+          const output = join(folder, 'shared.html');
+          execFileSync(process.execPath, [
+            'dist/cli.js',
+            'html',
+            input,
+            '--style',
+            'agreement',
+            '--out',
+            output,
+          ]);
+          await page.goto(pathToFileURL(output).href);
+        }
+        await page.locator('#next').click();
+        await page.locator('#next').click();
+        await page.getByRole('button', { name: 'そろっている', exact: true }).click();
+        await page.mouse.move(0, 0);
+        const panel = page.locator('.step-panel');
+        await panel.evaluate((el) => (el.scrollTop = 137));
+        await expect
+          .poll(() =>
+            panel.evaluate((el) => {
+              const heading = el.querySelector('.step-heading')!,
+                bounds = el.getBoundingClientRect();
+              return {
+                scrolled: el.scrollTop > 0,
+                gap: heading.getBoundingClientRect().top - bounds.top,
+                opaque: getComputedStyle(heading).backgroundColor !== 'rgba(0, 0, 0, 0)',
+              };
+            }),
+          )
+          .toEqual({ scrolled: true, gap: 0, opaque: true });
+        await page.screenshot({ path: info.outputPath(`scrolled-${colorScheme}.png`) });
+        const button = page.locator('#reading-width');
+        await expect(button).toHaveAccessibleName('最大幅で読む');
+        await expect(button).not.toHaveAttribute('aria-pressed');
+        await expect(button).not.toHaveAttribute('title');
+        await button.click();
+        await expect(button).toHaveText('通常の幅に戻す');
+        await expect(button).toHaveAccessibleName('通常の幅に戻す');
+        await expect(button).not.toHaveAttribute('aria-pressed');
+        await expect(page.locator('.step-heading h3')).toHaveAttribute('aria-live', 'polite');
+        await expect(page.locator('.step-heading h3')).toHaveText('手順の説明（最大幅）');
+        await button.click();
+        await expect(button).toHaveAccessibleName('最大幅で読む');
+        await expect(page.locator('.wide-steps')).toHaveCount(0);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
+
 for (const surface of ['本体', '共有 HTML']) {
   for (const width of [1280, 400]) {
     test(`ループと説明幅を、再生・停止・分岐待ちで切り替える（${surface}、${width}px）`, async ({
@@ -137,7 +211,7 @@ for (const surface of ['本体', '共有 HTML']) {
         await step('plainOne');
         if (width === 1280) {
           await page.locator('#reading-width').click();
-          await expect(page.locator('#reading-width')).toHaveAttribute('aria-pressed', 'true');
+          await expect(page.locator('#reading-width')).toHaveText('通常の幅に戻す');
           const bounds = await page.locator('.step-panel').evaluate((panel) => ({
             width: panel.getBoundingClientRect().width,
             container: panel.closest('.agreement')!.getBoundingClientRect().width,
@@ -320,7 +394,7 @@ test('再描画と幅変更でループ・説明幅・位置を保ち、1手順�
   expect(await page.evaluate(() => scrollY)).toBe(0);
   const verify = async () => {
     await expect(page.locator('#loop')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.locator('#reading-width')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#reading-width')).toHaveText('通常の幅に戻す');
     await expect(page.locator('.sequence-message.active')).toHaveAttribute('data-step', 'store');
     await expect(page.locator('#play')).toHaveAttribute('aria-pressed', 'false');
   };
@@ -435,7 +509,7 @@ for (const surface of ['本体', '共有 HTML']) {
       await visibleControls();
       await page.locator('#reading-width').click();
       await page.mouse.move(0, 0);
-      await expect(page.locator('#reading-width')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#reading-width')).toHaveText('通常の幅に戻す');
       await visibleControls();
       await sequence();
       await page.keyboard.press('Tab');
@@ -468,10 +542,10 @@ for (const surface of ['本体', '共有 HTML']) {
       await expect(page.locator('.sequence-message.active')).toHaveAttribute('data-step', 'store');
       await page.setViewportSize({ width: 1280, height: 400 });
       await expect(page.locator('#reading-width')).toBeVisible();
-      await expect(page.locator('#reading-width')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#reading-width')).toHaveText('通常の幅に戻す');
       await sequence();
       await page.locator('#reading-width').click();
-      await expect(page.locator('#reading-width')).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.locator('#reading-width')).toHaveText('最大幅で読む');
       await expect(page.locator('#loop')).toHaveAttribute('aria-pressed', 'true');
     } finally {
       rmSync(folder, { recursive: true, force: true });
