@@ -230,6 +230,6 @@
 
 @media (min-width: 1240px) {
   #flow-editor {
-    padding-inline: clamp(0px, calc((100vw - 1248px) / 4), 24px);
+    padding-inline: clamp(0px, calc((100vw - 1280px) / 4), 24px);
   }
 }

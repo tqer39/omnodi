@@ -257,6 +257,8 @@ export function mountAgreement(
     if (disposed) return;
     root.classList.toggle('wide-steps', wideSteps);
     const widthButton = el<HTMLButtonElement>('#reading-width');
+    if (window.innerWidth < 1240 && document.activeElement === widthButton)
+      el<HTMLElement>('.sequence-scroll').focus({ preventScroll: true });
     widthButton.hidden = window.innerWidth < 1240;
     widthButton.textContent = wideSteps ? '通常の幅に戻す' : '最大幅で読む';
     const heading = el('.step-heading h3'),
@@ -816,6 +818,8 @@ export function mountAgreement(
     if (branchChanged) {
       branchKey = newBranchKey;
       el('.playback-panel').scrollTop = 0;
+      el('.caption').scrollTop = 0;
+      branchPanel.scrollTop = 0;
       branchPanel.replaceChildren();
       if (decisionStep?.decision) {
         const condition = document.createElement('p');
@@ -1029,12 +1033,25 @@ export function mountAgreement(
         'beforeend',
         `<section aria-label="仮の情報"><p>仮の情報 ${pendingFacts.length} 件</p><ul class="pending-facts">${pendingFacts.map(({ owner, fact }) => `<li class="fact tentative">${escape(owner)}：${escape(factLabel(fact.key))} — ${escape(agreementFactDetail(fact))}</li>`).join('')}</ul></section>`,
       );
+    const caption = el<HTMLElement>('.caption');
+    caption.tabIndex =
+      window.innerWidth <= 700 &&
+      window.innerHeight <= 600 &&
+      caption.scrollHeight > caption.clientHeight + 1
+        ? 0
+        : -1;
     if (branchChanged && waiting()) {
       const panel = el('.playback-panel');
       panel.scrollTop += Math.max(
         0,
         branchPanel.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom,
       );
+      const button = branchPanel.querySelector('button');
+      if (button)
+        branchPanel.scrollTop += Math.max(
+          0,
+          button.getBoundingClientRect().bottom - branchPanel.getBoundingClientRect().bottom + 4,
+        );
     }
   }
   function go(delta: number): void {
