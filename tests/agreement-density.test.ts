@@ -86,3 +86,80 @@ test('広い分岐の後に長い直列があっても列を図幅の外へ押�
   }
   for (const [i, s] of map.steps.entries()) assert.doesNotThrow(() => routeAgreement(map, s, i));
 });
+
+test('初出が早い保存先より、そこへ送る処理を先に並べる', () => {
+  const data = densityFixture(5),
+    chapter = data.flows[0].chapters[0];
+  const original = chapter.steps.find((s) => s.perspective === 'network')!;
+  chapter.steps = [
+    [0, 2],
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 4],
+    [4, 0],
+  ].map(([source, target], i) => ({
+    ...original,
+    id: `route${i}`,
+    source: `part${source}`,
+    target: `part${target}`,
+  }));
+  const map = layoutAgreement(data, chapter, 'network');
+  const order = [...map.nodes].sort((a, b) => a.x - b.x || a.y - b.y).map((n) => n.component.id);
+  assert.ok(order.indexOf('part1') < order.indexOf('part2'));
+});
+
+test('同じ部品間を行き来する番号札が増えたら縦の通路を広げる', () => {
+  const data = densityFixture(3),
+    chapter = data.flows[0].chapters[0];
+  const original = chapter.steps.find((s) => s.perspective === 'authentication')!;
+  chapter.steps = [
+    [0, 1],
+    [0, 2],
+    [1, 2],
+    [2, 1],
+    [1, 1],
+    [2, 2],
+  ].map(([source, target], i) => ({
+    ...original,
+    id: `route${i}`,
+    action: `資料の処理${i}`,
+    source: `part${source}`,
+    target: `part${target}`,
+  }));
+  const map = layoutAgreement(data, chapter, 'authentication');
+  const a = map.nodes.find((n) => n.component.id === 'part1')!,
+    b = map.nodes.find((n) => n.component.id === 'part2')!;
+  assert.equal(a.x, b.x);
+  assert.ok(Math.abs(a.y - b.y) - Math.min(a.height, b.height) >= 150);
+});
+
+for (const width of [750, 900, 1080])
+  test(`文字を縮小せず列を下段へ回せる幅 ${width}`, () => {
+    for (const count of [3, 5, 8, 12])
+      for (const perspective of ['process', 'network', 'authentication', 'security'] as const) {
+        const data = densityFixture(count, true, true),
+          chapter = data.flows[0].chapters[0];
+        const map = layoutAgreement(data, chapter, perspective, false, width);
+        assert.equal(map.width, width);
+        for (const node of map.nodes)
+          assert.ok(
+            node.x >= 0 && node.x + node.width <= width && node.y + node.height <= map.height,
+          );
+        for (const [i, step] of map.steps.entries())
+          assert.doesNotThrow(() => routeAgreement(map, step, i));
+      }
+  });
+
+for (const width of [320, 338, 363, 392])
+  test(`狭い画面でも図を横にはみ出さず文字の幅を残す ${width}`, () => {
+    const data = densityFixture(12, true, true),
+      chapter = data.flows[0].chapters[0];
+    for (const perspective of ['process', 'network', 'authentication', 'security'] as const) {
+      const map = layoutAgreement(data, chapter, perspective, true, width);
+      assert.equal(map.width, width);
+      for (const node of map.nodes) assert.ok(node.x >= 0 && node.x + node.width <= width);
+      for (const [i, step] of map.steps.entries())
+        assert.doesNotThrow(() => routeAgreement(map, step, i));
+    }
+  });

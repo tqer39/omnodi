@@ -5,9 +5,17 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
   await expect(page.locator('#map-title')).toHaveText(
     await page.locator('#perspectives [aria-pressed="true"]').innerText(),
   );
+  const limit = page.viewportSize()!.width <= 700 ? 392 : 1160;
+  const mapWidth = await page
+    .locator('.canvas')
+    .evaluate(
+      (canvas, limit) =>
+        Math.max(320, Math.min(limit, Math.floor(canvas.getBoundingClientRect().width) - 17)),
+      limit,
+    );
   await expect(page.locator('.canvas svg')).toHaveAttribute(
     'viewBox',
-    new RegExp(`^0 0 ${page.viewportSize()!.width <= 700 ? 392 : 1160} `),
+    new RegExp(`^0 0 ${mapWidth} `),
   );
   const collisions = await page.locator('.canvas svg').evaluate((svg) => {
     const world = svg.querySelector('.world')!;
@@ -96,6 +104,11 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         if (overlap(bounds, box(mark))) failures.push(`${identify(label)} × 停止印`);
     }
     const area = (svg as SVGSVGElement).viewBox.baseVal;
+    for (const text of [...world.querySelectorAll<SVGTextElement>('text')].filter(visible)) {
+      const matrix = text.getScreenCTM()!;
+      const font = parseFloat(getComputedStyle(text).fontSize) * Math.hypot(matrix.a, matrix.b);
+      if (font < 14) failures.push(`図内の文字 ${text.getAttribute('class')} が ${font}px`);
+    }
     for (const label of labels) {
       const r = box(label);
       if (r.x < 0 || r.y < 0 || r.x + r.width > area.width || r.y + r.height > area.height)

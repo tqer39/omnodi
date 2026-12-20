@@ -61,9 +61,12 @@ test('固定再生は枠外の手順だけ追い、詳しさとマウスの確�
   const canvas = page.locator('.canvas');
   const scroll = () => canvas.evaluate((c) => ({ left: c.scrollLeft, top: c.scrollTop }));
   await page.locator('#next').click();
-  expect(await scroll()).toEqual({ left: 0, top: 0 });
+  const firstShown = await scroll();
+  await page.locator('#previous').click();
+  await page.locator('#next').click();
+  expect(await scroll()).toEqual(firstShown);
   await page.locator('.step-list li').nth(2).click();
-  expect((await scroll()).top).toBeGreaterThan(0);
+  expect((await scroll()).top).toBeGreaterThan(firstShown.top);
   const shown = await scroll();
   await page.getByRole('button', { name: 'くわしく', exact: true }).click();
   expect(await scroll()).toEqual(shown);
@@ -128,7 +131,7 @@ for (const surface of ['本体', '共有 HTML'])
                   .evaluateAll((nodes) => nodes.map((n) => n.outerHTML)),
               ).toEqual(before);
               const geometry = await page.locator('.canvas').evaluate((canvas) => {
-                const labels = [...canvas.querySelectorAll<SVGGraphicsElement>('.node-label')];
+                const labels = [...canvas.querySelectorAll<SVGGraphicsElement>('svg text')];
                 return {
                   font: Math.min(
                     ...labels.map(

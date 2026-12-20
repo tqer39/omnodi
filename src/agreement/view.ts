@@ -208,11 +208,19 @@ export function mountAgreement(
   let cachedKey = '';
   let cachedMap: ReturnType<typeof layoutAgreement> | undefined;
   const map = () => {
-    const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}`;
+    // スクロールバー出現で再生途中の配置を変えないよう、最初から通常幅を予約する。
+    const availableWidth = Math.floor(canvas.getBoundingClientRect().width) - 17;
+    const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}:${availableWidth}`;
     if (!cachedMap || cachedKey !== key) {
       cachedKey = key;
       cachedMap = currentChapter()
-        ? layoutAgreement(agreement, currentChapter()!, perspective, window.innerWidth <= 700)
+        ? layoutAgreement(
+            agreement,
+            currentChapter()!,
+            perspective,
+            window.innerWidth <= 700,
+            availableWidth,
+          )
         : { width: 1160, height: 420, nodes: [], groups: [], steps: [] };
     }
     return cachedMap;
@@ -289,17 +297,13 @@ export function mountAgreement(
       '--map-height',
       `${(layout.height * canvas.clientWidth) / layout.width}px`,
     );
-    // 高さに合わせて文字を縮めず、収まらない分は表示枠の中に保持する。
-    const minimumFont = Math.min(...layout.nodes.map((n) => n.fontSize), 24);
+    // 注記・番号札・区画名・補助行も図内で 14px。高さで縮小せず、全ての文字を守る。
+    const mapWidth = Math.ceil(Math.max(canvas.clientWidth, layout.width));
     const fits =
-      minimumFont *
-        Math.min(canvas.clientWidth / layout.width, canvas.clientHeight / layout.height) >=
-      14;
-    const mapWidth = Math.ceil(
-      Math.max(canvas.clientWidth, fits ? 0 : (layout.width * 14) / minimumFont),
-    );
+      mapWidth <= canvas.clientWidth &&
+      (layout.height * mapWidth) / layout.width <= canvas.clientHeight;
     svg.style.width = `${mapWidth}px`;
-    svg.style.height = `${fits ? canvas.clientHeight : Math.ceil(Math.max(canvas.clientHeight, (layout.height * mapWidth) / layout.width))}px`;
+    svg.style.height = `${Math.ceil(Math.max(canvas.clientHeight, (layout.height * mapWidth) / layout.width))}px`;
     const step = layout.steps[displayedPosition - 1];
     const crowded =
       layout.nodes.length > 8 && layout.nodes.some((n) => n.height < 50 || n.width < 100);
