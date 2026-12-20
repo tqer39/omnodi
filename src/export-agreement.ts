@@ -22,6 +22,15 @@ export async function exportAgreementFile(
   const chapterIndex =
     options.chapter === undefined ? 0 : chapters.findIndex((c) => c.id === options.chapter);
   if (chapterIndex < 0 || !chapters.length) throw new Error('存在する章の ID を指定してください。');
+  const chapter = chapters[chapterIndex];
+  const available = agreementPerspectives.filter((view) =>
+    chapter.steps.some((step) => step.perspective === view),
+  );
+  if (options.perspective !== undefined && !available.includes(perspective as AgreementPerspective))
+    throw new Error(
+      `章「${chapter.id}」では ${perspective} は選べません。選べる観点: ${available.join(', ') || 'なし'}。`,
+    );
+
   if (options.detail && !['simple', 'full'].includes(options.detail))
     throw new Error('詳しさは simple/full を指定してください。');
   if (options.allowFree && !['true', 'false'].includes(options.allowFree))
