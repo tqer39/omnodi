@@ -10,13 +10,13 @@ diagram "架空の資料受付" {
     component archive "保管先" role="資料を保管する場所"
     flow intake "資料を受け付ける" {
       chapter reception "内容の確認" components=[visitor, desk, archive] {
-        step submit visitor -> desk perspective=process action="資料を送る" description="利用者が受付へ資料を送ります。" intent=allow
-        step check desk -> desk perspective=process action="内容を確認する" description="受付が必要な内容の有無を確認します。" intent=allow decision="必要な内容がそろっているか" outcomes=["そろっている", "不足している"]
-        step rejected desk -> visitor perspective=process action="不足を知らせる" description="受付が不足を知らせ、この依頼を終了します。" intent=allow branch=check outcome="不足している" terminal=true
-        step store desk -> archive perspective=process action="資料を保管する" description="受付が資料を保管先に送ります。" intent=allow branch=check outcome="そろっている" {
+        step submit visitor -> desk perspective=process action="資料を送る" description="利用者から受付へ資料を送信する設計で、通信方式・受信を確認する方法・送信できない場合の応答は未定です。" simpleDescription="利用者が受付へ資料を送ります。" intent=allow
+        step check desk -> desk perspective=process action="内容を確認する" description="受付が必要な内容の有無を確認して結果を選ぶ設計で、確認方式と確認できない場合の応答は未定です。" simpleDescription="受付が必要な内容の有無を確認します。" intent=allow decision="必要な内容がそろっているか" outcomes=["そろっている", "不足している"]
+        step rejected desk -> visitor perspective=process action="不足を知らせる" description="受付から利用者へ不足している内容を返して経路を終了する設計で、通信方式と応答の確認方法、返せない場合の対応は未定です。" simpleDescription="受付が不足を知らせ、この依頼を終了します。" intent=allow branch=check outcome="不足している" terminal=true
+        step store desk -> archive perspective=process action="資料を保管する" description="受付から保管先へ資料を書き込む設計で、保存方式・確認方法・失敗時の応答は未定です。" simpleDescription="受付が資料を保管先に送ります。" intent=allow branch=check outcome="そろっている" {
           fact flowStatus state=tentative value="提案した保管の流れ"
         }
-        step accepted desk -> visitor perspective=process action="受付を知らせる" description="受付が完了を知らせます。" intent=allow branch=check outcome="そろっている" terminal=true
+        step accepted desk -> visitor perspective=process action="受付を知らせる" description="受付から利用者へ受付完了を返して経路を終了する設計で、通信方式と応答の確認方法、返せない場合の対応は未定です。" simpleDescription="受付が完了を知らせます。" intent=allow branch=check outcome="そろっている" terminal=true
       }
     }
   }

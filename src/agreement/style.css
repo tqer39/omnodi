@@ -7,6 +7,7 @@
   --line: #93a4b8;
   --accent: #1556ad;
   --danger: #ad263e;
+  --preview: #006c61;
 }
 @media print {
   .toolbar,
@@ -17,6 +18,31 @@
   }
   .diagram-layout {
     display: block !important;
+  }
+  .sequence-scroll {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .playback-panel,
+  .sequence-heading {
+    position: static !important;
+  }
+  .playback-panel {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .preview-layer,
+  .sequence-preview-line,
+  [data-preview-only],
+  .emphasis-key {
+    display: none !important;
+  }
+  .reader-help {
+    display: none !important;
+  }
+  .perspective-help {
+    display: none !important;
   }
 }
 * {
@@ -82,7 +108,25 @@ select:focus-visible,
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 10px;
-  overflow: hidden;
+  overflow: clip;
+}
+.playback-panel {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: var(--paper);
+  max-height: 45vh;
+  overflow: auto;
+}
+.sequence-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+}
+.sequence-heading text {
+  fill: var(--ink);
+  font-size: 13px;
 }
 .toolbar {
   display: flex;
@@ -316,6 +360,7 @@ nav button {
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    --preview: #64e6d0;
     --paper: #142236;
     --surface: #1c2e45;
     --ink: #e3edf9;
@@ -382,6 +427,19 @@ nav button {
 .diagram-layout {
   display: grid;
   min-width: 0;
+}
+.diagram-main {
+  min-width: 0;
+}
+.perspective-help {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#perspectives button:disabled {
+  color: var(--muted);
+  opacity: 0.5;
 }
 .step-panel {
   border-top: 1px solid var(--line);
@@ -482,8 +540,16 @@ nav button {
   border-color: var(--accent);
 }
 .sequence-scroll {
-  overflow-x: auto;
+  /* 再生や一覧の予告で図が伸びても、後続のタップ対象を動かさない。 */
+  height: 260px;
+  max-height: calc(55vh - 16px);
+  overflow: auto;
   max-width: 100%;
+}
+@media (max-width: 1239px) {
+  .step-panel {
+    max-height: none !important;
+  }
 }
 .sequence-panel .sequence {
   display: block;
@@ -530,8 +596,82 @@ nav button {
   stroke-dasharray: none;
 }
 
+.emphasis-key,
+.reader-help {
+  margin: 0;
+  padding: 0 12px 8px;
+  font-size: 12px;
+}
+.emphasis-key span {
+  display: inline-block;
+  margin-right: 16px;
+}
+.current-key {
+  border-bottom: 4px solid var(--accent);
+}
+.preview-key {
+  border-bottom: 3px dotted var(--preview);
+  width: 24em;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.edge.active > path:first-of-type,
+.sequence .active .sequence-line {
+  stroke-width: 3;
+}
+.preview-layer {
+  pointer-events: none;
+}
+.preview-layer .preview-edge,
+.preview-layer .preview-node,
+.sequence .sequence-message.preview path.sequence-preview-line {
+  fill: none;
+  stroke: var(--preview);
+  stroke-width: 2;
+  stroke-dasharray: 2 3;
+}
+.preview-layer .preview-node {
+  stroke-width: 3;
+}
+.preview-layer .preview-stop {
+  stroke: var(--preview);
+  stroke-width: 3;
+  stroke-dasharray: none;
+}
+.preview-layer marker path {
+  fill: var(--preview);
+}
+.sequence marker.preview-marker path {
+  fill: var(--preview);
+}
+.preview-only-node rect {
+  fill: var(--paper);
+  stroke: var(--muted);
+}
+.step-list li.preview::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 2px dotted var(--preview);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.sequence-message[data-preview-only] .sequence-line {
+  visibility: hidden;
+}
+
 @media (min-width: 1240px) {
   html {
     scrollbar-gutter: stable;
   }
+}
+
+.preview-provisional {
+  fill: var(--preview);
+  stroke: var(--paper);
+  stroke-width: 4px;
+  paint-order: stroke;
+  text-anchor: middle;
+  font-size: 12px;
+  font-weight: 700;
 }

@@ -83,8 +83,9 @@ for (const [width, height] of [
     await page.getByRole('button', { name: '次のステップ', exact: true }).click();
     await expect(page.locator('.caption')).toContainText('申し込む');
     await expect(page.locator('.node-badge').first()).toHaveText('仮');
-    for (const label of ['ネットワーク', '認証', 'セキュリティ', '処理の流れ'])
-      await page.getByRole('button', { name: label, exact: true }).click();
+    for (const label of ['ネットワーク', '認証', 'セキュリティ'])
+      await expect(page.getByRole('button', { name: label, exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );

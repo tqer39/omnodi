@@ -15,6 +15,8 @@ import {
 import type { Agreement, AgreementPerspective, Diagram } from '../src/core/model.js';
 import { modelDSL, retainSourceEvidence } from '../src/assistant/model-context.js';
 import { buildMessages, validateDraft } from '../src/assistant/contract.js';
+import { agreementDescription, chapterPerspective } from '../src/core/agreement-view.js';
+import { readAgreementDraft, writeAgreementDraft } from '../src/core/agreement-editor.js';
 
 const source = readFileSync('examples/agreement-order.infra', 'utf8');
 const sample = (): Diagram => {
@@ -24,6 +26,46 @@ const sample = (): Diagram => {
 };
 const semantic = (value: unknown): unknown =>
   JSON.parse(JSON.stringify(value, (key, item) => (key === 'location' ? undefined : item)));
+
+test('平易な説明は DSL・JSON 保存で保持し、省略した説明は従来のまま使う', () => {
+  const diagram = sample();
+  const step = diagram.agreement!.flows[0].chapters[0].steps[0];
+  const original = step.description;
+  assert.equal(agreementDescription(step, false), original);
+  step.simpleDescription = '利用者が受付へ資料を送り、受付が受け取ります。';
+  const restored = parseDSL(serializeDSL(diagram));
+  assert.deepEqual(restored.diagnostics, []);
+  assert.deepEqual(semantic(restored.diagram), semantic(diagram));
+  assert.deepEqual(readAgreementDraft(writeAgreementDraft(diagram.agreement!)), diagram.agreement);
+  assert.equal(agreementDescription(step, false), step.simpleDescription);
+  assert.equal(agreementDescription(step, true), original);
+  for (const invalid of ['', '   ', true, 2, [], {}]) {
+    const bad = structuredClone(diagram.agreement!);
+    Object.assign(bad.flows[0].chapters[0].steps[0], { simpleDescription: invalid });
+    assert(
+      agreementDiagnostics(bad).some(
+        (d) => d.code === 'agreement.step' && d.message.includes('simpleDescription'),
+      ),
+    );
+  }
+  for (const invalid of ['2', '""', '"   "', 'true', '[]'])
+    assert(
+      parseDSL(
+        serializeDSL(diagram).replace(/simpleDescription="[^"]*"/, `simpleDescription=${invalid}`),
+      ).diagnostics.some((d) => d.code === 'agreement.step'),
+    );
+});
+
+test('章の観点は希望を優先し、処理の流れ、定義順の最初へ代替する', () => {
+  const chapter = sample().agreement!.flows[0].chapters[0];
+  assert.equal(chapterPerspective(chapter, 'security'), 'security');
+  chapter.steps = chapter.steps.filter((s) => s.perspective !== 'security');
+  assert.equal(chapterPerspective(chapter, 'security'), 'process');
+  assert.equal(chapterPerspective(chapter, 'security', 'authentication'), 'authentication');
+  chapter.steps = chapter.steps.filter((s) => s.perspective !== 'process');
+  assert.equal(chapterPerspective(chapter, 'security'), 'network');
+  assert.equal(chapterPerspective(undefined, 'security'), 'security');
+});
 
 test('4 観点・分岐後の処理・最初への戻り・仮情報・コード参照を往復で保持する', () => {
   const diagram = sample();

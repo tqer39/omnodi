@@ -246,6 +246,7 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
         ...viewState,
         chapterIndex: agreement.flows[0].chapters.length - 1,
         perspective: requestedPerspective,
+        preferredPerspective: requestedPerspective,
         position: 0,
         camera: { x: 0, y: 0, scale: 1 },
       };

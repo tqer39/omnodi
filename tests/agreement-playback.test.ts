@@ -21,6 +21,28 @@ const source = readFileSync('examples/agreement-branch.infra', 'utf8');
 const parsed = () => parseDSL(source).diagram!;
 const steps = () => parsed().agreement!.flows[0].chapters[0].steps;
 
+test('シーケンスの確定位置とプレビューを別々に描き、重複と未再生の経路混入を防ぐ', () => {
+  const agreement = parsed().agreement!;
+  const items = steps();
+  const route = [1, 2];
+  const before = agreementSequence(agreement, items, route, 2);
+  const overlap = agreementSequence(agreement, items, route, 2, 2);
+  const classes = /<g class="([^"]*)" data-step="check"[^>]*aria-current="step"/
+    .exec(overlap)![1]
+    .split(/\s+/);
+  assert(classes.includes('active') && classes.includes('preview'));
+  assert.equal((overlap.match(/data-step="check"/g) ?? []).length, 1);
+  assert.match(overlap, /class="sequence-preview-line"/);
+  const currentLine = (svg: string) =>
+    /data-step="check"[\s\S]*?class="sequence-line" d="([^"]+)"/.exec(svg)![1];
+  assert.equal(currentLine(overlap), currentLine(before));
+  const future = agreementSequence(agreement, items, route, 2, 4);
+  assert.match(future, /data-step="store" data-preview-only="true"/);
+  assert.doesNotMatch(future, /data-step="rejected"/);
+  assert.deepEqual(route, [1, 2]);
+  assert.equal(agreementSequence(agreement, items, route, 2), before);
+});
+
 test('判定まで共通部分を一度だけ読み、選択した経路の終了で止まる', () => {
   assert.deepEqual(agreementPlayback(steps(), {}), [1, 2]);
   assert.deepEqual(agreementPlayback(steps(), { check: '不足している' }), [1, 2, 3]);
@@ -235,7 +257,7 @@ test('入れ子と複数の判定の到達性は、各選択を再生した結�
 test('シーケンスの読み上げ名に現在の経路の主体・送受信・処理順を含める', () => {
   const agreement = parsed().agreement!;
   const sequence = agreementSequence(agreement, steps(), [1, 2, 4], 4);
-  assert.match(sequence, /aria-label="[^"]*登場主体：利用者、受付、保管先/);
+  assert.match(sequence, /aria-label="[^"]*やり取りする相手：利用者、受付、保管先/);
   assert.match(sequence, /1番目、利用者から受付へ/);
   assert.match(
     sequence,
@@ -251,4 +273,14 @@ test('静的な図の凡例は判定条件・結果ごとの番号・終了応�
   assert.ok(legend.includes('結果「不足している」 → ステップ 3'));
   assert.ok(legend.includes('3. 不足を知らせる — この応答で経路を終了'));
   assert.deepEqual(agreementBranchLegend([steps()[0]]), []);
+});
+
+test('シーケンスの長い主体名は省略せず固定を外す', () => {
+  const agreement = parsed().agreement!;
+  const name = '架空の長い受付名'.repeat(20);
+  agreement.components[0].label = name;
+  const sequence = agreementSequence(agreement, steps(), [1], 1);
+  assert.match(sequence, /data-sticky="false"/);
+  assert.ok(sequence.includes(`<title>${name}</title>`));
+  assert.match(agreementSequence(parsed().agreement!, steps(), [1], 1), /data-sticky="true"/);
 });

@@ -206,7 +206,15 @@ node dist/cli.js validate examples/agreement-branch.infra
 node dist/cli.js html examples/agreement-branch.infra --style agreement --out branch.html
 ```
 
-DSL の書き方と旧 CLI のエラーは [分岐の参照例](skills/omnodi/references/branch.md) と [DSL 仕様](docs/dsl.md#再生途中の判定と経路) を参照してください。分岐のない図の直線再生も引き続き使えます。
+シーケンス図は広い幅でも狭い幅でも地図のすぐ下に表示します。「やさしく」向けの文は任意の `simpleDescription`、「くわしく」は `description` に書けます。`simpleDescription` を省略した既存ファイルは、必須の `description` を両方の表示に使います。`description` の省略や空文字はエラーになります。いまの章に手順がない観点は選べません。章を手動で選ぶとき、選んでいた観点がなければ「処理の流れ」、それもなければ最初にある観点を代わりに表示し、元の観点がある章へ戻ると復元します。
+前後の移動・自動再生では表示中の代替観点を続け、元の観点がある章で復元します。
+「やさしく」は非エンジニア向け、「くわしく」はエンジニア向けです。公式スキルで新しい図を作るときは、それぞれの説明を必ず書きます。`simpleDescription` がなく `description` だけの既存の図も引き続き使えます。
+両方の文を持つ新規作成の例は [agreement-audience.infra](examples/agreement-audience.infra) にあります。
+一覧をマウスやキーボードで確認しても、現在の手順と説明は保ちます。確認中の手順は別色の点線を前面に重ね、描き足しではその手順だけ一時的に描きます。確認中は再生の待ち時間を止め、離れたら残り時間から再開します。SVG・印刷には確認表示を残しません。
+
+CLIで `--perspective` を明示すると、選んだ章にその観点の手順がなければエラーとし、その章で選べる観点を伝えます。`--chapter` の省略時は最初の章を検査します。観点の指定がない場合と画面での章切り替えでは、従来の代替表示を使います。
+
+DSL の書き方と旧 CLI のエラーは [分岐の参照例](skills/omnodi/references/branch.md) と [DSL 仕様](docs/dsl.md#再生途中の判定と経路)、説明の書き分けは [読み手に合わせた説明](docs/dsl.md#読み手に合わせた説明) を参照してください。分岐のない図の直線再生も引き続き使えます。
 
 [Agent Skills 仕様](https://agentskills.io/specification)に沿った単一の公式スキル
 [`skills/omnodi`](skills/omnodi/SKILL.md) を同梱しています。自然言語からの図の作成・修正、

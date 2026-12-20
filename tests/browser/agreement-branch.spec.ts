@@ -322,7 +322,7 @@ test('入れ子の判定から直前と外側の分岐へ戻り、以前の結�
   ).toHaveCount(0);
 });
 
-test('空の観点から次章へ進め、分岐の終了応答は次章へ進めない', async ({ page }) => {
+test('手順のない観点は選べず、分岐の終了応答は次章へ進めない', async ({ page }) => {
   const agreement = parseDSL(source).diagram!.agreement!;
   const chapters = agreement.flows[0].chapters;
   chapters.push({
@@ -346,8 +346,9 @@ test('空の観点から次章へ進め、分岐の終了応答は次章へ進�
     mimeType: 'application/json',
     buffer: Buffer.from(writeAgreementDraft(agreement)),
   });
+  await expect(page.getByRole('button', { name: 'ネットワーク', exact: true })).toBeDisabled();
+  await page.locator('.chapter-label select').selectOption('1');
   await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
-  await expect(page.locator('#progress')).toHaveText('0 / 0');
   await page.getByRole('button', { name: '次のステップ', exact: true }).click();
   await expect(page.locator('#progress')).toHaveText('1 / 1');
   await page.locator('.chapter-label select').selectOption('0');

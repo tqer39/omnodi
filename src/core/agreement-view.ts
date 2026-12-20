@@ -1,3 +1,4 @@
+import { agreementPerspectives } from './model.js';
 import type {
   Agreement,
   AgreementChapter,
@@ -6,6 +7,26 @@ import type {
   AgreementPerspective,
   AgreementStep,
 } from './model.js';
+
+export function agreementDescription(step: AgreementStep, detailed: boolean): string {
+  return detailed ? step.description : (step.simpleDescription ?? step.description);
+}
+
+/** 一時的な代替表示で、利用者が選んだ観点を上書きしない。 */
+export function chapterPerspective(
+  chapter: AgreementChapter | undefined,
+  preferred: AgreementPerspective,
+  fallback?: AgreementPerspective,
+): AgreementPerspective {
+  const available = agreementPerspectives.filter((p) =>
+    chapter?.steps.some((s) => s.perspective === p),
+  );
+  return available.includes(preferred)
+    ? preferred
+    : fallback && available.includes(fallback)
+      ? fallback
+      : (available[0] ?? preferred);
+}
 
 export const perspectiveLabels: Record<AgreementPerspective, string> = {
   process: '処理の流れ',

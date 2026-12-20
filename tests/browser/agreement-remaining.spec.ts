@@ -228,7 +228,9 @@ for (const width of [1280, 400]) {
       await expect(edge).not.toHaveClass(/tentative/);
       await expect(edge.locator('.provisional')).toHaveCount(0);
       await expect(
-        page.getByRole('img', { name: /登場主体：利用者、受付、保管先。1番目、利用者から受付へ/ }),
+        page.getByRole('img', {
+          name: /やり取りする相手：利用者、受付、保管先。1番目、利用者から受付へ/,
+        }),
       ).toBeVisible();
       await expect(page.locator('.sequence')).toHaveAttribute(
         'aria-label',

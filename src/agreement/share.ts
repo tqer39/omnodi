@@ -67,7 +67,9 @@ export function standaloneSVG(svg: SVGSVGElement): string {
       properties.map((key) => `${key}:${style.getPropertyValue(key)}`).join(';'),
     );
   });
-  copy.querySelectorAll('animateMotion, .flow-dot').forEach((node) => node.remove());
+  copy
+    .querySelectorAll('animateMotion, .flow-dot, .preview-layer')
+    .forEach((node) => node.remove());
   copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   const viewBox = svg.viewBox.baseVal;
   copy.setAttribute('width', String(viewBox.width));

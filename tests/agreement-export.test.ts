@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { serializeDSL } from '../src/core/serialize.js';
 import { parseDSL } from '../src/core/parser.js';
 import { exportSVG } from '../src/core/static-svg.js';
 import { embedAgreement } from '../src/agreement/share.js';
@@ -99,4 +100,95 @@ test('指定なし SVG は既存サンプルの基準と一致する', async () 
     createHash('sha256').update(svg).digest('hex'),
     '102fc807f64b1a5f4d9b72787201105ad547525e9dc9f8da710756dca361e2c9',
   );
+});
+
+test('CLIで明示された観点に手順がなければ、選べる観点を伝えて既存の出力を保つ', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-explicit-perspective-'));
+  try {
+    const diagram = parseDSL(readFileSync('examples/agreement-branch.infra', 'utf8')).diagram!;
+    const first = diagram.agreement!.flows[0].chapters[0];
+    diagram.agreement!.flows[0].chapters.push({
+      ...first,
+      id: 'networkOnly',
+      label: '接続の章',
+      steps: first.steps.map((s) => ({
+        ...s,
+        id: `net_${s.id}`,
+        perspective: 'network',
+        ...(s.branch ? { branch: `net_${s.branch}` } : {}),
+      })),
+    });
+    const input = join(folder, 'fictional.infra');
+    writeFileSync(input, serializeDSL(diagram));
+    for (const format of ['html', 'svg'])
+      for (const [chapter, perspective, available] of [
+        [first.id, 'network', 'process'],
+        ['networkOnly', 'process', 'network'],
+        [undefined, 'network', 'process'],
+      ] as const) {
+        const output = join(folder, `result.${format}`);
+        writeFileSync(output, '元の出力');
+        const run = spawnSync(
+          process.execPath,
+          [
+            '--import',
+            'tsx',
+            'src/cli.ts',
+            format,
+            input,
+            '--style',
+            'agreement',
+            ...(chapter === undefined ? [] : ['--chapter', chapter]),
+            '--perspective',
+            perspective,
+            '--out',
+            output,
+          ],
+          { encoding: 'utf8' },
+        );
+        assert.equal(run.status, 1, `${format} ${chapter} ${perspective}`);
+        assert.match(run.stderr, new RegExp(chapter ?? first.id));
+        const choices = run.stderr.split(/\r?\n/).find((line) => line.includes('選べる観点: '));
+        assert.equal(choices?.split('選べる観点: ')[1], `${available}。`);
+        assert.equal(readFileSync(output, 'utf8'), '元の出力');
+      }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('CLIはdescriptionを必須とし、simpleDescriptionだけを省略可能にする', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-attributes-'));
+  try {
+    for (const [attributes, status] of [
+      ['description="受付が資料を受け取ります。"', 0],
+      [
+        'description="受付が資料を受け取ります。" simpleDescription="受付が資料を受け取ります。"',
+        0,
+      ],
+      ['description=""', 1],
+      ['simpleDescription="受付が資料を受け取ります。"', 1],
+    ] as const) {
+      const input = join(folder, 'fictional.infra');
+      writeFileSync(
+        input,
+        `diagram "架空の受付" { agreement {
+     component visitor "利用者" role="利用者"
+     component desk "受付" role="窓口"
+     flow intake "受付" { chapter first "受付" components=[visitor,desk] {
+      step one visitor -> desk perspective=process action="渡す" ${attributes} intent=allow
+     }}
+   }}`,
+      );
+      const run = spawnSync(
+        process.execPath,
+        ['--import', 'tsx', 'src/cli.ts', 'validate', input],
+        { encoding: 'utf8' },
+      );
+      assert.equal(run.status, status, run.stderr);
+      if (status === 1) assert.match(run.stderr, /\[agreement\.step\].*説明/);
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

@@ -130,6 +130,8 @@ export interface AgreementStep {
   perspective: AgreementPerspective;
   action: string;
   description: string;
+  /** 専門用語を知らない読み手への説明。省略時は従来の説明を使う。 */
+  simpleDescription?: string;
   /** 設計上の意図であり、通信成立や実効権限を証明しない。 */
   intent: 'allow' | 'block';
   /** 判定地点で再生を止め、利用者が結果を選ぶ。 */
