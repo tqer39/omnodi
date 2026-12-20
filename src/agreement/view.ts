@@ -818,7 +818,18 @@ export function mountAgreement(
     if (branchChanged) {
       branchKey = newBranchKey;
       el('.playback-panel').scrollTop = 0;
-      el('.caption').scrollTop = 0;
+      const caption = el<HTMLElement>('.caption');
+      // キー操作のスクロールアニメーションも止め、次の説明を先頭から読めるようにする。
+      caption.style.overflow = 'clip';
+      caption.scrollTop = 0;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (!disposed) {
+            caption.style.overflow = '';
+            caption.scrollTop = 0;
+          }
+        }),
+      );
       branchPanel.scrollTop = 0;
       branchPanel.replaceChildren();
       if (decisionStep?.decision) {

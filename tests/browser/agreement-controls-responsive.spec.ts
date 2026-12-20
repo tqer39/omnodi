@@ -90,10 +90,14 @@ for (const surface of ['本体', '共有 HTML']) {
       await page.locator('#loop').click();
       await page.locator('#next').click();
       await controls(page);
-      await page.locator('.caption').evaluate((el) => (el.scrollTop = el.scrollHeight));
-      expect(await page.locator('.caption').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+      await page.locator('.caption').focus();
+      for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+      await expect
+        .poll(() => page.locator('.caption').evaluate((el) => el.scrollTop))
+        .toBeGreaterThan(0);
       await page.locator('#next').click();
       await controls(page);
+      await page.waitForTimeout(400);
       expect(await page.locator('.caption').evaluate((el) => el.scrollTop)).toBe(0);
       const branch = page.getByRole('button', { name: 'そろっている', exact: true });
       expect(
