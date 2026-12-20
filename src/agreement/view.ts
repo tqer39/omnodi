@@ -1164,11 +1164,13 @@ export function mountAgreement(
     if (before !== preview()) previewChanged();
     if (e.target instanceof HTMLElement) {
       const target = e.target;
-      if (window.innerWidth >= 1240) revealRow(target);
-      else if (target.matches(':focus-visible'))
-        requestAnimationFrame(() => {
-          if (!disposed && document.activeElement === target) revealRow(target);
-        });
+      if (target.matches(':focus-visible')) {
+        if (window.innerWidth >= 1240) revealRow(target);
+        else
+          requestAnimationFrame(() => {
+            if (!disposed && document.activeElement === target) revealRow(target);
+          });
+      }
     }
   });
   list.addEventListener('focusout', (e) => {
