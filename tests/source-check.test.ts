@@ -1,0 +1,348 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { parseDSL, validateDiagram } from '../src/core/index.js';
+import {
+  checkAgreementSource,
+  isSecretPath,
+  parseClones,
+  sourceDigest,
+} from '../src/source-check.js';
+
+// フックから実行された場合も、このリポジトリの GIT_DIR などを引き継がない。
+const gitEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+};
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', ['-c', 'user.name=Sample', '-c', 'user.email=sample@example.com', ...args], {
+    cwd,
+    env: gitEnv,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+const file = 'src/login.ts';
+const body = ['one', 'two', 'PRIVATE_BODY', 'four', 'five'];
+const digest = sourceDigest(body.slice(1, 3));
+
+function setup(t: TestContext) {
+  const base = mkdtempSync(join(tmpdir(), 'omnodi-source-check-test-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const clone = join(base, 'clone');
+  mkdirSync(clone);
+  git(clone, 'init', '-q', '-b', 'main');
+  const write = (path: string, text: string): void => {
+    mkdirSync(dirname(join(clone, path)), { recursive: true });
+    writeFileSync(join(clone, path), text);
+  };
+  const commit = (): string => {
+    git(clone, 'add', '--', '.');
+    git(clone, 'commit', '-q', '--allow-empty', '-m', 'sample');
+    return git(clone, 'rev-parse', 'HEAD');
+  };
+  write(file, body.join('\n') + '\n');
+  return { base, clone, write, commit };
+}
+const design = (commit: string, attributes = `digest="${digest}"`, path = file, lines = '2, 3') =>
+  `diagram "架空" { agreement {
+    source site repository="https://git.example.com/sample/site" commit="${commit}"
+    component a "利用者" role="利用"
+    component b "受付" role="受付"
+    flow f "流れ" { chapter c "章" components=[a, b] {
+      step s a -> b perspective=process action="頼む" description="頼みます。" simpleDescription="頼みます。" intent=allow {
+        trace source=site state=confirmed { call login file="${path}" lines=[${lines}] ${attributes} description="確かめる" }
+      }
+    } }
+  } }`;
+const diagram = (text: string) => {
+  const parsed = parseDSL(text);
+  assert.deepEqual(parsed.diagnostics, []);
+  return validateDiagram(parsed.diagram);
+};
+const check = async (clone: string, text: string) => {
+  const result = await checkAgreementSource(diagram(text), new Map([['site', clone]]));
+  const output = result.lines.join('\n');
+  assert(!output.includes('PRIVATE_BODY'), 'コード本文を出さない');
+  assert(!output.includes(clone), '手元のパスを出さない');
+  return { ...result, output };
+};
+const unverified = async (clone: string, text: string, reason: string) => {
+  const result = await check(clone, text);
+  assert.equal(result.unverified, 1);
+  assert.equal(result.matched, 0);
+  assert(result.output.includes(reason), result.output);
+  return result;
+};
+
+test('コミット・行・内容がそろえば一致とし、CRLF と pack と分離 HEAD でも同じ結果になる', async (t) => {
+  const { clone, write, commit } = setup(t);
+  const first = commit();
+  assert.equal((await check(clone, design(first))).matched, 1);
+  git(clone, 'gc', '-q');
+  git(clone, 'checkout', '-q', '--detach');
+  assert.equal((await check(clone, design(first))).matched, 1);
+  write(file, body.join('\r\n'));
+  const crlf = commit();
+  assert.equal((await check(clone, design(crlf))).matched, 1);
+  assert.equal(
+    (await check(clone, design(crlf, `digest="${sourceDigest([body[4]])}"`, file, '5, 5'))).matched,
+    1,
+  );
+});
+
+test('digest がなければ未再確認とし、追記用の値を示す', async (t) => {
+  const { clone, commit } = setup(t);
+  const first = commit();
+  const result = await unverified(clone, design(first, ''), '（digest）がない');
+  const shown = /digest="(sha256:[0-9a-f]{64})"/.exec(result.output)![1];
+  assert.equal(shown, digest);
+});
+
+test('HEAD が進むと、同じ内容・変更・行不足・削除を分けて未再確認にする', async (t) => {
+  const { clone, write, commit } = setup(t);
+  const text = design(commit());
+  write('other.ts', 'x\n');
+  commit();
+  await unverified(clone, text, 'この範囲の内容は同じ');
+  write(file, ['one', 'changed', ...body.slice(2)].join('\n'));
+  const changed = commit();
+  await unverified(clone, text, 'この範囲の内容が変わっている');
+  // コミットだけを新しくしても、読み直していない記録は一致にならない。
+  const bumped = await unverified(clone, design(changed), '（digest）と違う');
+  assert(!bumped.output.includes('追記'), '違った内容の値を貼り付け用に示さない');
+  write(file, 'one\n');
+  await unverified(clone, design(commit()), '行が足りない（全 1 行）');
+  await unverified(clone, text, 'HEAD：行が足りない（全 1 行）');
+  rmSync(join(clone, file));
+  commit();
+  await unverified(clone, text, 'HEAD：ファイルがない');
+});
+
+test('記録したコミットがない浅い clone では、分かる範囲だけを示す', async (t) => {
+  const { base, clone, write, commit } = setup(t);
+  const first = commit();
+  write('other.ts', 'x\n');
+  commit();
+  const shallow = join(base, 'shallow');
+  git(base, 'clone', '-q', '--depth=1', `file://${clone}`, shallow);
+  const result = await unverified(shallow, design(first), '記録したコミットが clone にない');
+  assert(result.output.includes('この範囲の内容は同じ'));
+  await unverified(shallow, design(first, ''), '変わったか分からない');
+});
+
+test('作業ツリーの未コミットの変更は読まない', async (t) => {
+  const { clone, write, commit } = setup(t);
+  const first = commit();
+  write(file, 'uncommitted\n');
+  assert.equal((await check(clone, design(first))).matched, 1);
+});
+
+test('シンボリックリンク・秘密情報・バイナリは読まない', async (t) => {
+  const { base, clone, write, commit } = setup(t);
+  writeFileSync(join(base, 'outside.ts'), body.join('\n'));
+  symlinkSync('../outside.ts', join(clone, 'link.ts'));
+  symlinkSync('src', join(clone, 'linked'));
+  write('.env.local', body.join('\n'));
+  write('binary.ts', 'a\0\nb\nc\n');
+  const first = commit();
+  for (const [path, reason] of [
+    ['link.ts', 'シンボリックリンク'],
+    ['linked/login.ts', 'シンボリックリンク'],
+    ['.env.local', '秘密情報'],
+    ['binary.ts', 'テキストではない'],
+    ['src', 'ファイルがない'],
+    ['src/*.ts', 'ファイルがない'],
+  ]) {
+    const result = await unverified(clone, design(first, '', path), reason);
+    assert(!result.output.includes('sha256:'), path);
+  }
+  for (const path of [
+    '.env',
+    'app/.ENV.production',
+    'prod.env',
+    '.dev.vars',
+    '.npmrc',
+    'certs/site.pem',
+    'a.key',
+    'infra/main.tfstate.backup',
+    'x.tfvars',
+    '.ssh/config',
+    'id_ed25519',
+    'config/secrets.yaml',
+    'client_secret_1.json',
+    'my-service-account.json',
+    '.git/config',
+  ])
+    assert(isSecretPath(path), path);
+  for (const path of ['src/secrets.ts', 'src/credentials/load.ts', 'src/keyboard.ts', 'env.ts'])
+    assert(!isSecretPath(path), path);
+});
+
+test('clone の外を参照する .git は拒否する', async (t) => {
+  const { base, clone, commit } = setup(t);
+  const text = design(commit());
+  const worktree = join(base, 'worktree');
+  git(clone, 'worktree', 'add', '-q', '--detach', worktree);
+  await assert.rejects(check(worktree, text), /\.git ディレクトリがありません/);
+  const shared = join(base, 'shared');
+  git(base, 'clone', '-q', '--shared', clone, shared);
+  await assert.rejects(check(shared, text), /別の場所のオブジェクト/);
+  const linked = join(base, 'linked');
+  mkdirSync(linked);
+  symlinkSync(join(clone, '.git'), join(linked, '.git'));
+  await assert.rejects(check(linked, text), /\.git ディレクトリがありません/);
+  await assert.rejects(check(join(base, 'none'), text), /見つかりません/);
+
+  renameSync(join(clone, '.git/HEAD'), join(base, 'HEAD'));
+  symlinkSync(join(base, 'HEAD'), join(clone, '.git/HEAD'));
+  await assert.rejects(check(clone, text), /シンボリックリンク/);
+  rmSync(join(clone, '.git/HEAD'));
+  writeFileSync(join(clone, '.git/HEAD'), 'ref: refs/../../../HEAD\n');
+  await assert.rejects(check(clone, text), /HEAD のコミットを読めません/);
+  renameSync(join(base, 'HEAD'), join(clone, '.git/HEAD'));
+  renameSync(join(clone, '.git/objects/pack'), join(base, 'pack'));
+  symlinkSync(join(base, 'pack'), join(clone, '.git/objects/pack'));
+  await assert.rejects(check(clone, text), /別の場所のオブジェクト/);
+});
+
+test('clone の設定・フック・遅延取得から外部のコマンドを動かさない', async (t) => {
+  const { base, clone, commit } = setup(t);
+  const first = commit();
+  const marker = join(base, 'marker');
+  const script = join(base, 'run.sh');
+  writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
+  chmodSync(script, 0o755);
+  const blob = git(clone, 'rev-parse', `HEAD:${file}`);
+  for (const [key, value] of [
+    ['core.repositoryformatversion', '1'],
+    ['extensions.partialClone', 'origin'],
+    ['remote.origin.url', `ext::${script}`],
+    ['remote.origin.promisor', 'true'],
+    ['protocol.ext.allow', 'always'],
+    ['core.fsmonitor', script],
+    ['core.pager', script],
+    ['core.hooksPath', base],
+    ['filter.x.smudge', script],
+    ['diff.x.textconv', script],
+  ])
+    git(clone, 'config', key, value);
+  writeFileSync(join(clone, '.git/info/attributes'), '* filter=x diff=x\n');
+  rmSync(join(clone, '.git/objects', blob.slice(0, 2), blob.slice(2)));
+
+  // 対照：clone の設定を読む通常の git では、取得のためのコマンドが動く。
+  assert.throws(() => git(clone, 'cat-file', 'blob', blob));
+  assert(existsSync(marker));
+  rmSync(marker);
+  await unverified(clone, design(first), 'ファイルの内容が clone にない');
+  assert(!existsSync(marker));
+});
+
+test('呼び出し元の GIT_* 環境変数に影響されず、clone を変更せず、一時ファイルを残さない', async (t) => {
+  const { base, clone, commit } = setup(t);
+  const first = commit();
+  const temporary = join(base, 'tmp');
+  mkdirSync(temporary);
+  const list = () => readdirSync(clone, { recursive: true }).map(String).sort();
+  const before = list();
+  const saved = { ...process.env };
+  t.after(() => {
+    process.env = saved;
+  });
+  process.env = {
+    ...saved,
+    TMPDIR: temporary,
+    GIT_DIR: base,
+    GIT_OBJECT_DIRECTORY: base,
+    GIT_TRACE: join(base, 'trace.log'),
+    GIT_CONFIG_COUNT: 'broken',
+  };
+  assert.equal((await check(clone, design(first))).matched, 1);
+  assert(!existsSync(join(base, 'trace.log')));
+  assert.deepEqual(list(), before);
+  assert.deepEqual(readdirSync(temporary), []);
+});
+
+test('SHA-256 形式の clone も読める', async (t) => {
+  const { base } = setup(t);
+  const clone = join(base, 'sha256');
+  mkdirSync(join(clone, 'src'), { recursive: true });
+  git(clone, 'init', '-q', '--object-format=sha256');
+  writeFileSync(join(clone, file), body.join('\n'));
+  git(clone, 'add', '--', file);
+  git(clone, 'commit', '-q', '-m', 'sample');
+  const head = git(clone, 'rev-parse', 'HEAD');
+  assert.equal(head.length, 64);
+  assert.equal((await check(clone, design(head))).matched, 1);
+  await unverified(clone, design(head.slice(0, 40)), '記録したコミットが clone にない');
+});
+
+test('指定した source の clone だけを読み、指定の誤りを拒否する', async (t) => {
+  const { clone, commit } = setup(t);
+  const text = design(commit()).replace(
+    'component a',
+    `source other repository="https://git.example.com/sample/other" commit="${'a'.repeat(40)}"\n    component a`,
+  );
+  const result = await checkAgreementSource(
+    diagram(text.replace('trace source=site', 'trace source=other')),
+    new Map([['site', clone]]),
+  );
+  assert.equal(result.unverified, 1);
+  assert(result.lines.join('\n').includes('clone の指定がない'));
+  await assert.rejects(
+    checkAgreementSource(diagram(text), new Map([['none', clone]])),
+    /source ID/,
+  );
+  assert.deepEqual(
+    [...parseClones(['--clone', 'a=/x=y', '--clone', 'b=z'])],
+    [
+      ['a', '/x=y'],
+      ['b', 'z'],
+    ],
+  );
+  for (const args of [
+    [],
+    ['--clone'],
+    ['--clone', '/x'],
+    ['--clone', 'a='],
+    ['--out', 'a=b'],
+    ['--clone', 'a=x', '--clone', 'a=y'],
+  ])
+    assert.throws(() => parseClones(args));
+});
+
+test('CLI は終了コードで結果を分け、図のファイルを書き換えない', async (t) => {
+  const { base, clone, write, commit } = setup(t);
+  const input = join(base, 'design.infra');
+  const text = design(commit());
+  writeFileSync(input, text);
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args], { encoding: 'utf8' });
+  const ok = run('trace-check', input, '--clone', `site=${clone}`);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /一致 1 件、未再確認 0 件/);
+  write(file, 'changed\n');
+  commit();
+  const changed = run('trace-check', input, '--clone', `site=${clone}`);
+  assert.equal(changed.status, 2, changed.stderr);
+  assert.match(changed.stdout, /未再確認：s \/ login/);
+  assert.equal(readFileSync(input, 'utf8'), text);
+  const missing = run('trace-check', input);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /--clone/);
+  assert.equal(run('validate', input, '--clone', `site=${clone}`).status, 1);
+});

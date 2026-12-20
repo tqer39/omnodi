@@ -139,6 +139,8 @@ export interface AgreementTraceItem {
   function?: string;
   file?: string;
   lines?: [number, number];
+  /** 読んだときの範囲の内容。後で内容が変わったかだけを調べ、説明の正しさは示さない。 */
+  digest?: string;
   description: string;
   outcome?: string;
   response?: string;

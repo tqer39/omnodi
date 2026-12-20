@@ -154,6 +154,7 @@ export function validateAgreementTrace(
         'function',
         'file',
         'lines',
+        'digest',
         'description',
         'outcome',
         'response',
@@ -210,8 +211,19 @@ export function validateAgreementTrace(
           'trace.lines',
           'lines は [開始行, 終了行] の 1 以上の整数で、開始行を終了行以下にしてください。',
         );
+      if (
+        item.digest !== undefined &&
+        (typeof item.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.digest))
+      )
+        fail(
+          item,
+          'trace.digest',
+          'digest は trace-check が表示した sha256: で始まる値を、二重引用符で指定してください。',
+        );
     } else if (
-      ['id', 'function', 'file', 'lines', 'response'].some((key) => item[key] !== undefined)
+      ['id', 'function', 'file', 'lines', 'digest', 'response'].some(
+        (key) => item[key] !== undefined,
+      )
     )
       fail(item, 'trace.item', 'result には description と outcome だけを対応として書けます。');
     if (item.kind === 'call' && (item.outcome !== undefined || item.response !== undefined))
@@ -353,6 +365,9 @@ export function agreementSourceSummary(agreement: Agreement): string[] {
       'ファイルと行',
       unique(items.map((item) => item.file && `${item.file}:${item.lines?.join('-')}`)),
     ),
+    ...(items.some((item) => item.digest)
+      ? [`範囲の内容から計算した値（digest）：${items.filter((item) => item.digest).length} 件`]
+      : []),
     ...row(
       '処理・判定・応答・理由の文',
       unique([
@@ -453,7 +468,7 @@ export function serializeAgreementTrace(trace: AgreementTrace): string[] {
     `${header} {`,
     ...trace.items.map(
       (item) =>
-        `  ${item.kind}${item.id === undefined ? '' : ` ${item.id}`}${attributes(item, ['function', 'file', 'lines', 'description', 'outcome', 'response', 'state', 'reason'])}`,
+        `  ${item.kind}${item.id === undefined ? '' : ` ${item.id}`}${attributes(item, ['function', 'file', 'lines', 'digest', 'description', 'outcome', 'response', 'state', 'reason'])}`,
     ),
     '}',
   ];

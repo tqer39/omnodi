@@ -44,6 +44,22 @@ test('source と trace は DSL・JSON・設計ファイルを往復しても変�
   );
 });
 
+test('digest は任意で、往復しても残り、非公開の対応と一緒に取り除かれる', () => {
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const text = source.replace('lines=[12, 28]', `lines=[12, 28] digest="${digest}"`);
+  const diagram = sample(text);
+  assert.equal(trace(diagram.agreement!, 'start').items[0].digest, digest);
+  assert.deepEqual(semantic(sample(serializeDSL(diagram))), semantic(diagram));
+  assert.deepEqual(
+    readAgreementDraft(writeAgreementDraft(diagram.agreement!)),
+    JSON.parse(JSON.stringify(diagram.agreement)),
+  );
+  assert(prepareAgreementShare(diagram.agreement!).notice.some((l) => l.includes('digest')));
+  assert(!serializeDSL(sample()).includes('digest'));
+  const hidden = sample(text.replace(' visibility=public', '')).agreement!;
+  assert(!JSON.stringify(shareableAgreement(hidden)).includes(digest));
+});
+
 test('書かれていない図には source と trace を補わず、共有でも同じデータを使う', () => {
   for (const file of ['order', 'branch', 'audience']) {
     const agreement = sample(readFileSync(`examples/agreement-${file}.infra`, 'utf8')).agreement!;
@@ -75,6 +91,14 @@ test('参照・確度・理由・分岐・行とパスの誤りを、位置の�
     ['call redirect', 'call startLogin', 'trace.id'],
     ['lines=[12, 28]', 'lines=[28, 12]', 'trace.lines'],
     ['lines=[12, 28]', 'lines=[0, 12]', 'trace.lines'],
+    ['lines=[12, 28]', 'lines=[12, 28] digest="sha256:abc"', 'trace.digest'],
+    ['lines=[12, 28]', `lines=[12, 28] digest="${'a'.repeat(64)}"`, 'trace.digest'],
+    ['lines=[12, 28]', `lines=[12, 28] digest="sha256:${'A'.repeat(64)}"`, 'trace.digest'],
+    [
+      'result description="両方を通ると会員の取得へ進む"',
+      `result digest="sha256:${'a'.repeat(64)}" description="両方を通ると会員の取得へ進む"`,
+      'trace.item',
+    ],
     ['lines=[12, 28]', 'lines=[12]', 'trace.lines'],
     ['lines=[12, 28]', 'lines=[x, y]', 'trace.lines'],
     ['lines=[12, 28]', '', 'trace.lines'],
