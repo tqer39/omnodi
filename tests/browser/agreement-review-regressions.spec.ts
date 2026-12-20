@@ -80,8 +80,17 @@ test('混雑のため最初から描かなかった補助行も SVG の全文に
   await shared(
     page,
     Array.from({ length: 12 }, (_, i) => component(`n${i}`)).join('\n'),
-    Array.from({ length: 11 }, (_, i) => step(`s${i}`, 'n0', `n${i + 1}`)).join('\n'),
+    Array.from({ length: 11 }, (_, i) =>
+      step(
+        `s${i}`,
+        `n${i}`,
+        `n${i + 1}`,
+        '依頼する',
+        `{ fact authenticationKind state=confirmed value="${i < 5 ? 'identity' : 'system'}" }`,
+      ).replace('perspective=process', 'perspective=authentication'),
+    ).join('\n'),
     async () => {
+      await page.getByRole('button', { name: '認証', exact: true }).click();
       await page.getByRole('button', { name: 'くわしく', exact: true }).click();
       await expect(page.locator('.node-subtitle')).toHaveCount(0);
       const svg = await page.evaluate(() =>

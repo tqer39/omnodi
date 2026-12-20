@@ -13,6 +13,8 @@ import {
   agreementStepBadgeWidth,
   simpleFactLabels,
   agreementReachableBadgeWidth,
+  agreementNodeBadge,
+  agreementSegmentIntersects,
 } from '../src/core/agreement-view.js';
 import { agreementPlayback } from '../src/core/agreement-playback.js';
 import { agreementPerspectives } from '../src/core/model.js';
@@ -86,7 +88,7 @@ for (const delayed of [false, true])
     assert.ok(performance.now() - start < 1000);
   });
 
-test('五行以上の列で仮の部品へ入り複数に分岐しても、側面の仮印で接続点を塞がない', () => {
+test('大きな分岐を複数列へ分けても仮印で接続点を塞がない', () => {
   const data = structuredClone(agreement),
     c = data.flows[0].chapters[0];
   data.components = Array.from({ length: 12 }, (_, i) => ({
@@ -115,7 +117,7 @@ test('五行以上の列で仮の部品へ入り複数に分岐しても、側�
   const map = layoutAgreement(data, c, 'process');
   const middle = map.nodes.find((n) => n.component.id === 'c1')!;
   assert.equal(middle.badgeSide, 'left');
-  assert.ok(map.nodes.filter((n) => n.x === middle.x).length >= 5);
+  assert.ok(map.nodes.filter((n) => n.x === middle.x).length <= 4);
   for (const [i, step] of map.steps.entries()) {
     const line = routeAgreement(map, step, i);
     const target = map.nodes.find((n) => n.component.id === step.target)!;
@@ -158,7 +160,13 @@ test('仮印のある辺へ三本入っても丸角を避けて矢印を十px以
   const ends = map.steps.slice(0, 3).map((step, i) => routeAgreement(map, step, i).points.at(-1)!);
   for (const end of ends) {
     assert.ok(end.y >= node.y + 7 && end.y <= node.y + node.height - 7);
-    assert.ok(Math.abs(end.y - node.y - node.height / 2) >= 14);
+    const badge = agreementNodeBadge(node);
+    assert.ok(
+      end.x < badge.x - 10 ||
+        end.x > badge.x + badge.width + 10 ||
+        end.y < badge.y - 10 ||
+        end.y > badge.y + badge.height + 10,
+    );
   }
   for (const [i, end] of ends.entries())
     for (const other of ends.slice(i + 1))
@@ -246,7 +254,7 @@ test('初出の分岐先は次の列に縦積みし、隣へは右辺から左�
   }
 });
 
-test('仮の部品が 12 個ある大きな分岐も、次の列へ直接つなぐ', () => {
+test('仮の部品が 12 個ある大きな分岐も、複数列の部品を横切らずにつなぐ', () => {
   const data = structuredClone(agreement);
   data.components = Array.from({ length: 12 }, (_, i) => ({
     id: `c${i}`,
@@ -264,8 +272,14 @@ test('仮の部品が 12 個ある大きな分岐も、次の列へ直接つな�
     perspective: 'process',
   }));
   const map = layoutAgreement(data, c, 'process');
-  for (const [i, step] of map.steps.entries())
-    assert.equal(routeAgreement(map, step, i).points.length, 2);
+  for (const [i, step] of map.steps.entries()) {
+    const line = routeAgreement(map, step, i);
+    for (const node of map.nodes.filter(
+      (n) => n.component.id !== step.source && n.component.id !== step.target,
+    ))
+      for (const [j, point] of line.points.slice(1).entries())
+        assert.equal(agreementSegmentIntersects(line.points[j], point, node, 3), false);
+  }
 });
 
 test('12 部品の直列では 2 桁の番号も直線を迂回させない', () => {
@@ -1009,7 +1023,7 @@ test('同じ境界を挟む上下の停止印を重ねず、上向きは境界�
   assert.ok(up.points.at(-2)!.y > up.endY);
 });
 
-test('12文字名が縦に収まらない区画だけを二列にし、他の区画と入力順を保つ', () => {
+test('12文字名が縦に収まらない区画だけを複数列にし、他の区画と入力順を保つ', () => {
   const components: Agreement['components'] = Array.from({ length: 12 }, (_, i) => ({
     id: `g${i}`,
     label: i < 10 ? '注文受付決済依頼処理基盤' : `部品${i}`,
@@ -1045,7 +1059,7 @@ test('12文字名が縦に収まらない区画だけを二列にし、他の区
     assert.deepEqual(map, layoutAgreement(data, chapter, perspective));
     assert.equal(
       new Set(map.nodes.filter((n) => Number(n.component.id.slice(1)) < 10).map((n) => n.x)).size,
-      2,
+      3,
     );
     assert.equal(
       new Set(map.nodes.filter((n) => Number(n.component.id.slice(1)) >= 10).map((n) => n.x)).size,

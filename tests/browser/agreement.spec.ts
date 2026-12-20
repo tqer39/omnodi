@@ -236,11 +236,12 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
         };
       }),
     );
+    const mapBounds = await page.locator('.canvas svg').boundingBox();
     for (const metric of metrics) {
       expect(metric.font).toBeGreaterThanOrEqual(14);
       expect(metric.x).toBeGreaterThan(0);
       expect(metric.right).toBeLessThanOrEqual(1280);
-      expect(metric.bottom).toBeLessThanOrEqual(720);
+      expect(metric.bottom).toBeLessThanOrEqual(mapBounds!.y + mapBounds!.height);
     }
     await expectAgreementGeometry(page);
     await page.screenshot({ path: `${shots}/twelve-components-${views.indexOf(view)}.png` });
@@ -355,16 +356,17 @@ test('長い名前と区画名を含む 12 部品でも、14px と見出しの�
       await page.getByRole('button', { name: view, exact: true }).click();
       await expect(page.locator('.node')).toHaveCount(12);
       await expectAgreementGeometry(page);
+      const mapBounds = await page.locator('.canvas svg').boundingBox();
       for (const bounds of await page.locator('.node rect').evaluateAll((nodes) =>
         nodes.map((n) => {
           const r = n.getBoundingClientRect();
           return { x: r.x, y: r.y, right: r.right, bottom: r.bottom };
         }),
       )) {
-        expect(bounds.x).toBeGreaterThanOrEqual(0);
-        expect(bounds.y).toBeGreaterThanOrEqual(0);
-        expect(bounds.right).toBeLessThanOrEqual(1280);
-        expect(bounds.bottom).toBeLessThanOrEqual(720);
+        expect(bounds.x).toBeGreaterThanOrEqual(mapBounds!.x);
+        expect(bounds.y).toBeGreaterThanOrEqual(mapBounds!.y);
+        expect(bounds.right).toBeLessThanOrEqual(mapBounds!.x + mapBounds!.width);
+        expect(bounds.bottom).toBeLessThanOrEqual(mapBounds!.y + mapBounds!.height);
       }
       await page.getByRole('button', { name: '次のステップ' }).click();
       await expectAgreementGeometry(page);
@@ -709,16 +711,17 @@ test('12 部品の大きな分岐と区画未定でも名前を 14px 以上で�
     await page.getByRole('button', { name: view, exact: true }).click();
     await expect(page.locator('.node')).toHaveCount(12);
     await expectAgreementGeometry(page);
+    const mapBounds = await page.locator('.canvas svg').boundingBox();
     for (const rect of await page.locator('.node rect').evaluateAll((nodes) =>
       nodes.map((node) => {
         const r = node.getBoundingClientRect();
         return { x: r.x, y: r.y, right: r.right, bottom: r.bottom };
       }),
     )) {
-      expect(rect.x).toBeGreaterThanOrEqual(0);
-      expect(rect.y).toBeGreaterThanOrEqual(0);
-      expect(rect.right).toBeLessThanOrEqual(1280);
-      expect(rect.bottom).toBeLessThanOrEqual(720);
+      expect(rect.x).toBeGreaterThanOrEqual(mapBounds!.x);
+      expect(rect.y).toBeGreaterThanOrEqual(mapBounds!.y);
+      expect(rect.right).toBeLessThanOrEqual(mapBounds!.x + mapBounds!.width);
+      expect(rect.bottom).toBeLessThanOrEqual(mapBounds!.y + mapBounds!.height);
     }
     await page.screenshot({ path: `${shots}/fanout-twelve-${i}.png` });
     await page.setViewportSize({ width: 375, height: 812 });
@@ -1015,7 +1018,10 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
         ] as SVGRectElement[];
         const region = regions.find(
           (r) =>
-            heading.x >= r.x.baseVal.value && heading.x < r.x.baseVal.value + r.width.baseVal.value,
+            heading.x >= r.x.baseVal.value &&
+            heading.x < r.x.baseVal.value + r.width.baseVal.value &&
+            heading.y >= r.y.baseVal.value &&
+            heading.y < r.y.baseVal.value + r.height.baseVal.value,
         )!;
         return {
           right: heading.x + heading.width,
@@ -1033,6 +1039,7 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
       await expect(page.locator('.heading-details li').nth(i)).toContainText(full);
     }
     await expectAgreementGeometry(page);
+    const mapBounds = await page.locator('.canvas svg').boundingBox();
     for (const bounds of await page.locator('.node rect,.region rect').evaluateAll((nodes) =>
       nodes.map((n) => {
         const r = n.getBoundingClientRect();
@@ -1042,7 +1049,7 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
       expect(bounds.left).toBeGreaterThanOrEqual(0);
       expect(bounds.right).toBeLessThanOrEqual(1280);
       expect(bounds.top).toBeGreaterThanOrEqual(0);
-      expect(bounds.bottom).toBeLessThanOrEqual(720);
+      expect(bounds.bottom).toBeLessThanOrEqual(mapBounds!.y + mapBounds!.height);
     }
     await page.screenshot({
       path: `${shots}/all-long-zones-${detail === 'やさしく' ? 'simple' : 'full'}.png`,

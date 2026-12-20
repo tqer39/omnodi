@@ -121,6 +121,7 @@ export function mountAgreement(
   let rebuildingList = false;
   let followedKey = '';
   let followedSequenceKey = '';
+  let followedMapKey = '';
   let focusFirst = false;
   let printing = false;
   const preview = () =>
@@ -183,6 +184,7 @@ export function mountAgreement(
   };
   const resetCamera = (): void => {
     camera = { x: 0, y: 0, scale: 1 };
+    canvas.scrollTo({ left: 0, top: 0, behavior: 'instant' });
     pointers.clear();
   };
   const currentChapter = () => chapters[chapterIndex]?.chapter;
@@ -287,6 +289,17 @@ export function mountAgreement(
       '--map-height',
       `${(layout.height * canvas.clientWidth) / layout.width}px`,
     );
+    // 高さに合わせて文字を縮めず、収まらない分は表示枠の中に保持する。
+    const minimumFont = Math.min(...layout.nodes.map((n) => n.fontSize), 24);
+    const fits =
+      minimumFont *
+        Math.min(canvas.clientWidth / layout.width, canvas.clientHeight / layout.height) >=
+      14;
+    const mapWidth = Math.ceil(
+      Math.max(canvas.clientWidth, fits ? 0 : (layout.width * 14) / minimumFont),
+    );
+    svg.style.width = `${mapWidth}px`;
+    svg.style.height = `${fits ? canvas.clientHeight : Math.ceil(Math.max(canvas.clientHeight, (layout.height * mapWidth) / layout.width))}px`;
     const step = layout.steps[displayedPosition - 1];
     const crowded =
       layout.nodes.length > 8 && layout.nodes.some((n) => n.height < 50 || n.width < 100);
@@ -1163,6 +1176,90 @@ export function mountAgreement(
           button.getBoundingClientRect().bottom - branchPanel.getBoundingClientRect().bottom + 4,
         );
     }
+    const mapKey = `${cachedKey}:${displayedPosition}`;
+    if (
+      !free &&
+      step &&
+      followedMapKey !== mapKey &&
+      (!fits ||
+        canvas.getBoundingClientRect().bottom >
+          window.innerHeight - el('.playback-panel').getBoundingClientRect().height)
+    ) {
+      const bundle = [...bundles.values()].find((b) => b.indexes.includes(displayedPosition - 1))!;
+      const line = routeAgreement(layout, step, bundle.indexes[0]);
+      const boxes = [
+        ...layout.nodes.filter(
+          (n) => n.component.id === step.source || n.component.id === step.target,
+        ),
+        line.badge,
+        ...line.points.map((p) => ({ ...p, width: 0, height: 0 })),
+      ];
+      const matrix = svg.getScreenCTM()!;
+      const ratio = matrix.a;
+      const frame = canvas.getBoundingClientRect();
+      const offsetX = matrix.e - frame.left + canvas.scrollLeft;
+      const offsetY = matrix.f - frame.top + canvas.scrollTop;
+      const left = Math.min(...boxes.map((b) => b.x)) * ratio + offsetX - 12;
+      const right = Math.max(...boxes.map((b) => b.x + b.width)) * ratio + offsetX + 12;
+      const top = Math.min(...boxes.map((b) => b.y)) * ratio + offsetY - 12;
+      const bottom = Math.max(...boxes.map((b) => b.y + b.height)) * ratio + offsetY + 12;
+      // 狭い画面で操作部が枠を覆うときは、まず枠を必要な分だけ画面内へ出す。
+      const panelHeight = el('.playback-panel').getBoundingClientRect().height;
+      const canvasTop = canvas.getBoundingClientRect().top;
+      if (window.innerWidth <= 700 && canvasTop > 12) {
+        const available = window.innerHeight - canvasTop - panelHeight;
+        const needed = Math.min(canvas.clientHeight, Math.max(0, bottom - canvas.scrollTop));
+        if (available < needed)
+          window.scrollBy({
+            top: Math.min(canvasTop - 12, needed - available),
+            behavior: 'instant',
+          });
+      }
+      const target = layout.nodes.find((n) => n.component.id === step.target)!;
+      const reveal = (
+        start: number,
+        end: number,
+        current: number,
+        size: number,
+        focus: number,
+        extent: number,
+      ) =>
+        start >= current && end <= current + size
+          ? current
+          : end - start > size
+            ? focus >= current && focus + extent <= current + size
+              ? current
+              : Math.max(0, focus + extent - size)
+            : start < current
+              ? start
+              : end - size;
+      canvas.scrollTo({
+        left: reveal(
+          left,
+          right,
+          canvas.scrollLeft,
+          canvas.clientWidth,
+          target.x * ratio + offsetX - 12,
+          target.width * ratio + 24,
+        ),
+        top: reveal(
+          top,
+          bottom,
+          canvas.scrollTop,
+          Math.max(
+            80,
+            Math.min(
+              canvas.clientHeight,
+              window.innerHeight - canvas.getBoundingClientRect().top - panelHeight,
+            ),
+          ),
+          target.y * ratio + offsetY - 12,
+          target.height * ratio + 24,
+        ),
+        behavior: reduced.matches ? 'instant' : 'smooth',
+      });
+    }
+    followedMapKey = mapKey;
   }
   function go(delta: number): void {
     resetPreview();

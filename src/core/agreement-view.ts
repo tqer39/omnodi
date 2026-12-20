@@ -366,6 +366,10 @@ export function layoutAgreement(
   perspective: AgreementPerspective,
   compact = false,
 ): AgreementMap {
+  if (!compact) {
+    const spacious = layoutAgreementSpacious(agreement, chapter, perspective);
+    if (spacious) return spacious;
+  }
   const first = layoutAgreementColumns(agreement, chapter, perspective, compact, new Set());
   if (compact && first.steps.length) {
     // 再生前に一度だけ余白を増やし、操作中は同じ地図を保つ。
@@ -432,6 +436,130 @@ export function layoutAgreement(
   return first;
 }
 
+/** 線と番号札の通り道を削らず、多い区画に列を配分して高さを伸ばす。 */
+function layoutAgreementSpacious(
+  agreement: Agreement,
+  chapter: AgreementChapter,
+  perspective: AgreementPerspective,
+): AgreementMap | undefined {
+  const steps = chapter.steps.filter((s) => s.perspective === perspective);
+  if (!steps.length) return;
+  const components = agreementParticipants(agreement, chapter, perspective);
+  const grouped = new Map<string, { meaning: GroupMeaning; members: AgreementComponent[] }>();
+  for (const component of components) {
+    const meaning =
+      perspective === 'process'
+        ? { id: '', label: '', rank: 0, tentative: false, undecided: false }
+        : groupOf(component, steps, perspective);
+    const group = grouped.get(meaning.id) ?? { meaning, members: [] };
+    group.members.push(component);
+    grouped.set(meaning.id, group);
+  }
+  const entries = [...grouped.values()];
+  const zoned = ['network', 'security'].includes(perspective);
+  if (
+    !(zoned
+      ? entries.length > 4 || entries.some((e) => e.members.length >= 5)
+      : entries.some((e) => columnsFor(e.members, steps).some((c) => c.length > 4)))
+  )
+    return;
+  if (perspective !== 'network') entries.sort((a, b) => a.meaning.rank - b.meaning.rank);
+  const columns = entries.map((entry) => {
+    const ranks = columnsFor(entry.members, steps);
+    const split = (ordered: AgreementComponent[]) => {
+      const count = ordered.length >= 5 ? Math.max(2, Math.ceil(ordered.length / 4)) : 1;
+      const rows = Math.ceil(ordered.length / count);
+      return Array.from({ length: count }, (_, i) => ordered.slice(i * rows, (i + 1) * rows));
+    };
+    return zoned ? split(ranks.flat()) : ranks.flatMap(split);
+  });
+  const rows: number[][] = [[]];
+  const slots = columns.map((c) => Math.min(4, c.length));
+  entries.forEach((_, i) => {
+    const row = rows.at(-1)!;
+    if (row.length && row.reduce((sum, j) => sum + slots[j], 0) + slots[i] > 4) rows.push([i]);
+    else row.push(i);
+  });
+  const width = 1160;
+  const fontSize = 24;
+  const nodeWidth = 202;
+  const heights = new Map(
+    components.map((c) => [
+      c.id,
+      Math.max(
+        76,
+        agreementTextLines(c.label, (nodeWidth - 16) / fontSize).length * (fontSize + 5) + 40,
+      ),
+    ]),
+  );
+  const gap = zoned ? 80 : 48;
+  const contentHeight = (column: AgreementComponent[]) =>
+    column.reduce((sum, c) => sum + heights.get(c.id)!, 0) + Math.max(0, column.length - 1) * gap;
+  const header = perspective === 'process' ? 0 : 52;
+  const bands = columns.map((cols) =>
+    Array.from({ length: Math.ceil(cols.length / 4) }, (_, i) =>
+      Math.max(...cols.slice(i * 4, i * 4 + 4).map(contentHeight)),
+    ),
+  );
+  const rowHeights = rows.map((row) =>
+    Math.max(
+      260,
+      header +
+        Math.max(
+          ...row.map((i) => bands[i].reduce((sum, h) => sum + h, 0) + (bands[i].length - 1) * gap),
+        ) +
+        96,
+    ),
+  );
+  const height = Math.max(420, rowHeights.reduce((sum, h) => sum + h, 0) + 32);
+  const nodes: AgreementNode[] = [],
+    groups: AgreementGroup[] = [];
+  let top = 16;
+  rows.forEach((row, r) => {
+    const cellWidth = (width - 32) / row.reduce((sum, i) => sum + slots[i], 0);
+    let x = 16;
+    row.forEach((i) => {
+      const entry = entries[i];
+      if (entry.meaning.id)
+        groups.push({
+          ...entry.meaning,
+          x,
+          y: top,
+          width: slots[i] * cellWidth - 12,
+          height: rows.length === 1 ? height - 32 : rowHeights[r] - 12,
+        });
+      for (const [j, column] of columns[i].entries()) {
+        let y =
+          top +
+          header +
+          48 +
+          bands[i].slice(0, Math.floor(j / 4)).reduce((sum, h) => sum + h + gap, 0);
+        for (const component of column) {
+          const nodeHeight = heights.get(component.id)!;
+          nodes.push({
+            component,
+            group: entry.meaning.id,
+            x: x + (j % 4) * cellWidth + (cellWidth - 12 - nodeWidth) / 2,
+            y,
+            width: nodeWidth,
+            height: nodeHeight,
+            fontSize,
+            badgeSide: zoned
+              ? 'top'
+              : steps.filter((s) => s.source === component.id).length > 1
+                ? 'left'
+                : 'right',
+          });
+          y += nodeHeight + gap;
+        }
+      }
+      x += slots[i] * cellWidth;
+    });
+    top += rowHeights[r];
+  });
+  return { nodes, groups, steps, width, height };
+}
+
 /** 名前の高さで収まらない区画だけを、元の順番を保つ二つの縦列へ分ける。 */
 function layoutAgreementColumns(
   agreement: Agreement,
@@ -476,15 +604,16 @@ function layoutAgreementColumns(
   // 長い一直線は隣接する二部品ずつ縦に読み、次の列へ進む。名前を細い枠へ押し込めない。
   if (
     !compact &&
-    perspective === 'process' &&
-    entries[0].columns.length > 8 &&
-    entries[0].columns.every((column) => column.length === 1) &&
-    components.some((c) => agreementTextWidth(c.label) >= 6)
+    ['process', 'authentication'].includes(perspective) &&
+    entries.reduce((sum, entry) => sum + entry.columns.length, 0) > 8 &&
+    entries.every((entry) => entry.columns.every((column) => column.length === 1))
   ) {
-    const ordered = entries[0].columns.flat();
-    entries[0].columns = Array.from({ length: Math.ceil(ordered.length / 2) }, (_, i) =>
-      ordered.slice(i * 2, i * 2 + 2),
-    );
+    for (const entry of entries) {
+      const ordered = entry.columns.flat();
+      entry.columns = Array.from({ length: Math.ceil(ordered.length / 2) }, (_, i) =>
+        ordered.slice(i * 2, i * 2 + 2),
+      );
+    }
   }
   const contactHeights = new Map<string, number>();
   while (!compact && entries.some((entry) => entry.columns.some((column) => column.length > 4))) {
@@ -544,7 +673,7 @@ function layoutAgreementColumns(
         : (width - 32) / count,
   );
   const nodeWidths = widths.map((cell) =>
-    compact ? 248 : Math.min(202, cell - (count > 8 ? 42 : 66)),
+    compact ? 248 : Math.min(202, cell - (count > 8 ? 54 : 66)),
   );
   const nodeFonts = new Map<string, number>();
   flat.forEach(({ members }, i) =>
@@ -592,7 +721,7 @@ function layoutAgreementColumns(
     members.reduce((sum, c) => sum + heights.get(c.id)!, 0);
   const contentHeight = (members: AgreementComponent[], gap: number) =>
     sumHeight(members) + Math.max(0, members.length - 1) * gap;
-  let gap = shortRows ? 3 : 48,
+  let gap = 48,
     padding = shortRows ? 34 : 134,
     topPadding = shortRows ? 20 : 48,
     inset = shortRows ? 40 : 120;
@@ -606,7 +735,7 @@ function layoutAgreementColumns(
       inset = 64;
     }
     gap = Math.max(
-      0,
+      48,
       Math.min(
         gap,
         ...flat

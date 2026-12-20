@@ -398,8 +398,8 @@ nav button {
     padding: 5px 8px;
   }
   .canvas {
-    height: var(--map-height, 420px);
-    touch-action: pan-y;
+    height: min(var(--map-height, 420px), 61vh);
+    touch-action: none;
   }
   svg {
     min-width: 0;
