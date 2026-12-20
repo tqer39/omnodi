@@ -131,7 +131,7 @@ export function mountAgreement(
       <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け。説明が1つなら共通表示。</p>
       <div class="diagram-layout"><div class="diagram-main"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
       <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><div class="step-heading"><h3>手順の説明</h3><button id="reading-width" aria-pressed="false" aria-controls="agreement-steps">最大幅で読む</button></div><ol id="agreement-steps" class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
-      <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button><button id="loop" aria-label="この章を繰り返す" aria-pressed="false" title="選んだ経路で、この章を繰り返します">ループ オフ</button></nav></footer>
+      <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button><button id="loop" aria-pressed="false" title="選んだ経路で、この章を繰り返します">ループ オフ</button></nav></footer>
       <section class="branch-panel" aria-label="判定と経路" aria-live="polite"></section></div>
     </section><section class="details" aria-label="図の説明"></section>`;
   const el = <T extends Element = HTMLElement>(selector: string): T =>
@@ -167,11 +167,7 @@ export function mountAgreement(
     timer = setTimeout(() => {
       timer = undefined;
       remaining = 3200;
-      const first = agreementLoopStart(map().steps, choices, position, loop);
-      if (first !== undefined) {
-        position = first;
-        draw();
-      } else go(1);
+      go(1);
       if (playing) schedule();
     }, delay);
   }
@@ -263,7 +259,10 @@ export function mountAgreement(
     const widthButton = el<HTMLButtonElement>('#reading-width');
     widthButton.hidden = window.innerWidth < 1240;
     widthButton.setAttribute('aria-pressed', String(wideSteps));
-    widthButton.textContent = wideSteps ? '通常幅に戻す' : '最大幅で読む';
+    widthButton.textContent = '最大幅で読む';
+    widthButton.title = wideSteps ? '通常幅に戻します' : '図の下へ一覧を広げます';
+    el('.step-heading h3').textContent =
+      wideSteps && window.innerWidth >= 1240 ? '手順の説明（最大幅）' : '手順の説明';
     const displayedPosition = position;
     const previewPosition = preview();
     el('.caption').setAttribute('aria-live', !silent ? 'polite' : 'off');
@@ -793,8 +792,9 @@ export function mountAgreement(
       position === 0 && adjacentChapter(-1) === undefined;
     el<HTMLButtonElement>('#next').disabled =
       waiting() ||
-      terminal() ||
-      (position === (route.at(-1) ?? 0) && adjacentChapter(1) === undefined);
+      (loop && !layout.steps.length) ||
+      (!loop &&
+        (terminal() || (position === (route.at(-1) ?? 0) && adjacentChapter(1) === undefined)));
     el<HTMLButtonElement>('#play').disabled =
       waiting() ||
       (!loop && terminal()) ||
@@ -956,7 +956,7 @@ export function mountAgreement(
 
     if (preview() === undefined) {
       const key = `${cachedKey}:${detailed}:${position}:${window.innerWidth >= 1240}:${wideSteps}`;
-      if (key !== followedKey && window.innerWidth >= 1240) {
+      if (key !== followedKey && window.innerWidth >= 1240 && !wideSteps) {
         const row = el('.step-list').querySelector<HTMLElement>('[aria-current="step"]');
         if (row) {
           revealRow(row);
@@ -1040,6 +1040,12 @@ export function mountAgreement(
   }
   function go(delta: number): void {
     resetPreview();
+    const first = delta > 0 ? agreementLoopStart(map().steps, choices, position, loop) : undefined;
+    if (first !== undefined) {
+      position = first;
+      draw();
+      return;
+    }
     if (delta > 0 && (waiting() || terminal())) {
       stop();
       draw();
@@ -1134,6 +1140,8 @@ export function mountAgreement(
     followedSequenceKey = '';
     el('.step-panel').scrollIntoView({ block: 'start', behavior: 'instant' });
     draw(true);
+    const current = el('.step-list').querySelector<HTMLElement>('[aria-current="step"]');
+    if (wideSteps && current) revealRow(current);
   };
   select.onchange = () => {
     stop();
@@ -1223,7 +1231,7 @@ export function mountAgreement(
     if (e.target instanceof HTMLElement) {
       const target = e.target;
       if (target.matches(':focus-visible')) {
-        if (window.innerWidth >= 1240) revealRow(target);
+        if (window.innerWidth >= 1240 && !wideSteps) revealRow(target);
         else
           requestAnimationFrame(() => {
             if (!disposed && document.activeElement === target) revealRow(target);
