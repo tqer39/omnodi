@@ -504,7 +504,7 @@ nav button {
 }
 @media (min-width: 1240px) {
   .diagram-layout {
-    grid-template-columns: minmax(0, 1fr) 220px;
+    grid-template-columns: minmax(0, 1fr) 280px;
   }
   .step-panel {
     border-top: 0;
@@ -676,4 +676,65 @@ nav button {
   text-anchor: middle;
   font-size: 12px;
   font-weight: 700;
+}
+
+.step-heading {
+  position: static;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--paper);
+  padding: 6px 0;
+  margin: -8px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.step-heading h3 {
+  font-size: 14px;
+  margin: 0;
+}
+#reading-width {
+  font-size: 13px;
+}
+#loop {
+  font-size: 13px;
+  padding: 6px 8px;
+}
+#loop[aria-pressed='true'] {
+  border: 2px solid var(--accent);
+  font-weight: 700;
+}
+@media (min-width: 1240px) {
+  .wide-steps .diagram-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wide-steps .step-panel {
+    height: auto;
+    max-height: none !important;
+    overflow: visible;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+@media (max-width: 700px) {
+  nav {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+@media (min-width: 1240px) {
+  #agreement-root {
+    padding-inline: clamp(0px, calc((100vw - 1248px) / 4), 24px);
+  }
+  .step-heading {
+    position: sticky;
+  }
+}
+@media (min-width: 1280px) {
+  .diagram-layout {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
 }
