@@ -75,10 +75,12 @@ export function mountAgreement(
   let build = initial?.build ?? false;
   let free = options.allowFree !== false && (initial?.free ?? false);
   let position = initial?.position ?? 0;
-  let choices: Record<string, string> = { ...initial?.choices };
   const choicesByContext = structuredClone(initial?.choicesByContext ?? {});
   const contextKey = (index = chapterIndex, view = perspective) =>
     JSON.stringify([chapters[index]?.chapter.id, view]);
+  let choices: Record<string, string> = {
+    ...(choicesByContext[contextKey()] ?? (initial?.choicesByContext ? {} : initial?.choices)),
+  };
   const saveChoices = () => {
     choicesByContext[contextKey()] = { ...choices };
   };
@@ -341,6 +343,12 @@ export function mountAgreement(
       el('#play').textContent = '再生';
       el('#play').setAttribute('aria-pressed', 'false');
       el('.details').textContent = '';
+      el('.branch-panel').replaceChildren();
+      el('.branch-panel').hidden = true;
+      el('.branch-panel').setAttribute('aria-live', 'off');
+      el('.sequence-scroll').replaceChildren();
+      delete svg.dataset.branchLegend;
+      branchKey = '';
       position = 0;
       resetPreview();
       listKey = '';
@@ -881,8 +889,10 @@ export function mountAgreement(
     ];
     if (silent)
       requestAnimationFrame(() => {
-        if (!disposed && preview() === undefined)
+        if (!disposed && preview() === undefined) {
           el('.caption').setAttribute('aria-live', 'polite');
+          el('.branch-panel').setAttribute('aria-live', 'polite');
+        }
       });
     if (pendingFacts.length)
       el('.details').insertAdjacentHTML(

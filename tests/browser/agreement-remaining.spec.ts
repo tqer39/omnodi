@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -55,7 +56,129 @@ const settle = async (page: Page) => {
 };
 
 for (const width of [1280, 400]) {
+  test(`保存先が未選択なら移動元の選択を混ぜず、旧形式の選択は維持する（${width}px）`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const bundle = await build({
+      stdin: {
+        contents: `import {mountAgreement} from './src/agreement/view.ts';
+          const legacy = {chapterIndex:0,perspective:'process',position:0,detailed:false,build:false,free:false,camera:{x:0,y:0,scale:1},choices:{check:'そろっている'}};
+          for (const [id, state] of [['saved', {...legacy,choicesByContext:{}}], ['legacy',legacy]]) {
+            const root = document.createElement('main'); document.body.append(root);
+            const view = mountAgreement(root,${JSON.stringify(original())},'架空の保存状態',state);
+            const output = document.createElement('pre'); output.id=id; output.textContent=JSON.stringify(view.getState().choices); document.body.append(output);
+          }`,
+        resolveDir: process.cwd(),
+      },
+      bundle: true,
+      write: false,
+      format: 'iife',
+    });
+    await page.setContent('<!doctype html><html lang="ja"><body></body></html>');
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await expect(page.locator('#saved')).toHaveText('{}');
+    await expect(page.locator('#legacy')).toHaveText('{"check":"そろっている"}');
+  });
+
+  test(`追記による観点の再表示でも、保存済みの選択経路を復元する（${width}px）`, async ({
+    page,
+  }, info) => {
+    const agreement = continuing();
+    const chapter = agreement.flows[0].chapters[0];
+    chapter.steps.push(
+      ...chapter.steps.map((s) => ({
+        ...s,
+        id: `network_${s.id}`,
+        perspective: 'network' as const,
+        ...(s.branch ? { branch: `network_${s.branch}` } : {}),
+      })),
+    );
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, agreement, '本体', info.outputPath('fixture'));
+    await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+    await page.locator('#next').click();
+    await page.locator('#next').click();
+    await page.getByRole('button', { name: '第一案', exact: true }).click();
+    await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
+    await page.getByRole('combobox', { name: '誰が', exact: true }).fill('受付');
+    await page.getByRole('combobox', { name: '誰に', exact: true }).fill('保管先');
+    await page
+      .getByRole('textbox', { name: '何をする', exact: true })
+      .fill('追記したネットワークの処理');
+    await page.locator('#flow-form select[name="perspective"]').selectOption('network');
+    await page.getByRole('button', { name: '流れを追加', exact: true }).click();
+    await expect(page.locator('#editor-error')).toBeEmpty();
+    await expect(page.locator('.step-list')).toContainText('第一案を進める');
+    await expect(page.locator('.step-list')).toContainText('追記したネットワークの処理');
+    await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
+    await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+    await page.locator('.step-list li').last().click();
+    await settle(page);
+    await expect(page.locator('.sequence')).toHaveAttribute('aria-label', /第一案を進める/);
+    await expect(page.locator('.sequence')).not.toHaveAttribute('aria-label', /第二案/);
+  });
+
+  test(`描画失敗で前の判定ボタンとシーケンスを残さず、正常な観点へ復帰できる（${width}px）`, async ({
+    page,
+  }) => {
+    const agreement = original();
+    const chapter = agreement.flows[0].chapters[0];
+    // 既存の配置エラーテストと同じ不正参照を、描画層へ直接渡して失敗を起こす。
+    chapter.steps.push({
+      ...chapter.steps[0],
+      id: 'invalidRoute',
+      source: 'missing',
+      perspective: 'network',
+    });
+    const html = execFileSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        `import { agreementHTML } from './scripts/build-agreement.mjs'; process.stdout.write((await agreementHTML(${JSON.stringify(agreement)}, '架空の配置エラー検証')).html);`,
+      ],
+      { encoding: 'utf8' },
+    );
+    await page.setViewportSize({ width, height: 900 });
+    await page.setContent(html);
+    await page.locator('#next').click();
+    await page.locator('#next').click();
+    await page.getByRole('button', { name: 'そろっている', exact: true }).click();
+    await expect(page.locator('.sequence-message')).toHaveCount(3);
+    await expect(page.getByRole('button', { name: '直前の分岐に戻る', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+    await expect(page.locator('.caption h2')).toHaveText('図を配置できませんでした');
+    await expect(page.locator('.branch-panel button')).toHaveCount(0);
+    await expect(page.locator('.sequence-message')).toHaveCount(0);
+    await expect(page.locator('#play')).toBeDisabled();
+    await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
+    await expect(page.locator('.world')).toHaveCount(1);
+    await expect(page.locator('.step-list')).toContainText('資料を保管する');
+  });
+
   for (const surface of ['本体', '共有 HTML']) {
+    test(`一覧の一時表示を終えたら次の判定より前に読み上げ通知を復帰する（${surface}、${width}px）`, async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, original(), surface, info.outputPath('fixture'));
+      await page.locator('#next').click();
+      await page.locator('#next').click();
+      await page.locator('.step-list li').first().focus();
+      await page.keyboard.press('ArrowDown');
+      await settle(page);
+      await expect(page.locator('.branch-panel')).toHaveAttribute('aria-live', 'off');
+      await page.locator('.canvas').focus();
+      await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'polite');
+      await expect(page.locator('.branch-panel')).toHaveAttribute('aria-live', 'polite');
+      await page.getByRole('button', { name: '不足している', exact: true }).click();
+      await expect(page.locator('.branch-panel')).toContainText('この応答で経路は終了です。');
+      await expect(page.locator('.branch-panel')).toHaveAttribute('aria-live', 'polite');
+    });
+
     test(`分岐のない描き足しは従来の共有番号と仮状態を維持する（${surface}、${width}px）`, async ({
       page,
     }, info) => {
