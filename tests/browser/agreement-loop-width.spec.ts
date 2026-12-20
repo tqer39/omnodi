@@ -41,6 +41,14 @@ for (const surface of ['本体', '共有 HTML']) {
             },
           ],
         });
+        agreement.flows[0].chapters.push({
+          id: 'following',
+          label: '次の章',
+          components: first.components,
+          steps: [
+            { ...first.steps[0], id: 'followingOne', description: '次の章で資料を受け取ります。' },
+          ],
+        });
         const source = serializeDSL(diagram);
         await page.setViewportSize({ width, height: 900 });
         await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
@@ -95,7 +103,9 @@ for (const surface of ['本体', '共有 HTML']) {
         await expect(page.locator('#explanation')).toHaveText('受付が資料を受け取ります。');
         await page.clock.runFor(3200);
         await step('plainTwo');
-        await expect(play).toHaveAttribute('aria-pressed', 'false');
+        await expect(play).toHaveAttribute('aria-pressed', 'true');
+        await play.click();
+        await clear();
         await loop.focus();
         await page.keyboard.press('Space');
         await expect(loop).toHaveAttribute('aria-pressed', 'true');
@@ -125,12 +135,12 @@ for (const surface of ['本体', '共有 HTML']) {
           await step('plainOne');
           await expect(play).toHaveAttribute('aria-pressed', 'true');
           await clear();
-          await page.screenshot({ path: info.outputPath('maximum.png'), fullPage: true });
+          await page.locator('.agreement').screenshot({ path: info.outputPath('maximum.png') });
           await page.locator('#reading-width').click();
           await clear();
           await step('plainOne');
         }
-        await page.screenshot({ path: info.outputPath('normal.png'), fullPage: true });
+        await page.locator('.agreement').screenshot({ path: info.outputPath('normal.png') });
         if (width === 400)
           await page.screenshot({
             path: info.outputPath('maximum-unavailable.png'),
@@ -140,6 +150,10 @@ for (const surface of ['本体', '共有 HTML']) {
         await clear();
         await page.clock.runFor(3200);
         await step('plainTwo');
+        await expect(play).toHaveAttribute('aria-pressed', 'true');
+        await page.clock.runFor(3200);
+        await step('followingOne');
+        await expect(chapter).toHaveValue('2');
         await expect(play).toHaveAttribute('aria-pressed', 'false');
         await chapter.selectOption('0');
         await loop.click();
@@ -171,9 +185,8 @@ for (const surface of ['本体', '共有 HTML']) {
           await page.locator('#reading-width').focus();
           await page.keyboard.press('Enter');
           await clear();
-          await expect(
-            page.getByRole('button', { name: 'そろっている', exact: true }),
-          ).toHaveAttribute('aria-pressed', 'true');
+          await step('store');
+          // 次の周でも判定待ちにならないことを、この後の再生で確認する。
         }
         await play.click();
         await clear();
