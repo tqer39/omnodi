@@ -17,6 +17,8 @@ import {
   agreementStepLabel,
   agreementHeadingColumns,
   agreementHeading,
+  agreementDescription,
+  chapterPerspective,
 } from '../core/agreement-view.js';
 import { agreementPlayback, rewindAgreementChoices } from '../core/agreement-playback.js';
 import { agreementSequence } from './sequence.js';
@@ -48,6 +50,7 @@ const factLabel = (key: string): string => (Object.hasOwn(factLabels, key) ? fac
 export interface AgreementViewState {
   chapterIndex: number;
   perspective: AgreementPerspective;
+  preferredPerspective?: AgreementPerspective;
   detailed: boolean;
   build: boolean;
   free: boolean;
@@ -68,7 +71,12 @@ export function mountAgreement(
   );
   let disposed = false;
   let chapterIndex = Math.max(0, Math.min(initial?.chapterIndex ?? 0, chapters.length - 1));
-  let perspective: AgreementPerspective = initial?.perspective ?? 'process';
+  let preferredPerspective = initial?.preferredPerspective ?? initial?.perspective ?? 'process';
+  let perspective = chapterPerspective(
+    chapters[chapterIndex]?.chapter,
+    preferredPerspective,
+    initial?.perspective,
+  );
   let detailed = initial?.detailed ?? false;
   let build = initial?.build ?? false;
   let free = options.allowFree !== false && (initial?.free ?? false);
@@ -82,6 +90,7 @@ export function mountAgreement(
   let branchKey = '';
   let rebuildingList = false;
   let followedKey = '';
+  let followedSequenceKey = '';
   let focusFirst = false;
   const preview = () => (focusFirst ? (focusIndex ?? hoverIndex) : (hoverIndex ?? focusIndex));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -89,12 +98,13 @@ export function mountAgreement(
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   root.innerHTML = `<header><h1>${escape(title)}</h1><label class="chapter-label">章<select aria-label="章"></select></label></header>
     <section class="agreement" aria-label="合意用の図">
-      <div class="toolbar"><div role="group" aria-label="観点" id="perspectives"></div><div role="group" aria-label="詳しさ" id="detail"></div></div>
+      <div class="toolbar"><div role="group" aria-label="観点" aria-describedby="perspective-help" id="perspectives"></div><div role="group" aria-label="詳しさ" id="detail"></div></div>
+      <p class="perspective-help" id="perspective-help">薄い文字の観点は、この章に手順がないため選べません。</p>
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
-      <div class="diagram-layout"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div><aside class="step-panel" aria-label="処理の一覧"><ol class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
-      <footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button></nav></footer>
-      <section class="branch-panel" aria-label="判定と経路" aria-live="polite"></section>
-      <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横は登場主体、上から下へ処理が進みます。狭い幅では図を横にスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図の横スクロール"></div></section>
+      <div class="diagram-layout"><div class="diagram-main"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
+      <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><ol class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
+      <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button></nav></footer>
+      <section class="branch-panel" aria-label="判定と経路" aria-live="polite"></section></div>
     </section><section class="details" aria-label="図の説明"></section>`;
   const el = <T extends Element = HTMLElement>(selector: string): T =>
     root.querySelector<T>(selector)!;
@@ -152,7 +162,9 @@ export function mountAgreement(
     for (let i = chapterIndex + delta; i >= 0 && i < chapters.length; i += delta)
       if (
         chapters[i].flow === chapters[chapterIndex]?.flow &&
-        chapters[i].chapter.steps.some((s) => s.perspective === perspective)
+        chapters[i].chapter.steps.some(
+          (s) => s.perspective === perspective || s.perspective === preferredPerspective,
+        )
       )
         return i;
     return undefined;
@@ -173,6 +185,7 @@ export function mountAgreement(
     id: string,
     choices: [string, string, boolean][],
     choose: (value: string) => void,
+    disabled: (value: string) => boolean = () => false,
   ): void {
     const group = el(`#${id}`);
     // focusout の再描画でも、mousedown 中のボタンを置き換えて click を失わない。
@@ -186,7 +199,12 @@ export function mountAgreement(
     group.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
       const selected = choices.find(([value]) => value === button.dataset.value)?.[2] ?? false;
       button.setAttribute('aria-pressed', String(selected));
+      button.disabled = disabled(button.dataset.value!);
+      if (id === 'perspectives' && button.disabled)
+        button.setAttribute('aria-describedby', 'perspective-help');
+      else button.removeAttribute('aria-describedby');
       button.onclick = () => {
+        if (button.disabled) return;
         const value = button.dataset.value!;
         choose(value);
         draw();
@@ -231,13 +249,19 @@ export function mountAgreement(
       agreementPerspectives.map((p) => [p, perspectiveLabels[p], perspective === p]),
       (value) => {
         perspective = value as AgreementPerspective;
+        preferredPerspective = perspective;
         choices = {};
         position = 0;
         resetPreview();
         stop();
         resetCamera();
       },
+      (value) => !currentChapter()?.steps.some((s) => s.perspective === value),
     );
+    const noDisabledPerspective = !el('#perspectives').querySelector('button:disabled');
+    el('#perspective-help').hidden = noDisabledPerspective;
+    if (noDisabledPerspective) el('#perspectives').removeAttribute('aria-describedby');
+    else el('#perspectives').setAttribute('aria-describedby', 'perspective-help');
     segments(
       'detail',
       [
@@ -293,7 +317,7 @@ export function mountAgreement(
     const description = layout.steps
       .map(
         (s, i) =>
-          `${i + 1}. ${agreement.components.find((c) => c.id === s.source)?.label}から${agreement.components.find((c) => c.id === s.target)?.label}へ、${s.action}。${s.description}${s.decision ? ` 判定条件：${s.decision}。結果：${s.outcomes?.join('、')}。` : ''}${s.branch ? ` 経路：${s.branch} の「${s.outcome}」。` : ''}${s.terminal ? ' この応答で経路を終了。' : ''}`,
+          `${i + 1}. ${agreement.components.find((c) => c.id === s.source)?.label}から${agreement.components.find((c) => c.id === s.target)?.label}へ、${s.action}。${agreementDescription(s, detailed)}${s.decision ? ` 判定条件：${s.decision}。結果：${s.outcomes?.join('、')}。` : ''}${s.branch ? ` 経路：${s.branch} の「${s.outcome}」。` : ''}${s.terminal ? ' この応答で経路を終了。' : ''}`,
       )
       .join(' ');
     const headings = layout.groups.map((g) => ({ group: g, heading: agreementHeading(g) }));
@@ -641,14 +665,16 @@ export function mountAgreement(
         ? '描き足し：次へ進むと図が増えます'
         : `${perspectiveLabels[perspective]}の全体像`;
     el('#explanation').textContent = step
-      ? `${step.description}${step.intent === 'block' ? (routeAgreement(layout, step, displayedPosition - 1).boundary ? ` 境界で止める設計です${layout.groups.some((g) => [layout.nodes.find((n) => n.component.id === step.source)?.group, layout.nodes.find((n) => n.component.id === step.target)?.group].includes(g.id) && g.tentative) ? '（仮）' : ''}。` : ' 止める設計です。停止する境界は未定です。') : ''}${step.facts.some((f) => f.state === 'tentative' && ['permission', 'permissionScope'].includes(f.key)) ? ' 許可が必要（仮）。' : ''}`
+      ? `${agreementDescription(step, detailed)}${step.intent === 'block' ? (routeAgreement(layout, step, displayedPosition - 1).boundary ? ` 境界で止める設計です${layout.groups.some((g) => [layout.nodes.find((n) => n.component.id === step.source)?.group, layout.nodes.find((n) => n.component.id === step.target)?.group].includes(g.id) && g.tentative) ? '（仮）' : ''}。` : ' 止める設計です。停止する境界は未定です。') : ''}${step.facts.some((f) => f.state === 'tentative' && ['permission', 'permissionScope'].includes(f.key)) ? ' 許可が必要（仮）。' : ''}`
       : !layout.steps.length
         ? 'この章には、この観点のステップがありません。'
         : perspective === 'process'
           ? layout.width < 700
             ? '上から下へ、番号の順に読みます。'
             : '番号は処理の順番です。隣の列へ進み、分岐先は縦に並びます。'
-          : '番号の順に説明します。線は設計上の意図で、通信成立や実効権限を示しません。';
+          : detailed
+            ? '番号の順に説明します。線は設計上の意図で、通信成立や実効権限を示しません。'
+            : '番号の順に読みます。線は「どこへ届けるか・どこで止めるか」の計画です。実際につながるか、操作する許可があるかは、別に確かめる必要があります。';
     el('#progress').textContent =
       `${Math.max(0, route.indexOf(displayedPosition) + 1)} / ${route.length}`;
     el<HTMLButtonElement>('#previous').disabled =
@@ -720,6 +746,21 @@ export function mountAgreement(
       route.filter((i) => i <= displayedPosition),
       displayedPosition,
     );
+    const sequence = el('.sequence-scroll');
+    const message = sequence.querySelector('.sequence-message.active');
+    const sequenceKey = `${cachedKey}:${displayedPosition}`;
+    if (message && followedSequenceKey !== sequenceKey) {
+      const row = message.getBoundingClientRect(),
+        panel = sequence.getBoundingClientRect();
+      const top =
+        panel.top +
+        (sequence.querySelector('.sequence-heading')?.getBoundingClientRect().height ?? 0);
+      if (row.top < top) sequence.scrollTop += row.top - top;
+      else if (row.bottom > panel.bottom) sequence.scrollTop += row.bottom - panel.bottom;
+      if (row.left < panel.left || row.right > panel.right)
+        sequence.scrollLeft += (row.left + row.right - panel.left - panel.right) / 2;
+    }
+    followedSequenceKey = sequenceKey;
     const keys =
       perspective === 'process'
         ? ['protocol']
@@ -738,7 +779,7 @@ export function mountAgreement(
             : [];
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
     el('.details').innerHTML =
-      `<p class="design-note">設計上の意図です。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
+      `<p class="design-note">${detailed ? '設計上の意図です。' : 'この図は、これからの作り方の計画です。'}${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
     const newListKey = `${cachedKey}:${detailed}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;
@@ -747,7 +788,7 @@ export function mountAgreement(
         .filter((_s, i) => route.includes(i + 1))
         .map(
           (s) =>
-            `<li role="option" tabindex="-1" data-position="${layout.steps.indexOf(s) + 1}" value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><span class="step-indicator" aria-hidden="true">▶</span><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(s.description)} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${
+            `<li role="option" tabindex="-1" data-position="${layout.steps.indexOf(s) + 1}" value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><span class="step-indicator" aria-hidden="true">▶</span><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(agreementDescription(s, detailed))} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${
               detailed
                 ? factList(s.facts, keys)
                 : factList(
@@ -804,11 +845,12 @@ export function mountAgreement(
         'beforeend',
         `<p class="detail-overflow">図に収まらない情報：${overflowDetails.map((r) => escape(r.text)).join('／')}</p>`,
       );
-    if (focusGroup && focusValue)
-      el(`#${focusGroup}`)
-        .querySelector<HTMLButtonElement>(`[data-value="${focusValue}"]`)
-        ?.focus({ preventScroll: true });
-    else if (focused instanceof HTMLButtonElement && focused.disabled)
+    if (focusGroup && focusValue) {
+      const target = el(`#${focusGroup}`).querySelector<HTMLButtonElement>(
+        `[data-value="${focusValue}"]`,
+      );
+      (target?.disabled ? canvas : target)?.focus({ preventScroll: true });
+    } else if (focused instanceof HTMLButtonElement && focused.disabled)
       canvas.focus({ preventScroll: true });
     const unresolved = layout.nodes.flatMap((n) =>
       [
@@ -877,6 +919,7 @@ export function mountAgreement(
       adjacent !== undefined
     ) {
       chapterIndex = adjacent;
+      perspective = chapterPerspective(currentChapter(), preferredPerspective, perspective);
       choices = {};
       select.value = String(chapterIndex);
       resetCamera();
@@ -913,10 +956,13 @@ export function mountAgreement(
       const first = chapters.findIndex(
         ({ flow, chapter }) =>
           flow === chapters[chapterIndex]?.flow &&
-          chapter.steps.some((s) => s.perspective === perspective),
+          chapter.steps.some(
+            (s) => s.perspective === perspective || s.perspective === preferredPerspective,
+          ),
       );
       if (first >= 0) {
         chapterIndex = first;
+        perspective = chapterPerspective(currentChapter(), preferredPerspective, perspective);
         select.value = String(first);
       }
       position = 0;
@@ -932,6 +978,7 @@ export function mountAgreement(
     stop();
     resetPreview();
     chapterIndex = Number(select.value);
+    perspective = chapterPerspective(currentChapter(), preferredPerspective);
     choices = {};
     position = 0;
     resetCamera();
@@ -939,6 +986,14 @@ export function mountAgreement(
   };
   const list = el<HTMLOListElement>('.step-list');
   function revealRow(row: HTMLElement): void {
+    if (window.innerWidth < 1240) {
+      const bounds = row.getBoundingClientRect();
+      const bottom =
+        Math.min(window.innerHeight, el('.playback-panel').getBoundingClientRect().top) - 8;
+      if (bounds.bottom > bottom) window.scrollBy(0, bounds.bottom - bottom);
+      else if (bounds.top < 8) window.scrollBy(0, bounds.top - 8);
+      return;
+    }
     const panel = el<HTMLElement>('.step-panel');
     const a = row.getBoundingClientRect(),
       b = panel.getBoundingClientRect();
@@ -1025,9 +1080,9 @@ export function mountAgreement(
                   ),
                 )
               ];
-      list
-        .querySelector<HTMLElement>(`[data-position="${next}"]`)
-        ?.focus({ preventScroll: window.innerWidth >= 1240 });
+      const row = list.querySelector<HTMLElement>(`[data-position="${next}"]`);
+      row?.focus({ preventScroll: window.innerWidth >= 1240 });
+      if (row && window.innerWidth < 1240) revealRow(row);
     }
   };
   const visibilityChange = () => {
@@ -1140,6 +1195,7 @@ export function mountAgreement(
     getState: (): AgreementViewState => ({
       chapterIndex,
       perspective,
+      preferredPerspective,
       detailed,
       build,
       free,

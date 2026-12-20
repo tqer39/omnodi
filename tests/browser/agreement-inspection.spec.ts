@@ -253,7 +253,7 @@ test('点が送り手から進み、停止印で止まり、隠れた画面と�
   await page.screenshot({ path: `${shots}/inspect-motion-reduced.png` });
 });
 
-test('375pxではタップで選び、図のすぐ下の一覧に保持する', async ({ browser }) => {
+test('375pxではシーケンス図の下の一覧をタップで選び、確定位置を保持する', async ({ browser }) => {
   const context = await browser.newContext({
     hasTouch: true,
     viewport: { width: 375, height: 812 },
@@ -404,8 +404,12 @@ test('処理の一覧は上下キーで一時表示し、確定と区別してTa
   const rows = page.getByRole('listbox').getByRole('option');
   await page.locator('.canvas').focus();
   await page.keyboard.press('Tab');
+  await expect(page.locator('.sequence-scroll')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(rows.first()).toBeFocused();
   await expect(rows.first()).toHaveAttribute('aria-selected', 'false');
+  // 地図直下のシーケンスへの Tab は画面外の領域を表示する。その後の一覧操作で位置を変えない。
+  const enteredScroll = await page.evaluate(() => scrollY);
   await page.keyboard.press('End');
   await expect(rows.last()).toBeFocused();
   await expect(progress(page)).toHaveText('5 / 5');
@@ -423,7 +427,7 @@ test('処理の一覧は上下キーで一時表示し、確定と区別してTa
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: '前のステップ' })).toBeFocused();
   await expect(progress(page)).toHaveText('2 / 5');
-  expect(await page.evaluate(() => scrollY)).toBe(0);
+  expect(await page.evaluate(() => scrollY)).toBe(enteredScroll);
 });
 
 test('一区画の12部品は必要時だけ折り返し、12文字名と線と番号を読める', async ({ page }) => {
@@ -569,9 +573,12 @@ test('フォーカスが一覧を離れてもマウスが残る間は再生を�
   await page.getByRole('button', { name: '再生', exact: true }).click();
   const rows = page.locator('.step-list li');
   await rows.nth(3).hover();
-  await rows.nth(1).focus();
+  // ポインターを同じ行に残す条件なので、明示フォーカスではページを動かさない。
+  await rows.nth(1).evaluate((row) => (row as HTMLElement).focus({ preventScroll: true }));
   await expect(progress(page)).toHaveText('2 / 5');
-  await page.locator('.canvas').focus();
+  await page
+    .locator('.canvas')
+    .evaluate((canvas) => (canvas as HTMLElement).focus({ preventScroll: true }));
   await page.clock.runFor(5000);
   await expect(progress(page)).toHaveText('4 / 5');
   await page.locator('h1').hover();

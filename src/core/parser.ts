@@ -441,6 +441,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
                 'perspective',
                 'action',
                 'description',
+                'simpleDescription',
                 'intent',
                 'decision',
                 'outcomes',

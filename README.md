@@ -206,7 +206,10 @@ node dist/cli.js validate examples/agreement-branch.infra
 node dist/cli.js html examples/agreement-branch.infra --style agreement --out branch.html
 ```
 
-DSL の書き方と旧 CLI のエラーは [分岐の参照例](skills/omnodi/references/branch.md) と [DSL 仕様](docs/dsl.md#再生途中の判定と経路) を参照してください。分岐のない図の直線再生も引き続き使えます。
+シーケンス図は広い幅でも狭い幅でも地図のすぐ下に表示します。「やさしく」向けの文は任意の `simpleDescription`、「くわしく」は `description` に書けます。省略した既存ファイルは従来の文を使います。いまの章に手順がない観点は選べません。章を手動で選ぶとき、選んでいた観点がなければ「処理の流れ」、それもなければ最初にある観点を代わりに表示し、元の観点がある章へ戻ると復元します。
+前後の移動・自動再生では表示中の代替観点を続け、元の観点がある章で復元します。
+
+DSL の書き方と旧 CLI のエラーは [分岐の参照例](skills/omnodi/references/branch.md) と [DSL 仕様](docs/dsl.md#再生途中の判定と経路)、説明の書き分けは [読み手に合わせた説明](docs/dsl.md#読み手に合わせた説明) を参照してください。分岐のない図の直線再生も引き続き使えます。
 
 [Agent Skills 仕様](https://agentskills.io/specification)に沿った単一の公式スキル
 [`skills/omnodi`](skills/omnodi/SKILL.md) を同梱しています。自然言語からの図の作成・修正、

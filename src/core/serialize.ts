@@ -106,7 +106,14 @@ export function serializeDSL(diagram: Diagram): string {
         for (const step of chapter.steps) {
           lines.push(
             `        step ${identifier(step.id)} ${identifier(step.source)} -> ${identifier(step.target)} perspective=${step.perspective} action=${encode(step.action)} description=${encode(step.description)} intent=${step.intent}${(
-              ['decision', 'outcomes', 'branch', 'outcome', 'terminal'] as const
+              [
+                'simpleDescription',
+                'decision',
+                'outcomes',
+                'branch',
+                'outcome',
+                'terminal',
+              ] as const
             )
               .filter((key) => step[key] !== undefined)
               .map((key) => ` ${key}=${encode(step[key]!)}`)

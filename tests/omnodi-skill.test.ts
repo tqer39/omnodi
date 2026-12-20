@@ -44,7 +44,7 @@ test('CRLF の checkout でもスキルのメタデータと実行可能な DSL 
   const skill = readFileSync(`${root}/SKILL.md`, 'utf8');
   assert.deepEqual(metadataFrom(crlf(skill)), metadataFrom(skill));
   const windowsExamples = extractExamples(crlf(reference));
-  assert.equal(windowsExamples.length, 2);
+  assert.equal(windowsExamples.length, 3);
   const revised = windowsExamples[0].replace(
     '        step connect',
     `${windowsExamples[1]}        step connect`,
@@ -62,7 +62,7 @@ test('CRLF の checkout でもスキルのメタデータと実行可能な DSL 
 });
 
 test('スキルの架空例は4観点・仮・未定・遮断を保ち、戻りの処理を追加できる', () => {
-  assert.equal(examples.length, 2);
+  assert.equal(examples.length, 3);
   const original = parseDSL(examples[0]);
   assert.deepEqual(original.diagnostics, []);
   const agreement = original.diagram!.agreement!;
@@ -87,6 +87,28 @@ test('スキルの架空例は4観点・仮・未定・遮断を保ち、戻り�
       component.facts.map(({ key, state, value }) => ({ key, state, value })),
     );
   assert.deepEqual(facts(restored.diagram!.agreement!), facts(agreement));
+});
+
+test('スキルの平易な説明の例は既存ステップへ置き換え、LF と CRLF で往復できる', () => {
+  for (const newline of ['\n', '\r\n']) {
+    const source = examples[0].replace(/^.*step save api -> store.*$/m, examples[2].trim());
+    const parsed = parseDSL(source.replace(/\r?\n/g, newline));
+    assert.deepEqual(parsed.diagnostics, []);
+    const step = parsed.diagram!.agreement!.flows[0].chapters[0].steps.find(
+      (s) => s.id === 'save',
+    )!;
+    assert.equal(
+      step.simpleDescription,
+      '受付が依頼の内容を保管し、あとで確認できるようにします。',
+    );
+    assert.notEqual(step.description, step.simpleDescription);
+    const restored = parseDSL(serializeDSL(parsed.diagram!));
+    assert.deepEqual(restored.diagnostics, []);
+    assert.equal(
+      restored.diagram!.agreement!.flows[0].chapters[0].steps[1].simpleDescription,
+      step.simpleDescription,
+    );
+  }
 });
 
 test('架空例の参照エラーを CLI で検出し、修正後だけ正常終了する', () => {

@@ -39,15 +39,19 @@ export function agreementSequence(
     return { at, step, a, b, lines, top, y };
   });
   const height = cursor;
+  const label = (id: string, index: number) => {
+    const name = agreement.components.find((c) => c.id === id)?.label ?? id;
+    return `<title>${escape(name)}</title><text x="${x(id)}" y="20" text-anchor="middle">${nameLines[
+      index
+    ]
+      .map((line, i) => `<tspan x="${x(id)}" dy="${i ? 17 : 0}">${escape(line)}</tspan>`)
+      .join('')}</text>`;
+  };
   const labels = participants
-    .map((id, index) => {
-      const name = agreement.components.find((c) => c.id === id)?.label ?? id;
-      return `<g><title>${escape(name)}</title><text x="${x(id)}" y="20" text-anchor="middle">${nameLines[
-        index
-      ]
-        .map((line, i) => `<tspan x="${x(id)}" dy="${i ? 17 : 0}">${escape(line)}</tspan>`)
-        .join('')}</text><path class="lifeline" d="M ${x(id)} ${header} V ${height}"/></g>`;
-    })
+    .map(
+      (id, index) =>
+        `<g>${label(id, index)}<path class="lifeline" d="M ${x(id)} ${header} V ${height}"/></g>`,
+    )
     .join('');
   const messages = rows
     .map(({ at, step, a, b, lines, top, y }) => {
@@ -64,5 +68,5 @@ export function agreementSequence(
       return `<g class="sequence-message ${at === position ? 'active' : ''} ${provisional ? 'tentative' : ''} ${blocked ? 'sequence-blocked' : ''}" data-step="${escape(step.id)}" data-source="${escape(step.source)}" data-target="${escape(step.target)}" ${at === position ? 'aria-current="step"' : ''}><title>${escape(`${step.source} → ${step.target}：${step.action}${blocked ? '。止める設計で、宛先への到達を示しません。' : ''}`)}</title><text x="${(a + b) / 2}" y="${top}" text-anchor="middle">${lines.map((line, j) => `<tspan x="${(a + b) / 2}" dy="${j ? 17 : 0}">${escape(line)}</tspan>`).join('')}</text><path class="sequence-line" d="${d}" ${blocked ? '' : 'marker-end="url(#sequence-arrow)"'}/>${stop}</g>`;
     })
     .join('');
-  return `<svg class="sequence" role="img" aria-label="選んだ経路のシーケンス図。横は登場主体、縦は時系列" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px"><defs><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;
+  return `<div class="sequence-heading" aria-hidden="true" style="width:${width}px;height:${header}px"><svg viewBox="0 0 ${width} ${header}">${participants.map((id, index) => `<g>${label(id, index)}</g>`).join('')}</svg></div><svg class="sequence" role="img" aria-label="選んだ経路のシーケンス図。横はやり取りする人や窓口、上から下へやり取りの順に読みます" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px;margin-top:-${header}px"><defs><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;
 }

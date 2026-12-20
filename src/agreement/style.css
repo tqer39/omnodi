@@ -18,6 +18,18 @@
   .diagram-layout {
     display: block !important;
   }
+  .sequence-scroll {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .playback-panel,
+  .sequence-heading {
+    position: static !important;
+  }
+  .playback-panel {
+    max-height: none !important;
+    overflow: visible !important;
+  }
 }
 * {
   box-sizing: border-box;
@@ -82,7 +94,25 @@ select:focus-visible,
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 10px;
-  overflow: hidden;
+  overflow: clip;
+}
+.playback-panel {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: var(--paper);
+  max-height: 45vh;
+  overflow: auto;
+}
+.sequence-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+}
+.sequence-heading text {
+  fill: var(--ink);
+  font-size: 13px;
 }
 .toolbar {
   display: flex;
@@ -383,6 +413,19 @@ nav button {
   display: grid;
   min-width: 0;
 }
+.diagram-main {
+  min-width: 0;
+}
+.perspective-help {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#perspectives button:disabled {
+  color: var(--muted);
+  opacity: 0.5;
+}
 .step-panel {
   border-top: 1px solid var(--line);
   padding: 8px 10px;
@@ -482,7 +525,9 @@ nav button {
   border-color: var(--accent);
 }
 .sequence-scroll {
-  overflow-x: auto;
+  /* 再生や一覧の予告で図が伸びても、後続のタップ対象を動かさない。 */
+  height: 260px;
+  overflow: auto;
   max-width: 100%;
 }
 .sequence-panel .sequence {

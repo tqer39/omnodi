@@ -153,6 +153,7 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
             'perspective',
             'action',
             'description',
+            'simpleDescription',
             'intent',
             'decision',
             'outcomes',
@@ -196,6 +197,8 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
             'step',
             'ステップには観点、空でない動作と 1 文の説明、通信の意図 allow または block を指定してください。',
           );
+        if (step.simpleDescription !== undefined && !text(step.simpleDescription))
+          report(step, 'step', 'simpleDescription は空でない文字列で指定してください。');
         facts(step);
       }
       const preceding = new Map<unknown, Record<string, unknown>>();
