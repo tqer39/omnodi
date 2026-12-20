@@ -405,21 +405,62 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
           Object.entries(parsed.attributes).filter(([key]) => allowed.includes(key)),
         );
       };
-      const facts = (): unknown[] => {
+      // 行番号だけを数値にし、読めない値は共通の検証で位置付きの診断にする。
+      const traceItem = (): unknown => {
+        const at = word('call・check・result');
+        if (!['call', 'check', 'result'].includes(at.value))
+          fail(at, 'trace には call・check・result を指定してください。');
+        const id = at.value === 'result' ? {} : { id: word('関数・判定の名前').value };
+        const attributes: Record<string, unknown> = fields([
+          'function',
+          'file',
+          'lines',
+          'description',
+          'outcome',
+          'response',
+          'state',
+          'reason',
+        ]);
+        if (Array.isArray(attributes.lines))
+          attributes.lines = attributes.lines.map((line: string) =>
+            /^\d+$/.test(line) ? Number(line) : line,
+          );
+        return { kind: at.value, ...id, ...attributes, location: at };
+      };
+      const traceBlock = (at: Token): unknown => {
+        const attributes = fields(['source', 'state', 'endpoint', 'reason']);
+        const items: unknown[] = [];
+        if (peek().kind === 'symbol' && peek().value === '{') block(() => items.push(traceItem()));
+        return { ...attributes, items, location: at };
+      };
+      const facts = (onTrace?: (trace: unknown, at: Token) => void): unknown[] => {
         const result: unknown[] = [];
         if (peek().kind === 'symbol' && peek().value === '{')
           block(() => {
+            if (onTrace && peek().kind === 'word' && peek().value === 'trace') {
+              const at = take();
+              onTrace(traceBlock(at), at);
+              return;
+            }
             const at = expect('fact');
             const key = word('情報名').value;
             result.push({ key, ...fields(['state', 'value']), location: at });
           });
         return result;
       };
-      const components: unknown[] = [],
+      const sources: unknown[] = [],
+        components: unknown[] = [],
         flows: unknown[] = [];
       block(() => {
-        const at = word('component または flow');
-        if (at.value === 'component') {
+        const at = word('source・component・flow');
+        if (at.value === 'source') {
+          const id = word('source ID').value;
+          sources.push({
+            id,
+            ...fields(['repository', 'commit', 'visibility']),
+            location: at,
+          });
+        } else if (at.value === 'component') {
           const name = named();
           const attributes = fields(['role', 'product', 'code']);
           components.push({ ...name, ...attributes, facts: facts(), location: at });
@@ -449,14 +490,37 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
                 'outcome',
                 'terminal',
               ]);
-              steps.push({ id, source, target, ...attributes, facts: facts(), location: stepAt });
+              let trace: unknown;
+              const stepFacts = facts((value, at) => {
+                if (trace !== undefined)
+                  fail(
+                    at,
+                    '1 つの step に書ける trace は 1 つだけです。',
+                    'agreement.trace.duplicate',
+                  );
+                trace = value;
+              });
+              steps.push({
+                id,
+                source,
+                target,
+                ...attributes,
+                ...(trace === undefined ? {} : { trace }),
+                facts: stepFacts,
+                location: stepAt,
+              });
             });
             chapters.push({ ...chapterName, ...attributes, steps, location: chapterAt });
           });
           flows.push({ ...name, chapters, location: at });
-        } else fail(at, '合意用データには component または flow を指定してください。');
+        } else fail(at, '合意用データには source・component・flow のいずれかを指定してください。');
       });
-      const result = { components, flows, location: start };
+      const result = {
+        ...(sources.length ? { sources } : {}),
+        components,
+        flows,
+        location: start,
+      };
       diagnostics.push(...agreementDiagnostics(result));
       return result as unknown as Agreement;
     } finally {

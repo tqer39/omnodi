@@ -123,6 +123,38 @@ export interface AgreementComponent {
   facts: AgreementFact[];
   location?: SourceLocation;
 }
+/** 手順と対応付けたコード。公開と明示しない限り非公開として扱う。 */
+export interface AgreementSource {
+  id: string;
+  repository: string;
+  commit: string;
+  visibility?: 'public' | 'private';
+  location?: SourceLocation;
+}
+export type AgreementTraceState = 'confirmed' | 'tentative' | 'unavailable';
+export interface AgreementTraceItem {
+  kind: 'call' | 'check' | 'result';
+  id?: string;
+  /** ID に使えない記号を含む関数名や、同じ関数の 2 度目の呼び出しを表す。 */
+  function?: string;
+  file?: string;
+  lines?: [number, number];
+  description: string;
+  outcome?: string;
+  response?: string;
+  state?: 'confirmed' | 'tentative';
+  reason?: string;
+  location?: SourceLocation;
+}
+/** 固定したコミットを読んだ対応であり、実行して確かめた記録ではない。 */
+export interface AgreementTrace {
+  source?: string;
+  state: AgreementTraceState;
+  endpoint?: string;
+  reason?: string;
+  items: AgreementTraceItem[];
+  location?: SourceLocation;
+}
 export interface AgreementStep {
   id: string;
   source: string;
@@ -141,6 +173,7 @@ export interface AgreementStep {
   branch?: string;
   outcome?: string;
   terminal?: boolean;
+  trace?: AgreementTrace;
   facts: AgreementFact[];
   location?: SourceLocation;
 }
@@ -158,6 +191,7 @@ export interface AgreementFlow {
   location?: SourceLocation;
 }
 export interface Agreement {
+  sources?: AgreementSource[];
   components: AgreementComponent[];
   flows: AgreementFlow[];
   location?: SourceLocation;

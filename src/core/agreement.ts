@@ -1,5 +1,6 @@
 import { agreementPerspectives } from './model.js';
 import type { AgreementStep, Diagnostic, SourceLocation } from './model.js';
+import { agreementSourceIds, validateAgreementTrace } from './agreement-source.js';
 import { unreachableAgreementSteps } from './agreement-playback.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -80,11 +81,13 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
         );
     }
   };
-  if (!shape(value, ['components', 'flows'])) return diagnostics;
+  if (!shape(value, ['sources', 'components', 'flows'])) return diagnostics;
   if (!Array.isArray(value.components) || !Array.isArray(value.flows)) {
     report(value, 'shape', '合意用データには components と flows 配列が必要です。');
     return diagnostics;
   }
+  const validator = { report, shape, register };
+  const sourceIds = agreementSourceIds(value.sources, validator);
   const componentIds = new Set<string>();
   for (const component of value.components) {
     if (!shape(component, ['id', 'label', 'role', 'product', 'code', 'facts'])) continue;
@@ -162,6 +165,7 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
             'branch',
             'outcome',
             'terminal',
+            'trace',
             'facts',
           ])
         ) {
@@ -202,6 +206,7 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
         if (step.simpleDescription !== undefined && !text(step.simpleDescription))
           report(step, 'step', 'simpleDescription は空でない文字列で指定してください。');
         facts(step);
+        validateAgreementTrace(step, sourceIds, validator);
       }
       const preceding = new Map<unknown, Record<string, unknown>>();
       const outcomesByDecision = new Map<unknown, Set<unknown>>();
