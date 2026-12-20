@@ -1082,7 +1082,9 @@ export function mountAgreement(
       }
       position = 0;
       for (const [index, item] of chapters.entries())
-        if (item.flow === chapters[chapterIndex]?.flow) delete choicesByContext[contextKey(index)];
+        if (item.flow === chapters[chapterIndex]?.flow)
+          for (const view of agreementPerspectives)
+            delete choicesByContext[contextKey(index, view)];
       choices = {};
     }
     free = false;
@@ -1101,8 +1103,8 @@ export function mountAgreement(
     draw();
   };
   const list = el<HTMLOListElement>('.step-list');
-  function revealRow(row: HTMLElement): void {
-    if (window.innerWidth < 1240) {
+  function revealRow(row: HTMLElement, inPage = false): void {
+    if (window.innerWidth < 1240 || inPage) {
       const bounds = row.getBoundingClientRect();
       const bottom =
         Math.min(window.innerHeight, el('.playback-panel').getBoundingClientRect().top) - 8;
@@ -1129,9 +1131,9 @@ export function mountAgreement(
   }
   el('.sequence-scroll').onfocus = (event) => {
     const target = event.currentTarget as HTMLElement;
-    if (window.innerWidth < 1240 && target.matches(':focus-visible'))
+    if (target.matches(':focus-visible'))
       requestAnimationFrame(() => {
-        if (!disposed && document.activeElement === target) revealRow(target);
+        if (!disposed && document.activeElement === target) revealRow(target, true);
       });
   };
 

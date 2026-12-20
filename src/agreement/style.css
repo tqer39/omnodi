@@ -542,15 +542,13 @@ nav button {
 .sequence-scroll {
   /* 再生や一覧の予告で図が伸びても、後続のタップ対象を動かさない。 */
   height: 260px;
+  max-height: calc(55vh - 16px);
   overflow: auto;
   max-width: 100%;
 }
 @media (max-width: 1239px) {
   .step-panel {
     max-height: none !important;
-  }
-  .sequence-scroll {
-    max-height: calc(55vh - 16px);
   }
 }
 .sequence-panel .sequence {
