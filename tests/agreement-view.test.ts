@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parseDSL } from '../src/core/parser.js';
 import {
   agreementParticipants,
+  agreementLineKey,
   factText,
   layoutAgreement,
   routeAgreement,
@@ -21,6 +22,96 @@ import type { Agreement } from '../src/core/model.js';
 const agreement = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!
   .agreement!;
 const chapter = agreement.flows[0].chapters[0];
+
+for (const fixture of [
+  'network-12-chain',
+  'self-column',
+  'network-9-return',
+  'network-3-return',
+  'boundary-stops',
+  'boundary-long-stops',
+])
+  for (const compact of [false, true])
+    test(`異なる主線と自分の経路を逆走して重ねない: ${fixture} / ${compact}`, () => {
+      const data = parseDSL(
+        readFileSync(`tests/fixtures/agreement-review/${fixture}.infra`, 'utf8'),
+      ).diagram!.agreement!;
+      const chapter = data.flows[0].chapters[0];
+      const map = layoutAgreement(data, chapter, chapter.steps[0].perspective, compact);
+      assert.notEqual(map.allowSharedSegments, true, '厳密な経路で表示する');
+      const lines = [
+        ...new Map(
+          map.steps.map((step, i) => {
+            const line = routeAgreement(map, step, i);
+            return [agreementLineKey(step), line];
+          }),
+        ).values(),
+      ];
+      const segments = lines.flatMap((line, owner) =>
+        line.points.slice(1).map((b, i) => ({ a: line.points[i], b, owner })),
+      );
+      for (const [i, a] of segments.entries())
+        for (const b of segments.slice(i + 1)) {
+          const dx = a.b.x - a.a.x,
+            dy = a.b.y - a.a.y,
+            length = Math.hypot(dx, dy);
+          if (!length) continue;
+          const cross = (p: { x: number; y: number }) =>
+            Math.abs(dx * (p.y - a.a.y) - dy * (p.x - a.a.x)) / length;
+          if (cross(b.a) > 1e-6 || cross(b.b) > 1e-6) continue;
+          const project = (p: { x: number; y: number }) =>
+            ((p.x - a.a.x) * dx + (p.y - a.a.y) * dy) / length;
+          const overlap =
+            Math.min(length, Math.max(project(b.a), project(b.b))) -
+            Math.max(0, Math.min(project(b.a), project(b.b)));
+          assert.ok(overlap <= 1e-6, `主線 ${a.owner}/${b.owner} が ${overlap}px 重複`);
+        }
+    });
+
+test('自己ループの帰着を次の部品への縦の軸から分ける', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  data.components = ['root', 'a', 'b'].map((id) => ({
+    id,
+    label: `受付${id}`,
+    role: '受付',
+    facts: [],
+  }));
+  c.components = data.components.map((n) => n.id);
+  const pairs = [
+    ['root', 'a'],
+    ['root', 'b'],
+    ['a', 'root'],
+    ['a', 'a'],
+    ['a', 'b'],
+  ];
+  c.steps = pairs.map(([source, target], i) => ({
+    ...c.steps[0],
+    id: `s${i}`,
+    source,
+    target,
+    perspective: 'process',
+    facts: [],
+  }));
+  const map = layoutAgreement(data, c, 'process');
+  const self = routeAgreement(map, map.steps[3], 3),
+    next = routeAgreement(map, map.steps[4], 4);
+  assert.notEqual(self.endX, next.endX);
+});
+
+test('表示優先の経路でも図を失わず、残った共有区間を知らせる', () => {
+  const data = parseDSL(readFileSync('tests/fixtures/agreement-review/self-column.infra', 'utf8'))
+    .diagram!.agreement!;
+  const map = layoutAgreement(data, data.flows[0].chapters[0], 'process');
+  const fallback = {
+    ...map,
+    allowSharedSegments: true,
+    sharedSegments: undefined as boolean | undefined,
+  };
+  assert.doesNotThrow(() => fallback.steps.forEach((step, i) => routeAgreement(fallback, step, i)));
+  assert.equal(fallback.nodes.length, 3);
+  assert.equal(fallback.sharedSegments, true);
+});
 
 test('システムの区分でも権限であることを平易な項目名に残す', () => {
   assert.equal(simpleFactLabels.authenticationKind, '本人確認とシステムの操作権限の区分');
@@ -178,8 +269,7 @@ for (const fixture of ['branch-width', 'tentative-routes'])
     const data = parseDSL(readFileSync(`tests/fixtures/agreement-review/${fixture}.infra`, 'utf8'))
       .diagram!.agreement!;
     const map = layoutAgreement(data, data.flows[0].chapters[0], 'process', true);
-    const originalHeight = map.nodes.reduce((sum, node) => sum + node.height + 86, 64);
-    assert.ok(map.height > originalHeight, '初期の余白では足りず、再配置が必要な反例');
+    assert.notEqual(map.allowSharedSegments, true, '表示継続用の経路に退避しない');
     for (const [i, step] of map.steps.entries())
       assert.doesNotThrow(() => routeAgreement(map, step, i));
   });
@@ -209,6 +299,69 @@ for (const perspective of ['network', 'security'] as const)
       assert.ok(group.y + group.height <= map.height);
     }
   });
+
+test('密な六部品の主線は必要な余白を足し、14px の配置上限内で収める', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  data.components = ids.map((id, i) => ({
+    id,
+    label: `受付${i + 1}`,
+    role: '窓口',
+    facts: [
+      { key: 'trustLevel', state: 'undecided' },
+      { key: 'product', state: 'tentative', value: '架空の候補' },
+    ],
+  }));
+  c.components = ids;
+  const pairs = [
+    'a b',
+    'b c',
+    'c d',
+    'd a',
+    'a b',
+    'b e',
+    'c a',
+    'b c',
+    'e f',
+    'b c',
+    'c a',
+    'b c',
+    'c a',
+    'f b',
+    'b c',
+    'd e',
+    'a b',
+    'a b',
+    'e f',
+    'b c',
+    'f a',
+    'b c',
+    'e f',
+    'b c',
+    'd a',
+    'a b',
+    'b c',
+    'e f',
+    'b c',
+    'f b',
+    'e f',
+    'b c',
+  ];
+  c.steps = pairs.map((pair, i) => ({
+    ...c.steps[0],
+    id: `s${i}`,
+    source: pair.split(' ')[0],
+    target: pair.split(' ')[1],
+    perspective: 'security',
+    facts: [{ key: 'permissionScope', state: 'tentative', value: '資料を読む操作' }],
+  }));
+  const map = layoutAgreement(data, c, 'security');
+  assert.notEqual(map.allowSharedSegments, true, '追加した余白で厳密な経路が収まる');
+  assert.ok(map.height > 420, '通常の余白から拡張した経路を実際に検査する');
+  assert.ok(map.height <= (438 * Math.min(...map.nodes.map((n) => n.fontSize))) / 14);
+  map.steps.forEach((step, i) => assert.doesNotThrow(() => routeAgreement(map, step, i)));
+});
 
 test('観点の部品は端点と共通部品だけで、同じ入力は同じ座標になる', () => {
   for (const perspective of agreementPerspectives) {

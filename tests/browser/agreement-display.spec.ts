@@ -357,3 +357,48 @@ for (const surface of ['本体', '共有 HTML'])
           rmSync(folder, { recursive: true, force: true });
         }
       });
+
+for (const surface of ['本体', '共有 HTML'])
+  test(`余白拡張で番号や注記の表示倍率を下げない（${surface}）`, async ({ page }) => {
+    const folder = mkdtempSync(join(tmpdir(), 'omnodi-route-text-size-'));
+    try {
+      const input = join(folder, 'fictional.infra');
+      writeFileSync(input, source);
+      await page.setViewportSize({ width: 1920, height: 720 });
+      if (surface === '本体') {
+        await page.goto(`${base}/flow-editor.html`);
+        await page.locator('#open').setInputFiles(input);
+      } else {
+        const html = join(folder, 'shared.html');
+        execFileSync(process.execPath, [
+          'dist/cli.js',
+          'html',
+          input,
+          '--style',
+          'agreement',
+          '--out',
+          html,
+        ]);
+        await page.goto(pathToFileURL(html).href);
+      }
+      await page.getByRole('button', { name: 'セキュリティ', exact: true }).click();
+      const sizes = await page.locator('.canvas svg').evaluate((element) => {
+        const svg = element as SVGSVGElement;
+        const model = svg.viewBox.baseVal;
+        const normalHeight = Math.min(500, Math.max(310, innerHeight * 0.61));
+        return {
+          modelHeight: model.height,
+          scale: svg.querySelector<SVGTextElement>('.step-badge + text')!.getScreenCTM()!.a,
+          originalScale: Math.min(
+            svg.getBoundingClientRect().width / model.width,
+            normalHeight / 420,
+          ),
+        };
+      });
+      expect(sizes.modelHeight).toBeGreaterThan(420);
+      expect(sizes.scale).toBeGreaterThanOrEqual(sizes.originalScale - 0.0001);
+      await expectAgreementGeometry(page);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });

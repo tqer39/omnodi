@@ -62,7 +62,25 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
           margin: parseFloat(getComputedStyle(element).strokeWidth) / 2,
         };
       });
-    const failures: string[] = [];
+    const segments = paths.flatMap((line, owner) =>
+      line.points.slice(1).map((b, i) => ({ a: line.points[i], b, owner })),
+    );
+    const overlapping: string[] = [];
+    for (const [i, a] of segments.entries())
+      for (const b of segments.slice(i + 1)) {
+        const dx = a.b.x - a.a.x,
+          dy = a.b.y - a.a.y,
+          length = Math.hypot(dx, dy);
+        if (!length) continue;
+        const cross = (p: Point) => Math.abs(dx * (p.y - a.a.y) - dy * (p.x - a.a.x)) / length;
+        if (cross(b.a) > 1e-6 || cross(b.b) > 1e-6) continue;
+        const project = (p: Point) => ((p.x - a.a.x) * dx + (p.y - a.a.y) * dy) / length;
+        const shared =
+          Math.min(length, Math.max(project(b.a), project(b.b))) -
+          Math.max(0, Math.min(project(b.a), project(b.b)));
+        if (shared > 1e-6) overlapping.push(`主線 ${a.owner}/${b.owner} が ${shared}px 重複`);
+      }
+    const failures: string[] = [...overlapping];
     const identify = (element: Element) =>
       `${element.closest('[data-step]')?.getAttribute('data-step') ?? element.closest('[data-component]')?.getAttribute('data-component')}:${element.getAttribute('class')}`;
     for (const [i, label] of labels.entries()) {

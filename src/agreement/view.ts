@@ -280,9 +280,16 @@ export function mountAgreement(
     const focusValue = focused?.dataset.value;
     const focusGroup = focusValue ? focused?.parentElement?.id : undefined;
     const layout = map();
+    const routingWarning = layout.sharedSegments
+      ? '一部の線が重なっています。手順を選んで、それぞれの線を確認してください。'
+      : '';
     const route = path();
     const routePositions = new Set(route);
     const restrictBuild = build && layout.steps.some((step) => !!step.decision);
+    canvas.style.setProperty(
+      '--route-height-factor',
+      String(layout.height / (layout.routingBaseHeight ?? layout.height)),
+    );
     canvas.style.setProperty(
       '--map-height',
       `${(layout.height * canvas.clientWidth) / layout.width}px`,
@@ -641,7 +648,7 @@ export function mountAgreement(
     content += headings
       .map(
         ({ group: g, heading }) =>
-          `<g ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}>${svgText(heading.text, g.x + 10, g.y + 22, agreementHeadingColumns(g.width), 'region-label')}</g>`,
+          `<g ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}>${svgText(heading.text, g.x + (g.headingInset ?? 10), g.y + 22, agreementHeadingColumns(g.width, g.headingInset), 'region-label')}</g>`,
       )
       .join('');
     const omittedSubtitles: string[] = [];
@@ -730,7 +737,12 @@ export function mountAgreement(
         String(Number(subtitle.getAttribute('y')) + top + labelBox.height + 2 - subBox.y),
       );
     }
-    const fullNotes = [...overflowDetails.map((r) => r.fullText ?? r.text), ...omittedSubtitles];
+    const fullNotes = [
+      ...(routingWarning ? ['一部の線が重なっています。'] : []),
+      ...fullHeadings.map(({ group }) => group.label),
+      ...overflowDetails.map((r) => r.fullText ?? r.text),
+      ...omittedSubtitles,
+    ];
     if (fullNotes.length) svg.dataset.annotationLegend = JSON.stringify(fullNotes);
     else delete svg.dataset.annotationLegend;
     // 字体ごとの基準線の差を吸収し、札の枠と経路を動かさず文字を中央へ置く。
@@ -1015,7 +1027,7 @@ export function mountAgreement(
             : [];
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
     el('.details').innerHTML =
-      `<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
+      `<p class="design-note">図に書かれた情報を表示しています。${routingWarning}${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
     const newListKey = `${cachedKey}:${detailed}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;

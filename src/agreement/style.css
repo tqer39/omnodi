@@ -162,7 +162,7 @@ select:focus-visible,
   font-size: 14px;
 }
 .canvas {
-  height: clamp(310px, 61vh, 500px);
+  height: calc(clamp(310px, 61vh, 500px) * var(--route-height-factor, 1));
   overflow: hidden;
   touch-action: none;
 }
