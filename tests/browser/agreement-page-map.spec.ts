@@ -125,3 +125,38 @@ test('横幅を確保できない画面だけ、図の続きを案内する', as
   expect(size.fullWidth).toBeGreaterThan(size.width);
   expect(size.fullHeight).toBeLessThanOrEqual(size.height + 1);
 });
+
+test('通常設定ではページの滑らかな追従後も手順と札が操作帯に隠れない', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize({ width: 400, height: 900 });
+  await page.setContent(
+    embedAgreement(readFileSync('dist/agreement-template.html', 'utf8'), {
+      agreement: densityFixture(8),
+      title: '架空の資料処理',
+      allowFree: true,
+    }),
+  );
+  await page.locator('#perspectives [data-value=network]').click();
+  for (let i = 0; i < 5; i++) {
+    await page.locator('#next').click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const edge = document.querySelector('.edge.active')!;
+          const target = document.querySelector(
+            `.node[data-component="${edge.getAttribute('data-target')}"] rect`,
+          )!;
+          const limit = Math.min(
+            innerHeight,
+            document.querySelector('.playback-panel')!.getBoundingClientRect().top,
+          );
+          return [target, edge.querySelector('.step-badge')!].every((n) => {
+            const r = n.getBoundingClientRect();
+            return r.top >= 0 && r.bottom <= limit;
+          });
+        }),
+      )
+      .toBe(true);
+  }
+  expect(await page.locator('.canvas').evaluate((c) => c.scrollTop)).toBe(0);
+});

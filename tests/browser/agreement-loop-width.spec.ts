@@ -91,6 +91,8 @@ for (const surface of ['本体', '共有 HTML']) {
       page,
     }, info) => {
       const folder = mkdtempSync(join(tmpdir(), 'omnodi-loop-width-'));
+      // 仮想時計では滑らかな移動の途中を不動の基準にせず、即時移動で測る。
+      await page.emulateMedia({ reducedMotion: 'reduce' });
       try {
         const diagram = parseDSL(readFileSync('examples/agreement-branch.infra', 'utf8')).diagram!;
         const agreement = diagram.agreement!;
