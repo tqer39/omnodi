@@ -1212,9 +1212,9 @@ export function mountAgreement(
           if (end - start > visibleEnd - visibleStart) [start, end] = bounds([target], axis);
         }
         return start < visibleStart
-          ? start - visibleStart
+          ? Math.floor(start - visibleStart)
           : end > visibleEnd
-            ? end - visibleEnd
+            ? Math.ceil(end - visibleEnd)
             : 0;
       };
       const panel = el('.playback-panel').getBoundingClientRect();
