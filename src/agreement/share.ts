@@ -1,5 +1,6 @@
 import type { Agreement } from '../core/model.js';
 import type { AgreementViewState } from './view.js';
+import { agreementTextLines } from '../core/agreement-view.js';
 
 declare const __AGREEMENT_TEMPLATE__: string;
 export interface ShareData {
@@ -71,6 +72,30 @@ export function standaloneSVG(svg: SVGSVGElement): string {
   const viewBox = svg.viewBox.baseVal;
   copy.setAttribute('width', String(viewBox.width));
   copy.setAttribute('height', String(viewBox.height));
+  if (svg.dataset.branchLegend) {
+    const rows = JSON.parse(svg.dataset.branchLegend) as string[];
+    const lines = rows.flatMap((row) =>
+      agreementTextLines(row, Math.max(10, Math.floor((viewBox.width - 40) / 14))),
+    );
+    const height = viewBox.height + 64 + lines.length * 22;
+    copy.setAttribute('viewBox', `0 0 ${viewBox.width} ${height}`);
+    copy.setAttribute('height', String(height));
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    group.setAttribute('class', 'branch-legend');
+    const color = getComputedStyle(svg.closest('.agreement') ?? svg).color;
+    ['分岐と終了の凡例', ...lines].forEach((line, index) => {
+      const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      text.setAttribute('x', '20');
+      text.setAttribute('y', String(viewBox.height + 30 + index * 22));
+      text.setAttribute(
+        'style',
+        `fill:${color};stroke:none;font-size:14px;text-anchor:start;font-weight:${index ? 400 : 600}`,
+      );
+      text.textContent = line;
+      group.append(text);
+    });
+    copy.append(group);
+  }
   const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
   background.setAttribute('width', '100%');
   background.setAttribute('height', '100%');

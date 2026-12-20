@@ -20,6 +20,7 @@ import {
 } from '../core/agreement-view.js';
 import { agreementPlayback, rewindAgreementChoices } from '../core/agreement-playback.js';
 import { agreementSequence } from './sequence.js';
+import { agreementBranchLegend } from '../core/agreement-legend.js';
 
 const escape = (text: string): string =>
   text.replace(
@@ -53,6 +54,7 @@ export interface AgreementViewState {
   free: boolean;
   position: number;
   choices?: Record<string, string>;
+  choicesByContext?: Record<string, Record<string, string>>;
   camera: { x: number; y: number; scale: number };
 }
 /** DOM とイベントをこの入口に閉じ、既存の構成探索画面への影響を避ける。 */
@@ -74,6 +76,18 @@ export function mountAgreement(
   let free = options.allowFree !== false && (initial?.free ?? false);
   let position = initial?.position ?? 0;
   let choices: Record<string, string> = { ...initial?.choices };
+  const choicesByContext = structuredClone(initial?.choicesByContext ?? {});
+  const contextKey = (index = chapterIndex, view = perspective) =>
+    JSON.stringify([chapters[index]?.chapter.id, view]);
+  const saveChoices = () => {
+    choicesByContext[contextKey()] = { ...choices };
+  };
+  const changeContext = (index: number, view = perspective) => {
+    saveChoices();
+    chapterIndex = index;
+    perspective = view;
+    choices = { ...choicesByContext[contextKey()] };
+  };
   let playing = false;
   let hoverIndex: number | undefined, focusIndex: number | undefined;
   let remaining = 3200,
@@ -230,8 +244,7 @@ export function mountAgreement(
       'perspectives',
       agreementPerspectives.map((p) => [p, perspectiveLabels[p], perspective === p]),
       (value) => {
-        perspective = value as AgreementPerspective;
-        choices = {};
+        changeContext(chapterIndex, value as AgreementPerspective);
         position = 0;
         resetPreview();
         stop();
@@ -345,13 +358,15 @@ export function mountAgreement(
       .map(({ s, indexes }) => {
         const i = indexes[0];
         const line = routeAgreement(layout, s, i);
-        const hidden =
-          build &&
-          (displayedPosition === 0 ||
-            !indexes.some((j) => routePositions.has(j + 1) && j < displayedPosition));
-        const active = indexes.includes(displayedPosition - 1);
+        const shownIndexes = build
+          ? indexes.filter((j) => routePositions.has(j + 1) && j < displayedPosition)
+          : indexes;
+        const hidden = build && !shownIndexes.length;
+        const active = shownIndexes.includes(displayedPosition - 1);
         const status = (
-          active ? tentative(step.facts) : indexes.some((j) => tentative(layout.steps[j].facts))
+          active
+            ? tentative(step.facts)
+            : shownIndexes.some((j) => tentative(layout.steps[j].facts))
         )
           ? 'tentative'
           : '';
@@ -384,9 +399,9 @@ export function mountAgreement(
                 return `<g mask="url(#flow-mask)"><path class="flow-direction" d="M ${x + dx * 6} ${y + dy * 6} L ${x - dx * 5 + dy * 4} ${y - dy * 5 - dx * 4} L ${x - dx * 5 - dy * 4} ${y - dy * 5 + dx * 4} Z"/></g>`;
               })()
             : '';
-        const numbers = indexes.map((j) => j + 1);
+        const numbers = shownIndexes.map((j) => j + 1);
         const all = numbers.join('・');
-        const overviewLabel = agreementStepLabel(indexes);
+        const overviewLabel = shownIndexes.length ? agreementStepLabel(shownIndexes) : '';
         const label = active ? String(displayedPosition) : overviewLabel;
         const badgeWidth = Math.max(22, overviewLabel.length * 8 + 10);
         const badge = `<rect class="step-badge" x="${line.x - badgeWidth / 2}" y="${line.y - 11}" width="${badgeWidth}" height="22" rx="11"/><text x="${line.x}" y="${line.y + 4}">${label}</text>${status ? `<text class="provisional ${line.boundary ? 'stop-status' : ''}" x="${line.x}" y="${line.y + 27}">仮</text>` : ''}`;
@@ -433,16 +448,21 @@ export function mountAgreement(
     const requests: Parameters<typeof agreementAnnotations>[1] = [];
     if (detailed) {
       for (const { s, indexes } of bundles.values()) {
-        const current = indexes.includes(displayedPosition - 1);
-        if (build && (displayedPosition === 0 || indexes[0] >= displayedPosition)) continue;
+        const shownIndexes = build
+          ? indexes.filter((j) => routePositions.has(j + 1) && j < displayedPosition)
+          : indexes;
+        const current = shownIndexes.includes(displayedPosition - 1);
+        if (!shownIndexes.length) continue;
         if ((crowded || step) && !current) continue;
-        const actualFacts = current ? step.facts : indexes.flatMap((i) => layout.steps[i].facts);
+        const actualFacts = current
+          ? step.facts
+          : shownIndexes.flatMap((i) => layout.steps[i].facts);
         const text = diagramFacts(actualFacts, edgeKeys, current);
         if (text) {
           const line = routeAgreement(layout, s, indexes[0]);
           requests.push({
             id: current ? step.id : s.id,
-            text: `${current ? displayedPosition : agreementStepLabel(indexes)} ${text}`,
+            text: `${current ? displayedPosition : agreementStepLabel(shownIndexes)} ${text}`,
             provisional: actualFacts.some(
               (f) => edgeKeys.includes(f.key) && f.state === 'tentative',
             ),
@@ -587,6 +607,9 @@ export function mountAgreement(
     // 新しい点を古い時刻で開始してから巻き戻すと、次の周期まで始点で待ってしまう。
     svg.setCurrentTime(0);
     svg.innerHTML = content;
+    const legend = agreementBranchLegend(layout.steps);
+    if (legend.length) svg.dataset.branchLegend = JSON.stringify(legend);
+    else delete svg.dataset.branchLegend;
     // OS ごとの混植フォントの上下幅を測り、箱を動かさず名前と補助行を収める。
     for (const node of svg.querySelectorAll<SVGGElement>('.node')) {
       const subtitle = node.querySelector<SVGTextElement>('.node-subtitle');
@@ -662,6 +685,7 @@ export function mountAgreement(
     el('#play').textContent = playing ? '一時停止' : '再生';
     el('#play').setAttribute('aria-pressed', String(playing));
     const branchPanel = el('.branch-panel');
+    branchPanel.setAttribute('aria-live', !silent && preview() === undefined ? 'polite' : 'off');
     const decisionStep = layout.steps[position - 1];
     const lastDecision = route
       .filter((i) => i < position)
@@ -876,8 +900,7 @@ export function mountAgreement(
       ((delta > 0 && position === (route.at(-1) ?? 0)) || (delta < 0 && position === 0)) &&
       adjacent !== undefined
     ) {
-      chapterIndex = adjacent;
-      choices = {};
+      changeContext(adjacent);
       select.value = String(chapterIndex);
       resetCamera();
       position = delta > 0 ? (path()[0] ?? 0) : (path().at(-1) ?? 0);
@@ -916,10 +939,12 @@ export function mountAgreement(
           chapter.steps.some((s) => s.perspective === perspective),
       );
       if (first >= 0) {
-        chapterIndex = first;
+        changeContext(first);
         select.value = String(first);
       }
       position = 0;
+      for (const [index, item] of chapters.entries())
+        if (item.flow === chapters[chapterIndex]?.flow) delete choicesByContext[contextKey(index)];
       choices = {};
     }
     free = false;
@@ -931,8 +956,7 @@ export function mountAgreement(
   select.onchange = () => {
     stop();
     resetPreview();
-    chapterIndex = Number(select.value);
-    choices = {};
+    changeContext(Number(select.value));
     position = 0;
     resetCamera();
     draw();
@@ -1137,15 +1161,19 @@ export function mountAgreement(
     root.replaceChildren();
   };
   return Object.assign(dispose, {
-    getState: (): AgreementViewState => ({
-      chapterIndex,
-      perspective,
-      detailed,
-      build,
-      free,
-      position,
-      choices: { ...choices },
-      camera: { ...camera },
-    }),
+    getState: (): AgreementViewState => {
+      saveChoices();
+      return {
+        chapterIndex,
+        perspective,
+        detailed,
+        build,
+        free,
+        position,
+        choices: { ...choices },
+        choicesByContext: structuredClone(choicesByContext),
+        camera: { ...camera },
+      };
+    },
   });
 }

@@ -1,5 +1,6 @@
 import { agreementPerspectives } from './model.js';
-import type { Diagnostic, SourceLocation } from './model.js';
+import type { AgreementStep, Diagnostic, SourceLocation } from './model.js';
+import { unreachableAgreementSteps } from './agreement-playback.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -142,6 +143,7 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
         continue;
       }
       const used = new Set<unknown>();
+      const validationStart = diagnostics.length;
       const byPerspective = new Map<unknown, Set<unknown>>();
       let canCount = true;
       for (const step of chapter.steps) {
@@ -262,6 +264,16 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
               '判定のすべての結果に、branch と outcome を持つステップを 1 つ以上指定してください。',
             );
       }
+      if (diagnostics.length === validationStart)
+        for (const perspective of agreementPerspectives)
+          for (const step of unreachableAgreementSteps(
+            (chapter.steps as AgreementStep[]).filter((step) => step.perspective === perspective),
+          ))
+            report(
+              step,
+              'step.unreachable',
+              'このステップに到達する経路がありません。終了ステップの位置か分岐を見直してください。',
+            );
       if (!canCount) continue;
       // ステップに現れない部品だけを共通表示とし、観点固有の部品は合算しない。
       const common = chapter.components.filter((component) => !used.has(component));

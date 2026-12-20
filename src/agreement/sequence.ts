@@ -16,6 +16,15 @@ export function agreementSequence(
 ): string {
   if (!route.length) return '<p>再生すると、選んだ経路のやり取りがここに並びます。</p>';
   const participants = [...new Set(steps.flatMap((s) => [s.source, s.target]))];
+  const name = (id: string) =>
+    agreement.components.find((component) => component.id === id)?.label ?? id;
+  const used = [...new Set(route.flatMap((at) => [steps[at - 1].source, steps[at - 1].target]))];
+  const description = `選んだ経路のシーケンス図。登場主体：${used.map(name).join('、')}。${route
+    .map((at, index) => {
+      const step = steps[at - 1];
+      return `${index + 1}番目、${name(step.source)}から${name(step.target)}へ「${step.action}」。${step.intent === 'block' ? '止める設計で、宛先への到達を示しません。' : ''}${tentative(step.facts) ? '仮の情報があります。' : ''}${at === position ? '現在の処理です。' : ''}`;
+    })
+    .join(' ')}`;
   const width = Math.max(360, participants.length * 160);
   const x = (id: string) => 80 + participants.indexOf(id) * 160;
   const nameLines = participants.map((id) =>
@@ -64,5 +73,5 @@ export function agreementSequence(
       return `<g class="sequence-message ${at === position ? 'active' : ''} ${provisional ? 'tentative' : ''} ${blocked ? 'sequence-blocked' : ''}" data-step="${escape(step.id)}" data-source="${escape(step.source)}" data-target="${escape(step.target)}" ${at === position ? 'aria-current="step"' : ''}><title>${escape(`${step.source} → ${step.target}：${step.action}${blocked ? '。止める設計で、宛先への到達を示しません。' : ''}`)}</title><text x="${(a + b) / 2}" y="${top}" text-anchor="middle">${lines.map((line, j) => `<tspan x="${(a + b) / 2}" dy="${j ? 17 : 0}">${escape(line)}</tspan>`).join('')}</text><path class="sequence-line" d="${d}" ${blocked ? '' : 'marker-end="url(#sequence-arrow)"'}/>${stop}</g>`;
     })
     .join('');
-  return `<svg class="sequence" role="img" aria-label="選んだ経路のシーケンス図。横は登場主体、縦は時系列" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px"><defs><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;
+  return `<svg class="sequence" role="img" aria-label="${escape(description)}" viewBox="0 0 ${width} ${height}" style="width:${width}px;height:${height}px"><defs><marker id="sequence-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z"/></marker></defs>${labels}${messages}</svg>`;
 }

@@ -4,9 +4,18 @@ import { readFileSync } from 'node:fs';
 import { parseDSL } from '../src/core/parser.js';
 import { serializeDSL } from '../src/core/serialize.js';
 import { agreementDiagnostics } from '../src/core/agreement.js';
-import { agreementPlayback, rewindAgreementChoices } from '../src/core/agreement-playback.js';
-import { readAgreementDraft, writeAgreementDraft } from '../src/core/agreement-editor.js';
+import {
+  agreementPlayback,
+  rewindAgreementChoices,
+  unreachableAgreementSteps,
+} from '../src/core/agreement-playback.js';
+import {
+  readAgreementDraft,
+  writeAgreementDraft,
+  addAgreementStep,
+} from '../src/core/agreement-editor.js';
 import { agreementSequence } from '../src/agreement/sequence.js';
+import { agreementBranchLegend } from '../src/core/agreement-legend.js';
 
 const source = readFileSync('examples/agreement-branch.infra', 'utf8');
 const parsed = () => parseDSL(source).diagram!;
@@ -161,4 +170,85 @@ test('同じ観点の共通の終了後にある分岐を拒否し、別観点�
   stop.perspective = 'network';
   assert.deepEqual(agreementDiagnostics(agreement), []);
   assert.deepEqual(agreementDiagnostics(parsed().agreement!), []);
+});
+
+test('全ての結果が終了した後の共通手順を診断し、追記を元の設計へ反映しない', () => {
+  const agreement = parsed().agreement!;
+  const original = structuredClone(agreement);
+  assert.throws(
+    () =>
+      addAgreementStep(agreement, {
+        source: '受付',
+        target: '保管先',
+        action: '到達しない追記',
+        perspective: 'process',
+        intent: 'allow',
+        tentative: false,
+      }),
+    /到達する経路がありません/,
+  );
+  assert.deepEqual(agreement, original);
+  const chapter = agreement.flows[0].chapters[0];
+  chapter.steps.push({ ...chapter.steps[0], id: 'unreachableTail' });
+  assert.deepEqual(
+    agreementDiagnostics(agreement)
+      .filter((d) => d.code === 'agreement.step.unreachable')
+      .map((d) => d.message.includes('unreachableTail')),
+    [true],
+  );
+  chapter.steps.at(-1)!.perspective = 'network';
+  assert.deepEqual(agreementDiagnostics(agreement), []);
+});
+
+test('入れ子と複数の判定の到達性は、各選択を再生した結果と一致する', () => {
+  const items = steps();
+  items[3] = { ...items[3], decision: '保管の結果', outcomes: ['できた', 'できない'] };
+  items[4] = { ...items[4], branch: 'store', outcome: 'できた' };
+  items.push({ ...items[2], id: 'storeFailed', branch: 'store', outcome: 'できない' });
+  items.push({ ...items[0], id: 'afterAllResults' });
+  for (const terminal of [true, false]) {
+    items[4].terminal = terminal;
+    const reached = new Set<number>();
+    for (const check of items[1].outcomes!)
+      for (const store of items[3].outcomes!)
+        for (const index of agreementPlayback(items, { check, store })) reached.add(index);
+    assert.deepEqual(
+      unreachableAgreementSteps(items).map((s) => s.id),
+      items.filter((_s, i) => !reached.has(i + 1)).map((s) => s.id),
+    );
+  }
+  const sequential = [
+    { ...items[1], id: 'first', outcomes: ['a', 'b'] },
+    { ...items[2], id: 'firstEnd', branch: 'first', outcome: 'a' },
+    { ...items[0], id: 'firstContinues', branch: 'first', outcome: 'b' },
+    { ...items[1], id: 'second', outcomes: ['a', 'b'] },
+    { ...items[2], id: 'secondA', branch: 'second', outcome: 'a' },
+    { ...items[2], id: 'secondB', branch: 'second', outcome: 'b' },
+    { ...items[0], id: 'tail' },
+  ];
+  assert.deepEqual(
+    unreachableAgreementSteps(sequential).map((s) => s.id),
+    ['tail'],
+  );
+});
+
+test('シーケンスの読み上げ名に現在の経路の主体・送受信・処理順を含める', () => {
+  const agreement = parsed().agreement!;
+  const sequence = agreementSequence(agreement, steps(), [1, 2, 4], 4);
+  assert.match(sequence, /aria-label="[^"]*登場主体：利用者、受付、保管先/);
+  assert.match(sequence, /1番目、利用者から受付へ/);
+  assert.match(
+    sequence,
+    /3番目、受付から保管先へ「資料を保管する」。仮の情報があります。現在の処理です。/,
+  );
+  assert.doesNotMatch(sequence, /不足を知らせる/);
+});
+
+test('静的な図の凡例は判定条件・結果ごとの番号・終了応答を結び付ける', () => {
+  const legend = agreementBranchLegend(steps());
+  assert.ok(legend.includes('2. 内容を確認する — 判定条件：必要な内容がそろっているか'));
+  assert.ok(legend.includes('結果「そろっている」 → ステップ 4・5'));
+  assert.ok(legend.includes('結果「不足している」 → ステップ 3'));
+  assert.ok(legend.includes('3. 不足を知らせる — この応答で経路を終了'));
+  assert.deepEqual(agreementBranchLegend([steps()[0]]), []);
 });

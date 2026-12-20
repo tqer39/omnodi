@@ -96,6 +96,11 @@ export function addAgreementStep(agreement: Agreement, input: FlowInput): Agreem
   };
   chapter.steps.push(step);
   let errors = agreementDiagnostics(next);
+  const unreachable = errors.find(
+    (error) =>
+      error.code === 'agreement.step.unreachable' || error.code === 'agreement.branch.unreachable',
+  );
+  if (unreachable) throw new Error(unreachable.message);
   if (errors.some((error) => error.code === 'agreement.chapter.limit')) {
     // 最後の一歩を次章に送り、既存の章と部品 ID を保つ。
     Object.assign(chapter, previous);
