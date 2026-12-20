@@ -22,6 +22,7 @@ export function agreementFactDetail(fact?: AgreementFact): string {
 export interface AgreementAnnotationRequest {
   id: string;
   text: string;
+  fullText?: string;
   provisional: boolean;
   anchor: AgreementPoint;
   bounds?: AgreementBox;
@@ -30,8 +31,10 @@ export interface AgreementAnnotationRequest {
 export interface AgreementAnnotation extends AgreementBox {
   id: string;
   text: string;
+  fullText?: string;
   lines: string[];
   provisional: boolean;
+  shortened: boolean;
 }
 const overlaps = (a: AgreementBox, b: AgreementBox) =>
   a.x < b.x + b.width + 4 &&
@@ -68,12 +71,14 @@ export function shortAgreementText(
 export function agreementAnnotations(
   map: AgreementMap,
   requests: AgreementAnnotationRequest[],
+  extraObstacles: AgreementBox[] = [],
 ): AgreementAnnotation[] {
   if (!requests.length) return [];
   const routes = [
     ...new Map(map.steps.map((s, i) => [agreementLineKey(s), routeAgreement(map, s, i)])).values(),
   ];
   const boxes: AgreementBox[] = [
+    ...extraObstacles,
     ...map.nodes,
     ...routes.map((r) => r.badge),
     ...routes.map((r) => ({ x: r.endX - 11, y: r.endY - 11, width: 22, height: 22 })),
@@ -86,8 +91,8 @@ export function agreementAnnotations(
     ...map.nodes
       .filter((n) => tentative(n.component.facts))
       .map((n) => ({
-        x: n.badgeSide === 'left' ? n.x - 32 : n.x + n.width + (n.badgeSide === 'right' ? 4 : -30),
-        y: n.y - 24,
+        x: n.badgeSide === 'left' ? n.x - 42 : n.x + n.width + (n.badgeSide === 'right' ? 14 : -30),
+        y: n.badgeSide === 'top' ? n.y - 24 : n.y + (n.height - 22) / 2,
         width: 30,
         height: 22,
       })),
@@ -127,9 +132,9 @@ export function agreementAnnotations(
             box.y + box.height <= request.bounds.y + request.bounds.height)) &&
         !boxes.some((b) => overlaps(box, b)) &&
         !routes.some((route) =>
-          route.points
-            .slice(1)
-            .some((p, i) => agreementSegmentIntersects(route.points[i], p, box, 4)),
+          [route.points, ...(route.leader ? [route.leader] : [])].some((points) =>
+            points.slice(1).some((p, i) => agreementSegmentIntersects(points[i], p, box, 4)),
+          ),
         ),
     );
     if (free) {
@@ -137,7 +142,9 @@ export function agreementAnnotations(
         ...free,
         id: request.id,
         text: request.text,
+        fullText: request.fullText,
         provisional: request.provisional,
+        shortened: agreementTextLines(request.text, columns).length > (request.maxLines ?? 3),
         lines,
       };
       result.push(label);

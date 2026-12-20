@@ -83,6 +83,7 @@ test('区画内の注記は仮を残して指定行数に短縮し、置けな�
   const labels = agreementAnnotations(map, [request]);
   assert.equal(labels.length, 1);
   const label = labels[0]!;
+  assert.equal(label.shortened, true);
   assert.equal(label.text, request.text);
   assert.equal(label.lines.length, 1);
   assert.ok(label.lines[0]!.includes('仮'));
@@ -93,6 +94,22 @@ test('区画内の注記は仮を残して指定行数に短縮し、置けな�
       label.y + label.height <= bounds.y + bounds.height,
   );
   assert.deepEqual(agreementAnnotations(map, [{ ...request, bounds: map.nodes[0]! }]), []);
+});
+
+test('省略していない注記は、折り返し後の空白の違いで省略扱いにしない', () => {
+  const agreement = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!
+    .agreement!;
+  const map = layoutAgreement(agreement, agreement.flows[0].chapters[0], 'process');
+  const notes = agreementAnnotations(map, [
+    {
+      id: 'space',
+      text: '説明の途中に 空白があります',
+      provisional: false,
+      anchor: { x: 80, y: 20 },
+    },
+  ]);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].shortened, false);
 });
 
 test('長い情報も仮を保ち、短い情報と同じ接頭辞に短縮する', () => {

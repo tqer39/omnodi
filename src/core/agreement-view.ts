@@ -51,6 +51,23 @@ export const factLabels: Record<string, string> = {
   trustLevel: '信頼の段階',
   authenticationKind: '認証の区分',
 };
+export const simpleFactLabels: Record<string, string> = {
+  flowStatus: '流れの確かさ',
+  zone: '置く場所の区分',
+  zoneReason: 'その場所に置く理由',
+  redundancy: '故障に備えた予備',
+  cidr: '通信に使う住所の範囲',
+  protocol: 'やり取りの方法',
+  port: '通信の窓口の番号',
+  product: '使うサービスや製品',
+  authMethod: '本人や接続元を確かめる方法',
+  tokenType: '本人や接続元を示す合い鍵の種類',
+  permission: 'やり取りしてよいか',
+  permissionScope: '操作してよい範囲',
+  encryption: '内容を他の人に読まれないようにする方法',
+  trustLevel: '相手をどこまで信用するか',
+  authenticationKind: '人とシステムのどちらを確かめるか',
+};
 export function factText(fact?: AgreementFact): string {
   if (!fact || fact.state === 'undecided') return '未定';
   if (fact.state === 'tentative' && ['permission', 'permissionScope'].includes(fact.key))
@@ -107,6 +124,33 @@ function agreementTextWidth(text: string): number {
       sum + (/^[\x20-\x7e]$/.test(segment) && !/[MW@#%&]/.test(segment) ? 0.6 : 1),
     0,
   );
+}
+const agreementNumberLabelLimit = 13;
+/** 描画と経路探索が同じ文字幅を使い、和文の区切りやまとめた札も収める。 */
+export function agreementStepBadgeWidth(indexes: number[], subsets = false): number {
+  let width = agreementTextWidth(agreementStepLabel(indexes));
+  if (subsets && indexes.length > 1) {
+    // 分岐で連番の一部が抜けると、範囲表記より長い番号列になる。
+    const widths = Array<number>(agreementNumberLabelLimit + 1).fill(-Infinity);
+    widths[0] = 0;
+    for (const index of indexes) {
+      const number = String(index + 1);
+      for (let used = agreementNumberLabelLimit; used >= 0; used--) {
+        const next = used + number.length + (used ? 1 : 0);
+        if (next <= agreementNumberLabelLimit)
+          widths[next] = Math.max(
+            widths[next],
+            widths[used] + agreementTextWidth(number) + (used ? 1 : 0),
+          );
+      }
+    }
+    width = Math.max(width, ...widths);
+    const largest = String(indexes.at(-1)! + 1);
+    if (indexes.map((i) => i + 1).join('・').length > agreementNumberLabelLimit)
+      width = Math.max(width, agreementTextWidth(`${largest} ほか${indexes.length - 1}件`));
+    if (largest.length >= 7) width = Math.max(width, agreementTextWidth(`${largest}–${largest}`));
+  }
+  return Math.max(22, Math.ceil(width * 14) + 8);
 }
 export const agreementHeadingColumns = (width: number): number =>
   Math.max(2, Math.floor((width - 20) / 14));
@@ -529,6 +573,8 @@ export interface AgreementLine {
   x: number;
   y: number;
   badge: AgreementBox;
+  leader?: AgreementPoint[];
+  statusTop?: boolean;
   endX: number;
   endY: number;
   boundary?: boolean;
@@ -544,7 +590,7 @@ export function agreementStepLabel(indexes: number[]): string {
     ? String(first + 1)
     : indexes.every((i, k) => i === first + k)
       ? `${first + 1}–${numbers.at(-1)}`
-      : all.length <= 13
+      : all.length <= agreementNumberLabelLimit
         ? all
         : `${first + 1} ほか${indexes.length - 1}件`;
 }
@@ -766,11 +812,17 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
   const result = new Map<string, AgreementLine>();
   const labels: AgreementBox[] = [];
   const compact = map.width < 700;
+  const leaderBox = (points: AgreementPoint[]): AgreementBox => ({
+    x: Math.min(...points.map((p) => p.x)) - 1,
+    y: Math.min(...points.map((p) => p.y)) - 1,
+    width: Math.abs(points[1].x - points[0].x) + 2,
+    height: Math.abs(points[1].y - points[0].y) + 2,
+  });
   const nodeBadges = map.nodes
     .filter((n) => tentative(n.component.facts))
     .map((n) => ({
-      x: n.badgeSide === 'left' ? n.x - 32 : n.x + n.width + (n.badgeSide === 'right' ? 4 : -30),
-      y: n.y - 24,
+      x: n.badgeSide === 'left' ? n.x - 42 : n.x + n.width + (n.badgeSide === 'right' ? 14 : -30),
+      y: n.badgeSide === 'top' ? n.y - 24 : n.y + (n.height - 22) / 2,
       width: 30,
       height: 22,
     }));
@@ -780,6 +832,24 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
     width: g.width - 16,
     height: agreementHeading(g).lines.length * 19,
   }));
+  // 後で描く戻り線の矢印も、先に置く札で覆わない。
+  const arrowBoxes = [...indexedSteps(map).bundles.values()].flatMap(({ step }) => {
+    if (step.intent === 'block') return [];
+    const a = map.nodes.find((n) => n.component.id === step.source)!,
+      b = map.nodes.find((n) => n.component.id === step.target)!;
+    let point: AgreementPoint;
+    if (compact)
+      point =
+        b.y > a.y
+          ? { x: b.x + b.width / 2, y: b.y }
+          : { x: b.x, y: b.y + b.height * (a === b ? 0.75 : 0.5) };
+    else if (b.x === a.x && b.y > a.y) point = { x: b.x + b.width / 2, y: b.y };
+    else if (b.x < a.x && ['network', 'security'].includes(step.perspective))
+      point = { x: b.x + b.width, y: b.y + b.height / 2 + endpointPort(map, step, b) };
+    else if (b.x <= a.x) point = { x: b.x + b.width / 2, y: b.y + b.height };
+    else point = { x: b.x, y: b.y + b.height / 2 + endpointPort(map, step, b) };
+    return [{ x: point.x - 10, y: point.y - 10, width: 20, height: 20 }];
+  });
 
   // 分岐の後続線も番号の候補から避け、先に置いた番号のために直接線が折れないようにする。
   const directLines = compact
@@ -808,8 +878,11 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
     const a = map.nodes.find((n) => n.component.id === step.source)!,
       b = map.nodes.find((n) => n.component.id === step.target)!;
     const provisional = indexes.some((i) => tentative(map.steps[i].facts));
-    const badgeWidth = Math.max(22, agreementStepLabel(indexes).length * 8 + 10);
-    const badgeHeight = provisional ? 44 : 26;
+    const badgeWidth = agreementStepBadgeWidth(
+      indexes,
+      map.steps.some((s) => !!s.decision),
+    );
+    const badgeHeight = provisional ? 56 : 26;
     const group = map.groups.find((g) => g.id === a.group),
       targetGroup = map.groups.find((g) => g.id === b.group);
     const kind =
@@ -966,12 +1039,20 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
       ...nodeBadges,
       ...headings,
       ...labels,
+      ...[...result.values()].flatMap((line) => (line.leader ? [leaderBox(line.leader)] : [])),
       ...boundaryObstacles,
     ];
     const routed = detour(start, end, obstacles, map);
     if (routed) candidates.push(routed);
     let selected:
-      | { points: AgreementPoint[]; badge: AgreementBox; x: number; y: number }
+      | {
+          points: AgreementPoint[];
+          badge: AgreementBox;
+          x: number;
+          y: number;
+          leader?: AgreementPoint[];
+          statusTop?: boolean;
+        }
       | undefined;
     for (const points of candidates) {
       if (
@@ -994,56 +1075,110 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
                 x: from.x + (p.x - from.x) * t,
                 y: from.y + (p.y - from.y) * t,
                 score: Math.abs(t - 0.5) + i * 0.01,
+                segment: i,
               };
             })
             .flatMap((p) => [
-              p,
-              ...[
-                [28, 0],
-                [-28, 0],
-                [44, 0],
-                [-44, 0],
-                [0, 28],
-                [0, -28],
-              ].map(([dx, dy]) => ({
+              { ...p, anchor: p },
+              ...[28, -28, 44, -44].map((offset) => ({
                 ...p,
-                x: p.x + dx,
-                y: p.y + dy,
-                score: p.score + 1 + (Math.abs(dx) + Math.abs(dy)) / 100,
+                anchor: p,
+                x: p.x + ((p.y - from.y) / (Math.hypot(p.x - from.x, p.y - from.y) || 1)) * offset,
+                y: p.y - ((p.x - from.x) / (Math.hypot(p.x - from.x, p.y - from.y) || 1)) * offset,
+                score: p.score + 1 + Math.abs(offset) / 100,
               })),
             ]);
         })
         .sort((a, b) => a.score - b.score);
-      const position = positions.find((p) => {
-        const box = {
-          x: p.x - badgeWidth / 2 - 2,
-          y: p.y - 13,
-          width: badgeWidth + 4,
-          height: badgeHeight,
-        };
-        return (
-          box.x >= 4 &&
-          box.y >= 4 &&
-          box.x + box.width <= map.width - 4 &&
-          box.y + box.height <= map.height - 4 &&
-          !map.nodes.some((n) => boxesIntersect(box, n, 5)) &&
-          ![...nodeBadges, ...headings].some((n) => boxesIntersect(box, n, 4)) &&
-          !directLines.some((line) => line.key !== key && pathIntersects(line.points, box, 4)) &&
-          !labels.some((other) => boxesIntersect(box, other, 5)) &&
-          ![...result.values()].some(
-            (line) =>
-              pathIntersects(line.points, box, 4) ||
-              boxesIntersect(box, { x: line.endX - 8, y: line.endY - 8, width: 16, height: 16 }, 3),
-          ) &&
-          !boxesIntersect(box, { x: end.x - 9, y: end.y - 9, width: 18, height: 18 }, 3)
-        );
-      });
+      const position = positions
+        .flatMap((p) =>
+          provisional
+            ? [
+                { ...p, statusTop: false },
+                { ...p, statusTop: true },
+              ]
+            : [{ ...p, statusTop: false }],
+        )
+        .find((p) => {
+          const displaced = p.x !== p.anchor.x || p.y !== p.anchor.y;
+          const connector = leaderBox([p.anchor, p]);
+          const statusBox = {
+            x: p.x - 15,
+            y: p.y + (p.statusTop ? -43 : 15),
+            width: 30,
+            height: 28,
+          };
+          const box = {
+            x: p.x - badgeWidth / 2 - 2,
+            y: p.y - (p.statusTop ? 43 : 13),
+            width: badgeWidth + 4,
+            height: badgeHeight,
+          };
+          return (
+            box.x >= 4 &&
+            box.y >= 4 &&
+            box.x + box.width <= map.width - 4 &&
+            box.y + box.height <= map.height - 4 &&
+            (!provisional ||
+              (!pathIntersects(points, statusBox, 2) &&
+                !pathIntersects([p.anchor, p], statusBox, 2))) &&
+            !obstacles.some((n) => pathIntersects([p.anchor, p], n, 2)) &&
+            !map.nodes.some((n) => pathIntersects([p.anchor, p], n, 2)) &&
+            (!displaced ||
+              (!points
+                .slice(1)
+                .some(
+                  (point, j) =>
+                    j !== p.segment && agreementSegmentIntersects(points[j], point, connector, 1),
+                ) &&
+                !pathIntersects(
+                  [p.anchor, p],
+                  { x: end.x - 10, y: end.y - 10, width: 20, height: 20 },
+                  2,
+                ) &&
+                !arrowBoxes.some((box) => pathIntersects([p.anchor, p], box, 2)) &&
+                !directLines.some(
+                  (line) => line.key !== key && pathIntersects(line.points, connector, 1),
+                ) &&
+                ![...result.values()].some(
+                  (line) =>
+                    pathIntersects(line.points, connector, 1) ||
+                    (line.leader && pathIntersects(line.leader, connector, 1)) ||
+                    pathIntersects(
+                      [p.anchor, p],
+                      { x: line.endX - 10, y: line.endY - 10, width: 20, height: 20 },
+                      2,
+                    ),
+                ))) &&
+            !arrowBoxes.some((n) => boxesIntersect(box, n, 1)) &&
+            !map.nodes.some((n) => boxesIntersect(box, n, 5)) &&
+            ![...nodeBadges, ...headings].some((n) => boxesIntersect(box, n, 4)) &&
+            !directLines.some((line) => line.key !== key && pathIntersects(line.points, box, 4)) &&
+            !labels.some((other) => boxesIntersect(box, other, 5)) &&
+            ![...result.values()].some(
+              (line) =>
+                pathIntersects(line.points, box, 4) ||
+                (line.leader && pathIntersects(line.leader, box, 4)) ||
+                boxesIntersect(
+                  box,
+                  { x: line.endX - 8, y: line.endY - 8, width: 16, height: 16 },
+                  3,
+                ),
+            ) &&
+            !boxesIntersect(box, { x: end.x - 9, y: end.y - 9, width: 18, height: 18 }, 3)
+          );
+        });
       if (position) {
         selected = {
           points,
+          statusTop: position.statusTop,
+          leader:
+            position.x !== position.anchor.x || position.y !== position.anchor.y
+              ? [position.anchor, { x: position.x, y: position.y }]
+              : undefined,
           badge: {
             x: position.x - badgeWidth / 2 - 2,
-            y: position.y - 13,
+            y: position.y - (position.statusTop ? 43 : 13),
             width: badgeWidth + 4,
             height: badgeHeight,
           },
@@ -1062,35 +1197,68 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
         (p, q) =>
           Math.hypot(p.x - start.x, p.y - start.y) - Math.hypot(q.x - start.x, q.y - start.y),
       );
-      for (const p of positions) {
+      for (const p of positions.flatMap((p) =>
+        provisional
+          ? [
+              { ...p, statusTop: false },
+              { ...p, statusTop: true },
+            ]
+          : [{ ...p, statusTop: false }],
+      )) {
         const badge = {
           x: p.x - badgeWidth / 2 - 2,
-          y: p.y - 13,
+          y: p.y - (p.statusTop ? 43 : 13),
           width: badgeWidth + 4,
           height: badgeHeight,
         };
         if (
+          badge.x < 4 ||
+          badge.y < 4 ||
+          badge.x + badge.width > map.width - 4 ||
+          badge.y + badge.height > map.height - 4 ||
+          arrowBoxes.some((n) => boxesIntersect(badge, n, 1)) ||
           map.nodes.some((n) => boxesIntersect(badge, n, 5)) ||
           [...nodeBadges, ...headings].some((n) => boxesIntersect(badge, n, 4)) ||
           directLines.some((line) => line.key !== key && pathIntersects(line.points, badge, 4)) ||
           labels.some((n) => boxesIntersect(badge, n, 5)) ||
-          [...result.values()].some((line) => pathIntersects(line.points, badge, 4)) ||
+          [...result.values()].some(
+            (line) =>
+              pathIntersects(line.points, badge, 4) ||
+              (line.leader && pathIntersects(line.leader, badge, 4)),
+          ) ||
           boxesIntersect(badge, { x: end.x - 9, y: end.y - 9, width: 18, height: 18 }, 3)
         )
           continue;
         const first = detour(start, p, obstacles, map),
           last = detour(p, end, obstacles, map);
         if (!first || !last) continue;
-        selected = { points: [...first, ...last.slice(1)], badge, x: p.x, y: p.y };
+        if (
+          provisional &&
+          pathIntersects(
+            [...first, ...last.slice(1)],
+            { x: p.x - 15, y: p.y + (p.statusTop ? -43 : 15), width: 30, height: 28 },
+            2,
+          )
+        )
+          continue;
+        selected = {
+          points: [...first, ...last.slice(1)],
+          badge,
+          x: p.x,
+          y: p.y,
+          statusTop: p.statusTop,
+        };
         break;
       }
     }
     if (!selected) throw new Error(`ステップ ${index + 1} の番号と線を重ねずに配置できません。`);
-    const { points, badge, x, y } = selected;
+    const { points, badge, x, y, leader, statusTop } = selected;
     labels.push(badge);
     result.set(key, {
       d: points.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' '),
       points,
+      leader,
+      statusTop,
       badge,
       x,
       y,

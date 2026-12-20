@@ -326,7 +326,7 @@ test('画面が隠れた間は自動再生も進まず、未定の明記を図�
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await page.goto(offline);
   await page.clock.pauseAt(new Date('2026-01-01T01:00:00Z'));
-  await expect(page.locator('.undecided-information')).toContainText('CIDRは未定');
+  await expect(page.locator('.undecided-information')).toContainText('通信に使う住所の範囲は未定');
   await page.getByRole('button', { name: '再生', exact: true }).click();
   await page.clock.runFor(1000);
   await page.evaluate(() => {
@@ -634,7 +634,7 @@ test('省略した通信方式も明示的な未定と同じ未定一覧に残�
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     summaries.push(await page.locator('.undecided-information li').allTextContents());
   }
-  expect(summaries[0]).toContain('処理1：通信方式は未定');
+  expect(summaries[0]).toContain('処理1：やり取りの方法は未定');
   expect(summaries[0]).toContain('処理1：補足は未定');
   expect(summaries[0]).toEqual(summaries[1]);
 });

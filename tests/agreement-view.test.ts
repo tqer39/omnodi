@@ -10,6 +10,7 @@ import {
   agreementTextLines,
   agreementHeading,
   trustLabel,
+  agreementStepBadgeWidth,
 } from '../src/core/agreement-view.js';
 import { agreementPerspectives } from '../src/core/model.js';
 import type { Agreement } from '../src/core/model.js';
@@ -17,6 +18,55 @@ import type { Agreement } from '../src/core/model.js';
 const agreement = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!
   .agreement!;
 const chapter = agreement.flows[0].chapters[0];
+
+test('分岐で連番から一部が抜けても、固定した札幅にすべての表示を収める', () => {
+  const indexes = [2, 3, 4, 5, 6];
+  assert.ok(agreementStepBadgeWidth([2, 4, 6]) > agreementStepBadgeWidth(indexes));
+  for (const input of [
+    indexes,
+    [0, 4, 16, 17, 22, 25, 30],
+    [0, 999, 1000, 1001, 999999, 1000000, 1000001],
+  ]) {
+    const reserved = agreementStepBadgeWidth(input, true);
+    for (let mask = 1; mask < 2 ** input.length; mask++) {
+      const subset = input.filter((_, i) => mask & (1 << i));
+      assert.ok(agreementStepBadgeWidth(subset) <= reserved);
+    }
+  }
+});
+
+test('五行以上の列で仮の部品へ入り複数に分岐しても、側面の仮印で接続点を塞がない', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  data.components = Array.from({ length: 12 }, (_, i) => ({
+    id: `c${i}`,
+    label: `部品 ${i + 1}`,
+    role: '受付',
+    facts: [{ key: 'product', state: 'tentative', value: '架空の候補' }],
+  }));
+  c.components = data.components.map((n) => n.id);
+  const pairs = [
+    ...Array.from({ length: 7 }, (_, i) => [0, i + 1]),
+    [1, 8],
+    [1, 9],
+    [2, 10],
+    [2, 11],
+    [3, 9],
+  ];
+  c.steps = pairs.map(([source, target], i) => ({
+    ...c.steps[0],
+    id: `dense${i}`,
+    source: `c${source}`,
+    target: `c${target}`,
+    perspective: 'process',
+    facts: [],
+  }));
+  const map = layoutAgreement(data, c, 'process');
+  const middle = map.nodes.find((n) => n.component.id === 'c1')!;
+  assert.equal(middle.badgeSide, 'left');
+  assert.ok(map.nodes.filter((n) => n.x === middle.x).length >= 5);
+  assert.doesNotThrow(() => map.steps.forEach((s, i) => routeAgreement(map, s, i)));
+});
 
 test('観点の部品は端点と共通部品だけで、同じ入力は同じ座標になる', () => {
   for (const perspective of agreementPerspectives) {

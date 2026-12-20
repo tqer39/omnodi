@@ -76,6 +76,12 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         if (overlap(bounds, box(heading))) failures.push(`${identify(label)} × 区画名`);
       for (const line of paths) {
         if (
+          label.matches('.provisional') &&
+          line.edge === label.closest('.edge') &&
+          line.points.slice(1).some((p, j) => segmentHits(line.points[j], p, bounds, 4))
+        )
+          failures.push('仮の文字と自分の線の交差');
+        if (
           line.edge !== label.closest('.edge') &&
           line.points
             .slice(1)
@@ -90,6 +96,59 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         if (overlap(bounds, box(mark))) failures.push(`${identify(label)} × 停止印`);
     }
     const area = (svg as SVGSVGElement).viewBox.baseVal;
+    for (const label of labels) {
+      const r = box(label);
+      if (r.x < 0 || r.y < 0 || r.x + r.width > area.width || r.y + r.height > area.height)
+        failures.push(
+          `札・仮の文字・注記が図の外 ${identify(label)} ${JSON.stringify(r)} / ${area.width}x${area.height}`,
+        );
+    }
+    for (const leader of [...world.querySelectorAll<SVGPathElement>('.badge-leader')].filter(
+      visible,
+    )) {
+      const start = leader.getPointAtLength(0),
+        end = leader.getPointAtLength(leader.getTotalLength());
+      for (const label of labels)
+        if (
+          (label.closest('.edge') !== leader.closest('.edge') || label.matches('.provisional')) &&
+          segmentHits(start, end, box(label), label.matches('.provisional') ? 4 : 1)
+        )
+          failures.push('引き出し線と札・注記の交差');
+      for (const node of nodes)
+        if (segmentHits(start, end, box(node), 1)) failures.push('引き出し線と部品の交差');
+      for (const heading of headings)
+        if (segmentHits(start, end, box(heading), 1)) failures.push('引き出し線と区画名の交差');
+      const corridor = {
+        x: Math.min(start.x, end.x) - 0.1,
+        y: Math.min(start.y, end.y) - 0.1,
+        width: Math.abs(start.x - end.x) + 0.2,
+        height: Math.abs(start.y - end.y) + 0.2,
+      };
+      for (const other of [...world.querySelectorAll<SVGPathElement>('.badge-leader')].filter(
+        visible,
+      )) {
+        if (other === leader) continue;
+        if (
+          segmentHits(
+            other.getPointAtLength(0),
+            other.getPointAtLength(other.getTotalLength()),
+            corridor,
+            0,
+          )
+        )
+          failures.push('引き出し線どうしの交差');
+      }
+      for (const path of paths) {
+        if (
+          path.edge !== leader.closest('.edge') &&
+          path.points.slice(1).some((p, i) => segmentHits(path.points[i], p, corridor, 0))
+        )
+          failures.push('引き出し線と別の線の交差');
+        const tip = path.points.at(-1)!;
+        if (segmentHits(start, end, { x: tip.x - 10, y: tip.y - 10, width: 20, height: 20 }, 1))
+          failures.push('引き出し線と矢印の交差');
+      }
+    }
     for (const line of paths) {
       if (line.points.some((p) => p.x < 0 || p.y < 0 || p.x > area.width || p.y > area.height))
         failures.push(`線 ${identify(line.element)} が図の外`);
