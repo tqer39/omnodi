@@ -1185,13 +1185,16 @@ export function mountAgreement(
       panel.scrollTop += a.top - visibleTop;
     else if (a.bottom > b.bottom - 8) panel.scrollTop += a.bottom - b.bottom + 8;
   }
-  el('.sequence-scroll').onfocus = (event) => {
-    const target = event.currentTarget as HTMLElement;
-    if (target.matches(':focus-visible'))
-      requestAnimationFrame(() => {
-        if (!disposed && document.activeElement === target) revealRow(target, true);
-      });
-  };
+  for (const selector of ['.sequence-scroll', '#reading-width']) {
+    el<HTMLElement>(selector).onfocus = (event) => {
+      const target = event.currentTarget as HTMLElement;
+      if (target.matches(':focus-visible'))
+        requestAnimationFrame(() => {
+          if (!disposed && document.activeElement === target && !target.hidden)
+            revealRow(target, true);
+        });
+    };
+  }
 
   const rowPosition = (target: EventTarget | null): number | undefined => {
     const row = target instanceof Element ? target.closest<HTMLElement>('.step-list li') : null;

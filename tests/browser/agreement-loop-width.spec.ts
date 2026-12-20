@@ -440,6 +440,18 @@ for (const surface of ['本体', '共有 HTML']) {
       await sequence();
       await page.keyboard.press('Tab');
       await expect(page.locator('#reading-width')).toBeFocused();
+      await expect
+        .poll(() =>
+          page.locator('#reading-width').evaluate((button) => {
+            const bounds = button.getBoundingClientRect();
+            return (
+              bounds.top >= 0 &&
+              bounds.bottom <=
+                document.querySelector('.playback-panel')!.getBoundingClientRect().top
+            );
+          }),
+        )
+        .toBe(true);
       await page.keyboard.press('Tab');
       await visibleRow('.step-list li:first-child');
       await page.keyboard.press('ArrowDown');
