@@ -56,6 +56,34 @@ const settle = async (page: Page) => {
 
 for (const width of [1280, 400]) {
   for (const surface of ['本体', '共有 HTML']) {
+    test(`分岐のない描き足しは従来の共有番号と仮状態を維持する（${surface}、${width}px）`, async ({
+      page,
+    }, info) => {
+      const agreement = continuing();
+      const chapter = agreement.flows[0].chapters[0];
+      const first = chapter.steps[0];
+      chapter.steps = [
+        first,
+        { ...first, id: 'middle', source: 'desk', target: 'archive' },
+        {
+          ...first,
+          id: 'repeated',
+          facts: [{ key: 'flowStatus', state: 'tentative', value: '検討中' }],
+        },
+      ];
+      await page.setViewportSize({ width, height: 900 });
+      await open(page, agreement, surface, info.outputPath('fixture'));
+      await page.getByRole('button', { name: '描き足し', exact: true }).click();
+      await expect(page.locator('.edge:visible')).toHaveCount(0);
+      await page.locator('#next').click();
+      await page.locator('#next').click();
+      await settle(page);
+      const edge = page.locator('.edge[data-source="visitor"][data-target="desk"]');
+      await expect(edge.locator('title')).toHaveText('ステップ 1・3、仮の情報あり');
+      await expect(edge.locator('.provisional')).toHaveText('仮');
+      await expect(page.locator('#progress')).toHaveText('2 / 3');
+    });
+
     test(`描き足しの共有線には再生済みの選択経路の番号と状態だけを表示する（${surface}、${width}px）`, async ({
       page,
     }, info) => {

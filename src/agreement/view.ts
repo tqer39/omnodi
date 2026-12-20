@@ -233,6 +233,7 @@ export function mountAgreement(
     const layout = map();
     const route = path();
     const routePositions = new Set(route);
+    const restrictBuild = build && layout.steps.some((step) => !!step.decision);
     canvas.style.setProperty(
       '--map-height',
       `${(layout.height * canvas.clientWidth) / layout.width}px`,
@@ -358,10 +359,11 @@ export function mountAgreement(
       .map(({ s, indexes }) => {
         const i = indexes[0];
         const line = routeAgreement(layout, s, i);
-        const shownIndexes = build
+        const shownIndexes = restrictBuild
           ? indexes.filter((j) => routePositions.has(j + 1) && j < displayedPosition)
           : indexes;
-        const hidden = build && !shownIndexes.length;
+        const hidden =
+          build && !indexes.some((j) => routePositions.has(j + 1) && j < displayedPosition);
         const active = shownIndexes.includes(displayedPosition - 1);
         const status = (
           active
@@ -448,11 +450,12 @@ export function mountAgreement(
     const requests: Parameters<typeof agreementAnnotations>[1] = [];
     if (detailed) {
       for (const { s, indexes } of bundles.values()) {
-        const shownIndexes = build
+        const shownIndexes = restrictBuild
           ? indexes.filter((j) => routePositions.has(j + 1) && j < displayedPosition)
           : indexes;
         const current = shownIndexes.includes(displayedPosition - 1);
-        if (!shownIndexes.length) continue;
+        if (build && !indexes.some((j) => routePositions.has(j + 1) && j < displayedPosition))
+          continue;
         if ((crowded || step) && !current) continue;
         const actualFacts = current
           ? step.facts
