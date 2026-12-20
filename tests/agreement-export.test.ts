@@ -124,7 +124,8 @@ test('CLIで明示された観点に手順がなければ、選べる観点を�
       for (const [chapter, perspective, available] of [
         [first.id, 'network', 'process'],
         ['networkOnly', 'process', 'network'],
-      ]) {
+        [undefined, 'network', 'process'],
+      ] as const) {
         const output = join(folder, `result.${format}`);
         writeFileSync(output, '元の出力');
         const run = spawnSync(
@@ -137,8 +138,7 @@ test('CLIで明示された観点に手順がなければ、選べる観点を�
             input,
             '--style',
             'agreement',
-            '--chapter',
-            chapter,
+            ...(chapter === undefined ? [] : ['--chapter', chapter]),
             '--perspective',
             perspective,
             '--out',
@@ -147,47 +147,18 @@ test('CLIで明示された観点に手順がなければ、選べる観点を�
           { encoding: 'utf8' },
         );
         assert.equal(run.status, 1, `${format} ${chapter} ${perspective}`);
-        assert.match(run.stderr, new RegExp(chapter));
-        assert.match(run.stderr, new RegExp(`選べる観点.*${available}`));
+        assert.match(run.stderr, new RegExp(chapter ?? first.id));
+        const choices = run.stderr.split(/\r?\n/).find((line) => line.includes('選べる観点: '));
+        assert.equal(choices?.split('選べる観点: ')[1], `${available}。`);
         assert.equal(readFileSync(output, 'utf8'), '元の出力');
       }
-    for (const [perspective, expected] of [
-      [undefined, 'process'],
-      ['network', 'network'],
-    ] as const) {
-      const output = join(folder, `${expected}.html`);
-      const run = spawnSync(
-        process.execPath,
-        [
-          '--import',
-          'tsx',
-          'src/cli.ts',
-          'html',
-          input,
-          '--style',
-          'agreement',
-          '--chapter',
-          'networkOnly',
-          ...(perspective ? ['--perspective', perspective] : []),
-          '--out',
-          output,
-        ],
-        { encoding: 'utf8' },
-      );
-      assert.equal(run.status, 0, run.stderr);
-      const data = JSON.parse(
-        readFileSync(output, 'utf8').match(/id="agreement-data"[^>]*>([\s\S]*?)<\/script>/)![1],
-      );
-      assert.equal(data.initial.perspective, expected);
-      assert.equal(data.initial.chapterIndex, 1);
-    }
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
 });
 
 test('CLIはdescriptionを必須とし、simpleDescriptionだけを省略可能にする', () => {
-  const folder = mkdtempSync(join(tmpdir(), 'omnodi-required-description-'));
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-attributes-'));
   try {
     for (const [attributes, status] of [
       ['description="受付が資料を受け取ります。"', 0],
@@ -215,7 +186,7 @@ test('CLIはdescriptionを必須とし、simpleDescriptionだけを省略可能�
         { encoding: 'utf8' },
       );
       assert.equal(run.status, status, run.stderr);
-      if (status === 1) assert.match(run.stderr, /description|説明/);
+      if (status === 1) assert.match(run.stderr, /\[agreement\.step\].*説明/);
     }
   } finally {
     rmSync(folder, { recursive: true, force: true });

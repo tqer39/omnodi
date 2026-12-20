@@ -50,6 +50,8 @@ Omnodi 自体の開発指示ではなく、図を作るためのスキルであ�
 分岐対応はリリース前の機能である。この変更を含むリポジトリの checkout ルートで `mise run setup`（初回）または `mise run build` を実行し、その場所で `node dist/cli.js` を使う。公開済み v0.3.0 の Docker イメージでは分岐を扱えない。スキルをコピーしただけでは CLI は更新されない。
 版は checkout で `node -p "JSON.parse(require('fs').readFileSync('package.json', 'utf8')).version"`、コミットは `git rev-parse HEAD` で確認する。今回は版を上げないため、版番号だけでは対応を区別できない。`node dist/cli.js validate examples/agreement-branch.infra` が終了 0 になることも確認する。旧 CLI は新しい属性に `attribute.unknown`（例: `合意用データの未知の属性 decision です。`）を出して終了 1 となり、HTML を生成しない。旧 JSON の読み込みでも新属性は拒否される。属性を削って直線の再生に置き換えず、対応する checkout を使用する。
 
+CLIで `--perspective` を明示するときは、その章に手順がある観点を選ぶ。手順がなければ、選べる観点を示すエラーとなり、別の観点へは置き換えない。`--chapter` を省略した場合は最初の章を検査する。観点を明示しない場合と、画面で章を切り替える場合は従来の代替表示を使う。
+
 | 目的           | コマンド・制限                                                                                                                                                                                                                                                      |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 合意用 HTML    | `html input.infra --style agreement --out shared.html`。`--perspective process/network/authentication/security`、`--chapter ID`、`--detail simple/full` で初期表示を指定できる。HTML は全設計を含むので、観点指定は情報の除外にはならない。                         |
