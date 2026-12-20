@@ -290,6 +290,8 @@ h2 {
 }
 .caption {
   min-height: 58px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .caption p {
   margin: 3px 0 0;
@@ -504,9 +506,10 @@ nav button {
 }
 @media (min-width: 1240px) {
   .diagram-layout {
-    grid-template-columns: minmax(0, 1fr) 220px;
+    grid-template-columns: minmax(0, 1fr) 260px;
   }
   .step-panel {
+    padding-top: 0;
     border-top: 0;
     border-left: 1px solid var(--line);
     height: clamp(310px, 61vh, 500px);
@@ -674,4 +677,106 @@ nav button {
   text-anchor: middle;
   font-size: 12px;
   font-weight: 700;
+}
+
+.step-heading {
+  position: static;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--paper);
+  padding: 6px 0;
+  margin: -8px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.step-heading h3 {
+  font-size: 14px;
+  margin: 0;
+}
+#reading-width {
+  font-size: 13px;
+}
+#loop {
+  font-size: 13px;
+  padding: 6px 8px;
+}
+#loop[aria-pressed='true'] {
+  border: 2px solid var(--accent);
+  font-weight: 700;
+}
+@media (min-width: 1240px) {
+  .wide-steps .diagram-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wide-steps .step-panel {
+    height: auto;
+    max-height: none !important;
+    overflow: visible;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+@media (max-width: 700px) {
+  nav {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+@media (min-width: 1240px) {
+  #agreement-root {
+    padding-inline: clamp(0px, calc((100vw - 1280px) / 4), 24px);
+  }
+  .step-heading {
+    position: sticky;
+    margin-top: 0;
+  }
+}
+@media (min-width: 1280px) {
+  .diagram-layout {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
+@media screen and (max-width: 700px) and (max-height: 600px) {
+  .playback-panel {
+    display: grid;
+    grid-template-rows: minmax(26px, 1fr) auto auto;
+    max-height: max(45vh, 200px);
+    padding: 6px 8px;
+    gap: 6px;
+    border-top: 1px solid var(--line);
+    overflow: hidden;
+  }
+  footer {
+    display: contents;
+  }
+  .caption {
+    min-height: 0;
+    overflow: auto;
+  }
+  .branch-panel {
+    min-height: 48px;
+    max-height: 60px;
+    padding: 0;
+    overflow: auto;
+  }
+  .sequence-scroll {
+    max-height: min(calc(55vh - 16px), calc(100vh - 216px));
+  }
+}
+
+@media screen and (max-width: 700px) and (max-height: 359px),
+  screen and (max-width: 299px) and (max-height: 600px) {
+  .playback-panel {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .sequence-scroll {
+    max-height: calc(55vh - 16px);
+  }
 }

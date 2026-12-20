@@ -17,6 +17,21 @@ export function agreementPlayback(
   return result;
 }
 
+/** 未選択の判定を飛ばさず、読み終えた選択経路だけを同じ章で繰り返す。 */
+export function agreementLoopStart(
+  steps: AgreementStep[],
+  choices: Record<string, string>,
+  position: number,
+  loop = false,
+): number | undefined {
+  if (!loop) return undefined;
+  const route = agreementPlayback(steps, choices);
+  if (!route.length || position !== route.at(-1)) return undefined;
+  const step = steps[position - 1];
+  if (step.decision && !step.outcomes?.includes(choices[step.id])) return undefined;
+  return route[0];
+}
+
 /** 選び直す地点より後の選択を捨て、過去の経路が混ざるのを防ぐ。 */
 export function rewindAgreementChoices(
   steps: AgreementStep[],

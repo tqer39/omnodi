@@ -412,6 +412,8 @@ test('処理の一覧は上下キーで一時表示し、確定と区別してTa
   await page.keyboard.press('Tab');
   await expect(page.locator('.sequence-scroll')).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(page.locator('#reading-width')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(rows.first()).toBeFocused();
   await expect(rows.first()).toHaveAttribute('aria-selected', 'false');
   // 地図直下のシーケンスへの Tab は画面外の領域を表示する。その後の一覧操作で位置を変えない。

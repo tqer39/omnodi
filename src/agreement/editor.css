@@ -227,3 +227,9 @@
     margin-left: 0;
   }
 }
+
+@media (min-width: 1240px) {
+  #flow-editor {
+    padding-inline: clamp(0px, calc((100vw - 1280px) / 4), 24px);
+  }
+}

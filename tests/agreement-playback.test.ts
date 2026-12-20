@@ -6,6 +6,7 @@ import { serializeDSL } from '../src/core/serialize.js';
 import { agreementDiagnostics } from '../src/core/agreement.js';
 import {
   agreementPlayback,
+  agreementLoopStart,
   rewindAgreementChoices,
   unreachableAgreementSteps,
 } from '../src/core/agreement-playback.js';
@@ -283,4 +284,20 @@ test('シーケンスの長い主体名は省略せず固定を外す', () => {
   assert.match(sequence, /data-sticky="false"/);
   assert.ok(sequence.includes(`<title>${name}</title>`));
   assert.match(agreementSequence(parsed().agreement!, steps(), [1], 1), /data-sticky="true"/);
+});
+
+test('ループは章の読み終えた選択経路だけを最初へ戻し、未選択の判定では戻さない', () => {
+  const items = steps();
+  const success = { check: 'そろっている' };
+  const failure = { check: '不足している' };
+  assert.equal(agreementLoopStart(items, success, 5), undefined);
+  assert.equal(agreementLoopStart(items, success, 4, true), undefined);
+  assert.equal(agreementLoopStart(items, success, 5, true), 1);
+  assert.equal(agreementLoopStart(items, failure, 3, true), 1);
+  assert.equal(agreementLoopStart(items, {}, 2, true), undefined);
+  assert.equal(agreementLoopStart(items, { check: '不明' }, 2, true), undefined);
+  assert.equal(agreementLoopStart([], {}, 0, true), undefined);
+  assert.equal(agreementLoopStart([{ ...items[0], terminal: true }], {}, 1, true), 1);
+  assert.deepEqual(success, { check: 'そろっている' });
+  assert.deepEqual(failure, { check: '不足している' });
 });
