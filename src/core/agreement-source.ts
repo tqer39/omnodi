@@ -308,15 +308,29 @@ export function agreementSourceLink(
   return `${repository}/blob/${source.commit}/${file}#L${item.lines[0]}-L${item.lines[1]}`;
 }
 
+/** 取り除く対応があるか。公開だけの図と、含めると明示した場合は取り除かない。 */
+function removesPrivateSource(agreement: Agreement, includePrivate: boolean): boolean {
+  return (
+    !includePrivate &&
+    hasAgreementSource(agreement) &&
+    !(
+      (agreement.sources ?? []).every(isPublic) &&
+      agreementSteps(agreement).every((step) => !step.trace || isPublicTrace(agreement, step.trace))
+    )
+  );
+}
+
+// location.file には手元のパスが入り得る。診断用の位置は共有先で使わない。
+const withoutLocation = (agreement: Agreement): Agreement =>
+  JSON.parse(
+    JSON.stringify(agreement, (key, value: unknown) => (key === 'location' ? undefined : value)),
+  ) as Agreement;
+
 /** 非公開と未指定の対応を、渡すデータそのものから取り除く。元の設計は変更しない。 */
 export function shareableAgreement(agreement: Agreement, includePrivate = false): Agreement {
-  if (includePrivate || !hasAgreementSource(agreement)) return agreement;
-  const steps = agreementSteps(agreement);
-  if (
-    (agreement.sources ?? []).every(isPublic) &&
-    steps.every((step) => !step.trace || isPublicTrace(agreement, step.trace))
-  )
-    return agreement;
+  // 対応のない図は従来の書き出しと同じデータを渡す。
+  if (!hasAgreementSource(agreement)) return agreement;
+  if (!removesPrivateSource(agreement, includePrivate)) return withoutLocation(agreement);
   const sources = (agreement.sources ?? []).filter(isPublic);
   const shared: Agreement = {
     ...agreement,
@@ -336,10 +350,7 @@ export function shareableAgreement(agreement: Agreement, includePrivate = false)
   };
   if (sources.length) shared.sources = sources;
   else delete shared.sources;
-  // location.file には手元のパスが入り得る。診断用の位置は共有先で使わない。
-  return JSON.parse(
-    JSON.stringify(shared, (key, value: unknown) => (key === 'location' ? undefined : value)),
-  ) as Agreement;
+  return withoutLocation(shared);
 }
 
 /** 書き出す前に読み手が確かめられるよう、実際に含まれる値を列挙する。 */
@@ -424,15 +435,16 @@ export function prepareAgreementShare(
 ): { agreement: Agreement; notice: string[] } {
   if (!hasAgreementSource(agreement)) return { agreement, notice: [] };
   const shared = shareableAgreement(agreement, includePrivate);
+  const removes = removesPrivateSource(agreement, includePrivate);
   const count = (value: Agreement) =>
     agreementSteps(value).filter((step) => step.trace !== undefined).length;
   const removed = count(agreement) - count(shared);
   const included = agreementSourceSummary(shared);
-  const remaining = shared === agreement ? [] : remainingSourceTerms(agreement, shared, title);
+  const remaining = !removes ? [] : remainingSourceTerms(agreement, shared, title);
   return {
     agreement: shared,
     notice: [
-      ...(shared !== agreement
+      ...(removes
         ? [
             `非公開または公開範囲の指定がないコードとの対応を取り除きます（${removed} 手順、部品の参照先を含む）。`,
           ]

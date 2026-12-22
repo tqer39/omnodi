@@ -312,13 +312,41 @@ test('公開と書かれていない対応を、共有するデータから取�
     assert.match(share.notice.join('\n'), /取り除きます（5 手順/);
     assert.deepEqual(agreement, before);
     assert.deepEqual(agreementDiagnostics(share.agreement), []);
-    assert.equal(shareableAgreement(agreement, true), agreement);
+    assert.deepEqual(shareableAgreement(agreement, true), semantic(agreement));
     const full = prepareAgreementShare(agreement, true).notice.join('\n');
     for (const value of ['member-site', '0123456789abcdef', 'GET /login', 'startLogin', 'src/auth'])
       assert(full.includes(value), value);
   }
   const shared = sample().agreement!;
-  assert.equal(shareableAgreement(shared), shared);
+  assert.deepEqual(shareableAgreement(shared), semantic(shared));
+});
+
+test('公開だけの図や、非公開を含めると明示した書き出しにも診断用の位置を残さない', () => {
+  // JSON の入力では、位置に手元のパスが入り得る。
+  const located = (text: string) =>
+    validateDiagram(
+      JSON.parse(
+        JSON.stringify(sample(text), (key, value: unknown) =>
+          key === 'location'
+            ? { ...(value as object), file: '/home/example/private/design.infra' }
+            : value,
+        ),
+      ),
+    ).agreement!;
+  for (const [agreement, includePrivate] of [
+    [located(source), false],
+    [located(source), true],
+    [located(privateSource('')), true],
+  ] as const) {
+    const before = structuredClone(agreement);
+    const text = JSON.stringify(prepareAgreementShare(agreement, includePrivate).agreement);
+    assert(!text.includes('"location"') && !text.includes('/home/example'));
+    assert(text.includes('startLogin'));
+    assert.deepEqual(agreement, before);
+  }
+  // 対応のない図は、これまでどおり同じデータを渡す。
+  const plain = sample(readFileSync('examples/agreement-order.infra', 'utf8')).agreement!;
+  assert.equal(prepareAgreementShare(plain, true).agreement, plain);
 });
 
 test('手で書いた文に残る関数名や API を、書き出す前に知らせる', () => {
