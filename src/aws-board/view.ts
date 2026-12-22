@@ -320,7 +320,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     renderedSelection = selected;
     const inspection = inspectAWSBoard(board);
     el('board-checks').innerHTML =
-      `<p class="inspection-scope">${esc(inspectionScopeLine(inspection))}</p><h2>${board.mode === 'free' && !board.requirements ? 'フリー：点検していません' : issues.length ? `図から分かる違反 ${issues.length} 件` : '図から分かる違反はありません'}</h2>${inspection.results.length ? `<p class="inspection-summary">${esc(inspectionSummaryLine(inspection))}</p><ul class="inspection-results">${inspection.results.map((r) => `<li class="${r.status}"><strong>${checkStatusLabels[r.status]}</strong> ${esc(r.label)}${r.note ? `<span>${esc(r.note)}</span>` : ''}</li>`).join('')}</ul>` : ''}<p class="muted">Well-Architected の配置の点検対象は、ALB の用途、RDS の用途、ECS・EC2 の用途、VPC 内の部品の単一 AZ 配置の 4 項目だけです。運用やコストなど、図から分からない項目は点検していません。設計上の接続は、通信成立や実効権限を証明しません。</p>${board.requirements ? `<p class="muted">勧めた水準との差は境界数・所属 AZ・復旧先の部品と状態・明示された複製線、WAF と公開 ALB の関連付け、各リージョンの KMS・秘密の保管先、DB からバックアップ保管先と別リージョンへの経路、ロック予定の保管先を点検します。${uninspectedRequirements}</p>` : ''}${issues.map((issue, i) => `<article class="issue" data-node="${esc(issue.node)}" tabindex="0"><span>${esc(issue.message)}</span><div>${issue.fix ? button(issue.fix, `fix:${i}`) : ''}${button('理由を残して例外にする', `except:${i}`)}</div>${exceptionKey === `${issue.node}/${issue.rule}/${issue.placement}` ? `<form id="board-except" data-index="${i}"><label>例外にする理由<textarea id="board-reason" data-focus="reason" maxlength="1000" required>${esc(reasonDrafts.get(exceptionKey!) ?? '')}</textarea></label><button>理由を保存して例外にする</button>${button('やめる', 'cancel-exception')}</form>` : ''}</article>`).join('')}<h3>理由付きの例外 ${board.exceptions.length} 件${board.mode === 'free' ? '（保存中）' : ''}</h3>${board.exceptions.map((e, i) => `<article class="exception"><strong>${esc(nodes.find((n) => n.id === e.node)?.label ?? '水準との差')}：${securityLabels[e.rule] ?? (e.rule.startsWith('level-') ? '勧めた水準' : e.rule === 'single-az' ? '1 つの AZ' : 'サブネットの用途')}</strong><p>${esc(e.reason)}</p>${button('例外を取り消す', `revoke:${i}`)}</article>`).join('')}`;
+      `<p class="inspection-scope">${esc(inspectionScopeLine(inspection))}</p><h2>${board.mode === 'free' && !board.requirements ? 'フリー：点検していません' : issues.length ? `図から分かる違反 ${issues.length} 件` : '図から分かる違反はありません'}</h2>${inspectionGroupsHTML(inspection)}<p class="muted">Well-Architected の配置の点検対象は、ALB の用途、RDS の用途、ECS・EC2 の用途、VPC 内の部品の単一 AZ 配置の 4 項目だけです。運用やコストなど、図から分からない項目は点検していません。設計上の接続は、通信成立や実効権限を証明しません。</p>${board.requirements ? `<p class="muted">勧めた水準との差は境界数・所属 AZ・復旧先の部品と状態・明示された複製線、WAF と公開 ALB の関連付け、各リージョンの KMS・秘密の保管先、DB からバックアップ保管先と別リージョンへの経路、ロック予定の保管先を点検します。${uninspectedRequirements}</p>` : ''}${issues.map((issue, i) => `<article class="issue" data-node="${esc(issue.node)}" tabindex="0"><span>${esc(issue.message)}</span><div>${issue.fix ? button(issue.fix, `fix:${i}`) : ''}${button('理由を残して例外にする', `except:${i}`)}</div>${exceptionKey === `${issue.node}/${issue.rule}/${issue.placement}` ? `<form id="board-except" data-index="${i}"><label>例外にする理由<textarea id="board-reason" data-focus="reason" maxlength="1000" required>${esc(reasonDrafts.get(exceptionKey!) ?? '')}</textarea></label><button>理由を保存して例外にする</button>${button('やめる', 'cancel-exception')}</form>` : ''}</article>`).join('')}<h3>理由付きの例外 ${board.exceptions.length} 件${board.mode === 'free' ? '（保存中）' : ''}</h3>${board.exceptions.map((e, i) => `<article class="exception"><strong>${esc(nodes.find((n) => n.id === e.node)?.label ?? '水準との差')}：${securityLabels[e.rule] ?? (e.rule.startsWith('level-') ? '勧めた水準' : e.rule === 'single-az' ? '1 つの AZ' : 'サブネットの用途')}</strong><p>${esc(e.reason)}</p>${button('例外を取り消す', `revoke:${i}`)}</article>`).join('')}`;
     if (restore)
       root
         .querySelector<HTMLElement>(`[data-focus="${CSS.escape(restore)}"]`)
@@ -723,6 +723,18 @@ export function mountAWSBoard(root: HTMLElement): void {
     highlightIssue('focus');
   });
   render();
+}
+
+/**
+ * 「違反」は直し方と例外を持つ配置・水準の点検だけを数え、見出しとボタンの件数にそろえる。
+ * 止まる部品などの影響の点検は、違反と分けて同じ 3 状態で示す。
+ */
+function inspectionGroupsHTML(inspection: ReturnType<typeof inspectAWSBoard>): string {
+  const list = (results: typeof inspection.results) =>
+    `<ul class="inspection-results">${results.map((r) => `<li class="${r.status}"><strong>${checkStatusLabels[r.status]}</strong> ${esc(r.label)}${r.note ? `<span>${esc(r.note)}</span>` : ''}</li>`).join('')}</ul>`;
+  const violations = inspection.results.filter((r) => r.group === 'violation');
+  const others = inspection.results.filter((r) => r.group === 'other');
+  return `${violations.length ? `<p class="inspection-summary">違反の点検 ${violations.length} 項目：${esc(inspectionSummaryLine(inspection, violations))}</p>${list(violations)}` : ''}${others.length ? `<h3>影響と要件の確認（違反の件数に含めない）</h3><p class="inspection-summary">${esc(inspectionSummaryLine(inspection, others))}</p>${list(others)}` : ''}`;
 }
 
 function resilienceHTML(

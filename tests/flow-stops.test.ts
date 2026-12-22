@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { flowFailure, flowStopImpacts, type FlowGraph } from '../src/core/flow-stops.js';
 import {
   addBoardNode,
+  boardIssues,
   connectBoardNodes,
   editAWSBoard,
   emptyAWSBoard,
@@ -178,7 +179,7 @@ test('点検の結果は 3 つに分け、判断できないものを問題な�
   assert.equal(inspectionExitCode(report), 2);
   assert.match(
     inspectionScopeLine(report),
-    /^点検の範囲：AWS 構成図・Well-Architected／点検した項目 \d+ 件／読まなかったもの：IAM の中身、実際の設定/,
+    /^点検の範囲：AWS 構成図・Well-Architected／点検した項目 \d+ 項目／読まなかったもの：IAM の中身、実際の設定/,
   );
   const empty = inspectAWSBoard(emptyAWSBoard());
   assert.equal(empty.results.find((r) => r.id === 'single-point')!.status, 'unknown');
@@ -189,7 +190,7 @@ test('点検の結果は 3 つに分け、判断できないものを問題な�
   assert.equal(inspectAWSBoard(free).results.length, 0);
   assert.equal(
     inspectionLines(inspectAWSBoard(free))[1],
-    '問題あり 0 件・判断できない 0 件・問題なし 0 件',
+    '問題あり 0 項目・判断できない 0 項目・問題なし 0 項目',
   );
 });
 
@@ -235,7 +236,7 @@ test('inspect CLI は満たさない 2、判断できない 3、問題なし 0 �
     );
     const passed = run(pass);
     assert.equal(passed.status, 0, passed.stdout + passed.stderr);
-    assert.match(passed.stdout, /問題あり 0 件・判断できない 0 件/);
+    assert.match(passed.stdout, /問題あり 0 項目・判断できない 0 項目/);
     const free = join(directory, 'free.json');
     writeFileSync(free, writeAWSBoard(editAWSBoard(ok, (d) => void (d.mode = 'free'))));
     assert.equal(run(free).status, 3);
@@ -333,4 +334,19 @@ test('印の行を足すときは部品の間隔を詰めず、収まらなけ�
     l.boxes.get('ecs2')!.y - (l.boxes.get('ecs1')!.y + l.boxes.get('ecs1')!.height);
   assert.equal(gap(after), gap(before));
   assert.ok(plain.height > 0);
+});
+
+test('違反の点検の項目に書いた違反の数の合計は、違反の件数と一致する', () => {
+  for (const b of [board(), generateAWSRequirements({ ...initialAnswers(), failure: 2 })]) {
+    const report = inspectAWSBoard(b);
+    const total = report.results
+      .filter((r) => r.group === 'violation')
+      .reduce((sum, r) => sum + Number(/違反 (\d+) 件/.exec(r.note ?? '')?.[1] ?? 0), 0);
+    assert.equal(total, boardIssues(b).length);
+    assert.ok(
+      report.results
+        .filter((r) => ['single-point', 'outside-services', 'domestic'].includes(r.id))
+        .every((r) => r.group === 'other'),
+    );
+  }
 });

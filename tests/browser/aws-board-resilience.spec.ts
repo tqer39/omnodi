@@ -98,9 +98,24 @@ for (const [width, height] of [
 
       await page.getByRole('button', { name: /違反/ }).click();
       await expect(page.locator('.inspection-scope')).toHaveText(
-        /^点検の範囲：AWS 構成図・Well-Architected／点検した項目 \d+ 件／読まなかったもの：IAM の中身/,
+        /^点検の範囲：AWS 構成図・Well-Architected／点検した項目 \d+ 項目／読まなかったもの：IAM の中身/,
       );
       await expect(page.locator('.inspection-results li.unknown')).toContainText('S3');
+      // 違反の件数は、ボタン・見出し・違反の点検の項目でそろえ、止まる部品は別の見出しに分ける。
+      await expect(page.getByRole('button', { name: /違反 1 件/ })).toBeVisible();
+      await expect(page.locator('#board-checks h2')).toHaveText('図から分かる違反 1 件');
+      await expect(page.locator('#board-checks .inspection-summary').first()).toHaveText(
+        /^違反の点検 4 項目：問題あり 1 項目・判断できない 0 項目・問題なし 3 項目$/,
+      );
+      await expect(page.locator('#board-checks .inspection-results').first()).toContainText(
+        '違反 1 件',
+      );
+      await expect(page.locator('#board-checks h3').first()).toHaveText(
+        '影響と要件の確認（違反の件数に含めない）',
+      );
+      await expect(page.locator('#board-checks .inspection-results').nth(1)).toContainText(
+        '1 か所で止まる部品',
+      );
       await page.screenshot({
         path: `artifacts/aws-board/screenshots/inspection-${width}-${scheme}.png`,
         fullPage: true,

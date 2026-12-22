@@ -48,7 +48,7 @@ for (const [width, height] of [
 
         await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
         await expect(page.locator('#inspection-scope')).toHaveText(
-          /^点検の範囲：合意用の図・ネットワーク／点検した項目 1 件／読まなかったもの：冗長化の欄の値/,
+          /^点検の範囲：合意用の図・ネットワーク／点検した項目 1 項目／読まなかったもの：冗長化の欄の値/,
         );
         await expect(page.locator('.node.single-point.stop')).toHaveCount(2);
         // 全体停止は二重枠、一部停止は太枠だけにして、色に頼らず区別する。
@@ -62,10 +62,22 @@ for (const [width, height] of [
           expect(size).toBeGreaterThanOrEqual(14);
         // 印を付けても部品と番号札は動かさない。
         expect(await boxes(page)).toEqual(before);
-        await page.screenshot({
-          path: `artifacts/agreement/single-points-${width}-${scheme}.png`,
-          fullPage: true,
-        });
+        if (width === 1280) {
+          // 1280×720 では、どの注記も再生の欄に隠れず、地図の枠の中に見える。
+          const panel = await page.locator('.playback-panel').boundingBox();
+          const canvas = await page.locator('.canvas').boundingBox();
+          for (const box of await notes.evaluateAll((items) =>
+            items.map((n) => n.getBoundingClientRect().toJSON()),
+          )) {
+            expect(box.bottom).toBeLessThanOrEqual(panel!.y);
+            expect(box.top).toBeGreaterThanOrEqual(canvas!.y);
+          }
+          // 部品のすぐ上に置けた注記は部品名をくり返さず、読み上げ用の title には残す。
+          const entry = page.locator('.diagram-annotation[data-detail="point:entry"]');
+          await expect(entry.locator('text')).toHaveText('▲ 止まると全体停止');
+          await expect(entry.locator('title')).toHaveText('▲ 止まると全体停止：注文の入口');
+        } else await page.locator('.canvas').scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `artifacts/agreement/single-points-${width}-${scheme}.png` });
       } finally {
         rmSync(folder, { recursive: true, force: true });
       }
@@ -97,6 +109,8 @@ test('書き出しの凡例に点検の範囲を出し、指定しなければ�
     const marked = svg('marked.svg', ['--single-points', 'true']);
     expect(marked).toContain('点検の範囲と印');
     expect(marked).toContain('点検の範囲：合意用の図・ネットワーク');
+    // SVG の凡例には、注記で省いた部品名を残す。
+    expect(marked).toContain('▲止まると全体停止：注文の入口、注文 API');
     expect(() =>
       execFileSync(
         process.execPath,

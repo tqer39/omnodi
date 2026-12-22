@@ -21,6 +21,11 @@ export interface CheckResult {
   status: CheckStatus;
   /** 問題ありの内容か、判断できない理由（1 行）。 */
   note?: string;
+  /**
+   * violation は「図から分かる違反」の件数に入る項目。影響や要件の確認は、直し方や例外がないため
+   * 違反の件数と分ける。
+   */
+  group: 'violation' | 'other';
 }
 export interface InspectionReport {
   mode: string;
@@ -35,11 +40,12 @@ export function inspectionCounts(report: InspectionReport): Record<CheckStatus, 
 }
 /** 点検の先頭に置く 1 行。どこに出しても同じ文にする。 */
 export function inspectionScopeLine(report: InspectionReport): string {
-  return `点検の範囲：${report.mode}／点検した項目 ${report.results.length} 件／読まなかったもの：${report.unread.join('、')}`;
+  return `点検の範囲：${report.mode}／点検した項目 ${report.results.length} 項目／読まなかったもの：${report.unread.join('、')}`;
 }
-export function inspectionSummaryLine(report: InspectionReport): string {
-  const c = inspectionCounts(report);
-  return `問題あり ${c.fail} 件・判断できない ${c.unknown} 件・問題なし ${c.pass} 件`;
+/** 件数の単位は項目。違反の件数（部品ごと）と混ざらないよう「件」は使わない。 */
+export function inspectionSummaryLine(report: InspectionReport, results = report.results): string {
+  const c = inspectionCounts({ ...report, results });
+  return `問題あり ${c.fail} 項目・判断できない ${c.unknown} 項目・問題なし ${c.pass} 項目`;
 }
 export function inspectionLines(report: InspectionReport): string[] {
   return [
@@ -105,8 +111,9 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
     return {
       id: rule,
       label: text,
+      group: 'violation',
       status: found.length ? 'fail' : 'pass',
-      ...(found.length ? { note: `${found.length} 件` } : {}),
+      ...(found.length ? { note: `違反 ${found.length} 件` } : {}),
     };
   };
   const results: CheckResult[] = [];
@@ -115,6 +122,7 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
   results.push({
     id: 'single-point',
     label: '1 か所で止まる部品',
+    group: 'other',
     ...(points.unknown
       ? { status: 'unknown', note: points.unknown }
       : points.marks.size
@@ -125,6 +133,7 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
     results.push({
       id: 'outside-services',
       label: '経路上の VPC の外のサービスの止まり方',
+      group: 'other',
       status: 'unknown',
       note: `${points.outside.map(label).join('、')}：AZ の配置が図にないため範囲の外`,
     });
@@ -140,6 +149,7 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
       results.push({
         id: 'domestic',
         label: 'データを国内だけに置く',
+        group: 'other',
         status: 'unknown',
         note:
           domestic === 2 ? '決まりがあるかが未定' : '実際のリージョン設定を読まないため範囲の外',
@@ -199,6 +209,7 @@ export function inspectAgreement(agreement: Agreement, chapterId?: string): Insp
       return {
         id: `single-point:${chapter.id}`,
         label: `1 か所で止まる部品（章「${chapter.label}」）`,
+        group: 'other' as const,
         ...(points.unknown
           ? { status: 'unknown' as const, note: points.unknown }
           : points.marks.size

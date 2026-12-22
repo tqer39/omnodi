@@ -361,9 +361,11 @@ export function mountAgreement(
     const inspection = inspecting ? inspectAgreement(agreement, currentChapter()!.id) : undefined;
     const scope = el('#inspection-scope');
     scope.hidden = !inspection;
-    scope.textContent = inspection
-      ? `${inspectionScopeLine(inspection)}。${inspectionSummaryLine(inspection)}。${points?.unknown ? `判断できない：${points.unknown}。` : `二重枠と ${stopImpactLabels.stop.mark}：${stopImpactLabels.stop.text}・太枠と ${stopImpactLabels.partial.mark}：${stopImpactLabels.partial.text}。`}`
-      : '';
+    // 図を下へ押し出さないよう、決まった場所には範囲の 1 行だけを置き、件数と印の説明は title に持たせる。
+    scope.textContent = inspection ? inspectionScopeLine(inspection) : '';
+    if (inspection)
+      scope.title = `${inspectionSummaryLine(inspection)}。${points?.unknown ? `判断できない：${points.unknown}。` : `二重枠と ${stopImpactLabels.stop.mark}：${stopImpactLabels.stop.text}・太枠と ${stopImpactLabels.partial.mark}：${stopImpactLabels.partial.text}。`}`;
+    else scope.removeAttribute('title');
     const seenNodes = new Set(
       route
         .filter((i) => i <= displayedPosition)
@@ -599,14 +601,20 @@ export function mountAgreement(
           });
         }
     }
+    // 印の注記は部品のすぐ上に寄せ、隣に置けたときだけ部品名を省く。全文は title と凡例に残す。
+    const pointText = (id: string, named: boolean) => {
+      const impact = points!.marks.get(id)!;
+      const label = layout.nodes.find((n) => n.component.id === id)!.component.label;
+      return `${stopImpactLabels[impact].mark} ${stopImpactLabels[impact].text}${named ? `：${label}` : ''}`;
+    };
     for (const n of layout.nodes) {
       const impact = points?.marks.get(n.component.id);
       if (!impact || (build && !visible(n.component.id))) continue;
       requests.push({
         id: `point:${n.component.id}`,
-        text: `${stopImpactLabels[impact].mark} ${stopImpactLabels[impact].text}：${n.component.label}`,
+        text: pointText(n.component.id, false),
         provisional: false,
-        anchor: { x: n.x + n.width / 2, y: n.y + n.height + 20 },
+        anchor: { x: n.x + n.width / 2, y: n.y - 14 },
       });
     }
     const currentGroups = new Set(
@@ -625,20 +633,51 @@ export function mountAgreement(
       (a, b) =>
         Number(priority(b)) - Number(priority(a)) || Number(!!b.bounds) - Number(!!a.bounds),
     );
-    let annotations = agreementAnnotations(layout, requests);
-    if (layout.nodes.length > 8 && annotations.length < requests.length) {
-      annotations = agreementAnnotations(
-        layout,
-        requests.filter(
-          (r) =>
-            r.id.startsWith('point:') ||
-            r.id === step?.id ||
-            currentGroups.has(r.id) ||
-            r.id === `node:${step?.source}` ||
-            r.id === `node:${step?.target}`,
-        ),
+    const place = () => {
+      let placed = agreementAnnotations(layout, requests);
+      if (layout.nodes.length > 8 && placed.length < requests.length) {
+        placed = agreementAnnotations(
+          layout,
+          requests.filter(
+            (r) =>
+              r.id.startsWith('point:') ||
+              r.id === step?.id ||
+              currentGroups.has(r.id) ||
+              r.id === `node:${step?.source}` ||
+              r.id === `node:${step?.target}`,
+          ),
+        );
+      }
+      return placed;
+    };
+    let annotations = place();
+    const apart = (a: (typeof annotations)[number]) => {
+      const n = layout.nodes.find((n) => `point:${n.component.id}` === a.id)!;
+      return (
+        a.x + a.width < n.x ||
+        a.x > n.x + n.width ||
+        a.y - (n.y + n.height) > 16 ||
+        n.y - (a.y + a.height) > 16
       );
+    };
+    const distant = new Set(
+      [
+        ...annotations.filter((a) => a.id.startsWith('point:') && apart(a)).map((a) => a.id),
+        ...requests
+          .filter((r) => r.id.startsWith('point:') && !annotations.some((a) => a.id === r.id))
+          .map((r) => r.id),
+      ].map((id) => id.slice('point:'.length)),
+    );
+    if (distant.size) {
+      for (const r of requests)
+        if (r.id.startsWith('point:') && distant.has(r.id.slice('point:'.length)))
+          r.text = pointText(r.id.slice('point:'.length), true);
+      annotations = place();
     }
+    for (const a of annotations)
+      if (a.id.startsWith('point:')) a.text = pointText(a.id.slice('point:'.length), true);
+    for (const r of requests)
+      if (r.id.startsWith('point:')) r.text = pointText(r.id.slice('point:'.length), true);
     const overflowDetails = requests.filter((r) => !annotations.some((a) => a.id === r.id));
     content += annotations
       .map(
@@ -709,6 +748,7 @@ export function mountAgreement(
       svg.dataset.inspectionLegend = JSON.stringify([
         inspectionScopeLine(inspection),
         inspectionSummaryLine(inspection),
+        ...(inspection.results[0]?.note && !points?.unknown ? [inspection.results[0].note] : []),
         points?.unknown
           ? `判断できない：${points.unknown}`
           : `二重枠と ${stopImpactLabels.stop.mark}：${stopImpactLabels.stop.detail}／太枠と ${stopImpactLabels.partial.mark}：${stopImpactLabels.partial.detail}`,
@@ -962,7 +1002,7 @@ export function mountAgreement(
             : [];
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
     el('.details').innerHTML =
-      `<p class="design-note">${detailed ? '設計上の意図です。' : 'この図は、これからの作り方の計画です。'}${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
+      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}</section>` : ''}<p class="design-note">${detailed ? '設計上の意図です。' : 'この図は、これからの作り方の計画です。'}${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
     const newListKey = `${cachedKey}:${detailed}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;
