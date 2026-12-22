@@ -126,7 +126,7 @@ header .modes span {
 }
 .workspace {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -548,4 +548,102 @@ footer {
   .recommendation-values {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* 止まる部品の印は色だけに頼らず、記号・文字・枠の太さで区別する。 */
+.board-node.single-point .node-box {
+  stroke-width: 3;
+}
+.board-node.single-point.partial .node-box {
+  stroke-dasharray: 10 3 2 3;
+}
+.node-mark {
+  fill: var(--danger);
+  font-size: 14px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.node-mark.partial {
+  fill: var(--fg);
+}
+/* 筋書きでは部品を動かさず、止まったものを薄く、残る経路を太くする。 */
+.board-node.failed {
+  opacity: 0.35;
+}
+.board-node.failed .node-box {
+  stroke-dasharray: 3 3;
+}
+.board-edge.blocked {
+  opacity: 0.25;
+}
+.board-edge.blocked .edge-line {
+  stroke-dasharray: 3 5;
+}
+.board-edge.remaining .edge-line {
+  stroke-width: 4;
+}
+.board-cell.failed-zone {
+  fill: var(--muted);
+  fill-opacity: 0.18;
+  stroke-dasharray: 3 3;
+}
+.boundary-label.failed-label {
+  fill: var(--danger);
+  font-weight: 700;
+}
+.guide-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 8px;
+  margin-right: 10px;
+}
+.resilience {
+  display: grid;
+  gap: 4px;
+  margin: 0 10px;
+}
+.resilience:not(:empty) {
+  margin-bottom: 8px;
+}
+.resilience-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.resilience-controls button,
+.resilience-controls select {
+  min-height: 24px;
+  padding: 0 6px;
+}
+.resilience-controls label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.resilience-note,
+.resilience-result {
+  margin: 0;
+}
+.resilience-result.stop strong {
+  color: var(--danger);
+}
+.inspection-scope {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-left: 4px solid var(--accent);
+  background: var(--surface);
+}
+.inspection-results {
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+.inspection-results li span {
+  display: block;
+  color: var(--muted);
+}
+.inspection-results li.fail strong {
+  color: var(--danger);
 }

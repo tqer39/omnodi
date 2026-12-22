@@ -50,7 +50,10 @@ const split = (text: string, count: number) =>
   );
 export const boardLabelLines = (label: string, width: number) =>
   split(label, Math.floor((width - 16) / 16));
-const nodeHeight = (node: BoardNode, width: number) =>
+/** 止まる部品の印を付けるときは、名前を押しのけず印の行を足す。 */
+export const boardMarkHeight = 24;
+const nodeHeight = (node: BoardNode, width: number, marked?: ReadonlySet<string>) =>
+  (marked?.has(node.id) ? boardMarkHeight : 0) +
   Math.max(
     64,
     Math.ceil(
@@ -63,11 +66,11 @@ const nodeHeight = (node: BoardNode, width: number) =>
   );
 
 /** 文字を縮めず、短い名前の部品を一画面で説明できる密度にする。 */
-export function layoutAWSBoard(board: AWSBoard): BoardLayout {
-  return layoutBoard(board, 48);
+export function layoutAWSBoard(board: AWSBoard, marked?: ReadonlySet<string>): BoardLayout {
+  return layoutBoard(board, 48, marked);
 }
 
-function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
+function layoutBoard(board: AWSBoard, gap: number, marked?: ReadonlySet<string>): BoardLayout {
   const nodes = boardNodes(board),
     boxes = new Map<string, BoardBox>(),
     cells: BoardCell[] = [];
@@ -97,7 +100,7 @@ function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
         last = Math.max(...indices);
       const span = azs.slice(first, last + 1);
       const nodeWidth = 160 + (last - first) * 200;
-      const height = nodeHeight(node, nodeWidth) + (azs.length === 3 ? 24 : 0),
+      const height = nodeHeight(node, nodeWidth, marked) + (azs.length === 3 ? 24 : 0),
         slot = Math.max(...span.map((az) => counts.get(az)!));
       boxes.set(node.id, { x: 192 + first * 200, y: top + 8 + slot, width: nodeWidth, height });
       for (const az of span) counts.set(az, slot + height + gap);
@@ -121,7 +124,7 @@ function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
     for (const node of nodes.filter(
       (n) => n.zone === zone && (zone === 'external' || n.region === primary.id),
     )) {
-      const height = nodeHeight(node, 96);
+      const height = nodeHeight(node, 96, marked);
       boxes.set(node.id, { x: zone === 'external' ? 8 : 616 + extra, y, width: 96, height });
       y += height + gap;
     }
@@ -172,7 +175,7 @@ function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
         96,
         ...nodes
           .filter((n) => n.region === region.id)
-          .map((n) => nodeHeight(n, n.zone === 'service' ? 96 : compactWidth) + 48),
+          .map((n) => nodeHeight(n, n.zone === 'service' ? 96 : compactWidth, marked) + 48),
       ) + gap;
     for (const [i, zone] of (['public', 'application', 'data', 'service'] as const).entries()) {
       const x = zone === 'service' ? 616 + extra : compactStart + i * compactStep;
@@ -183,7 +186,7 @@ function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
           x,
           y: bodyY + 32 + j * slotHeight,
           width: zone === 'service' ? 96 : compactWidth,
-          height: nodeHeight(node, zone === 'service' ? 96 : compactWidth) + 48,
+          height: nodeHeight(node, zone === 'service' ? 96 : compactWidth, marked) + 48,
         }),
       );
       cells.push({
@@ -213,7 +216,7 @@ function layoutBoard(board: AWSBoard, gap: number): BoardLayout {
     height = bottom + 16;
   }
   if (height > 8192) {
-    if (gap > 16) return layoutBoard(board, 16);
+    if (gap > 16) return layoutBoard(board, 16, marked);
     throw new Error(
       '部品を重ねずに表示できる高さ（8192px）を超えるため、変更を反映しませんでした。',
     );

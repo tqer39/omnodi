@@ -52,12 +52,14 @@ Omnodi 自体の開発指示ではなく、図を作るためのスキルであ�
 
 CLIで `--perspective` を明示するときは、その章に手順がある観点を選ぶ。手順がなければ、選べる観点を示すエラーとなり、別の観点へは置き換えない。`--chapter` を省略した場合は最初の章を検査する。観点を明示しない場合と、画面で章を切り替える場合は従来の代替表示を使う。
 
-| 目的           | コマンド・制限                                                                                                                                                                                                                                                      |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 合意用 HTML    | `html input.infra --style agreement --out shared.html`。`--perspective process/network/authentication/security`、`--chapter ID`、`--detail simple/full` で初期表示を指定できる。HTML は全設計を含むので、観点指定は情報の除外にはならない。                         |
-| 合意用 SVG     | `svg input.infra --style agreement --perspective network --out network.svg`。選んだ観点・章の全体像だけで、再生はできない。Playwright と Chromium がある開発環境が必要。npm 配布向けの開発依存なしの構成と現在の Docker では使えず、画面メニューの SVG 出力を使う。 |
-| 従来の構成探索 | `html input.infra --out actual.html`、`svg input.infra --out actual.svg`。`--style agreement` なしでは従来の図を出力する。                                                                                                                                          |
-| ローカル画面   | `preview input.infra --port 5180`。既定の待ち受けは `127.0.0.1`。`/` は用途の入口、`/viewer.html` は指定入力の従来画面。合意用は入口から `.infra` を開く。任意の生成 HTML を配信するサーバーではない。                                                              |
+| 目的           | コマンド・制限                                                                                                                                                                                                                                                                                                          |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 合意用 HTML    | `html input.infra --style agreement --out shared.html`。`--perspective process/network/authentication/security`、`--chapter ID`、`--detail simple/full` で初期表示を指定できる。HTML は全設計を含むので、観点指定は情報の除外にはならない。                                                                             |
+| 合意用 SVG     | `svg input.infra --style agreement --perspective network --out network.svg`。選んだ観点・章の全体像だけで、再生はできない。Playwright と Chromium がある開発環境が必要。npm 配布向けの開発依存なしの構成と現在の Docker では使えず、画面メニューの SVG 出力を使う。                                                     |
+| 従来の構成探索 | `html input.infra --out actual.html`、`svg input.infra --out actual.svg`。`--style agreement` なしでは従来の図を出力する。                                                                                                                                                                                              |
+| 点検           | `inspect input.infra [--chapter ID]` または `inspect aws-board.json`。1 行目に点検の範囲、続けて「問題なし／問題あり／判断できない」を出す。終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（または点検なし）、1=入力の誤り。`validate` とは別のコマンドで、`validate` の終了コードは変わらない。 |
+| 止まる部品の印 | 合意用の `html`・`svg` に `--perspective network --single-points true` を付けると、1 か所で止まる部品に印と文字を付け、凡例に点検の範囲を出す。図の線だけで判定し、冗長化の欄の値は読まない。                                                                                                                           |
+| ローカル画面   | `preview input.infra --port 5180`。既定の待ち受けは `127.0.0.1`。`/` は用途の入口、`/viewer.html` は指定入力の従来画面。合意用は入口から `.infra` を開く。任意の生成 HTML を配信するサーバーではない。                                                                                                                  |
 
 AWS 構成図は別モデルで、合意用の共有 HTML と新しい SVG の対象外。4 観点・ステップ再生へ自動変換しない。
-合意用データとコードの自動照合、Terraform 生成、汎用セキュリティ監査の CLI はない。
+合意用データとコードの自動照合、Terraform 生成、汎用セキュリティ監査の CLI はない。`inspect` は図の部品と線から分かる項目だけを点検し、準拠や安全を判定しない。判断できない項目を問題なしとして伝えない。

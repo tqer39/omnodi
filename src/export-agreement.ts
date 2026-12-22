@@ -12,7 +12,13 @@ export async function exportAgreementFile(
   diagram: Diagram,
   format: 'html' | 'svg',
   output: string,
-  options: { perspective?: string; chapter?: string; detail?: string; allowFree?: string } = {},
+  options: {
+    perspective?: string;
+    chapter?: string;
+    detail?: string;
+    allowFree?: string;
+    singlePoints?: string;
+  } = {},
 ): Promise<void> {
   if (!diagram.agreement) throw new Error('合意用の設計を指定してください。');
   const perspective = options.perspective ?? 'process';
@@ -35,6 +41,10 @@ export async function exportAgreementFile(
     throw new Error('詳しさは simple/full を指定してください。');
   if (options.allowFree && !['true', 'false'].includes(options.allowFree))
     throw new Error('自由操作は true/false を指定してください。');
+  if (options.singlePoints && !['true', 'false'].includes(options.singlePoints))
+    throw new Error('止まる部品の印は true/false を指定してください。');
+  if (options.singlePoints === 'true' && perspective !== 'network')
+    throw new Error('止まる部品の印は --perspective network で指定してください。');
   const template = await readFile(
     fileURLToPath(new URL('../dist/agreement-template.html', import.meta.url)),
     'utf8',
@@ -49,6 +59,7 @@ export async function exportAgreementFile(
       chapterIndex,
       perspective: perspective as AgreementPerspective,
       detailed: options.detail === 'full',
+      ...(options.singlePoints === 'true' ? { singlePoints: true } : {}),
       position: 0,
       build: false,
       free: false,

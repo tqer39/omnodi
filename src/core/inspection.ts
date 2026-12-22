@@ -1,0 +1,198 @@
+import { boardIssues, boardNodes, type AWSBoard, type BoardRule } from './aws-board.js';
+import { boardSinglePoints } from './aws-board-failure.js';
+import {
+  flowStopImpacts,
+  stopImpactLabels,
+  type FlowGraph,
+  type StopImpact,
+} from './flow-stops.js';
+import type { Agreement, AgreementChapter } from './model.js';
+
+/** 判断できないものを「問題なし」に数えないため、結果は 3 つに分ける。 */
+export type CheckStatus = 'pass' | 'fail' | 'unknown';
+export const checkStatusLabels: Record<CheckStatus, string> = {
+  pass: '問題なし',
+  fail: '問題あり',
+  unknown: '判断できない',
+};
+export interface CheckResult {
+  id: string;
+  label: string;
+  status: CheckStatus;
+  /** 問題ありの内容か、判断できない理由（1 行）。 */
+  note?: string;
+}
+export interface InspectionReport {
+  mode: string;
+  /** 点検に使わなかった情報の種類。 */
+  unread: string[];
+  results: CheckResult[];
+}
+export function inspectionCounts(report: InspectionReport): Record<CheckStatus, number> {
+  const counts = { pass: 0, fail: 0, unknown: 0 };
+  for (const r of report.results) counts[r.status]++;
+  return counts;
+}
+/** 点検の先頭に置く 1 行。どこに出しても同じ文にする。 */
+export function inspectionScopeLine(report: InspectionReport): string {
+  return `点検の範囲：${report.mode}／点検した項目 ${report.results.length} 件／読まなかったもの：${report.unread.join('、')}`;
+}
+export function inspectionSummaryLine(report: InspectionReport): string {
+  const c = inspectionCounts(report);
+  return `問題あり ${c.fail} 件・判断できない ${c.unknown} 件・問題なし ${c.pass} 件`;
+}
+export function inspectionLines(report: InspectionReport): string[] {
+  return [
+    inspectionScopeLine(report),
+    inspectionSummaryLine(report),
+    ...report.results.map(
+      (r) => `${checkStatusLabels[r.status]}：${r.label}${r.note ? `（${r.note}）` : ''}`,
+    ),
+  ];
+}
+/** CLI の終了コード。validate の 0/1 とは別に、満たさないと判断できないを分ける。 */
+export function inspectionExitCode(report: InspectionReport): 0 | 2 | 3 {
+  const c = inspectionCounts(report);
+  // 1 件も点検していないときは、問題なしとは言えない。
+  return c.fail ? 2 : c.unknown || !report.results.length ? 3 : 0;
+}
+
+const boardUnread = [
+  'IAM の中身',
+  '実際の設定',
+  '通信の成立',
+  '運用・費用',
+  'VPC の外のサービスの AZ 配置',
+];
+const placementChecks: [BoardRule, string][] = [
+  ['alb-row', 'ALB を公開の段に置く'],
+  ['rds-row', 'RDS をデータの段に置く'],
+  ['compute-row', 'ECS・EC2 をアプリの段に置く'],
+  ['single-az', '部品を 2 つ以上の AZ に置く'],
+];
+const levelChecks: [BoardRule, string][] = [
+  ['level-regions', '勧めたリージョン数'],
+  ['level-azs', '勧めた AZ 数と所属 AZ'],
+  ['level-recovery', '復旧先の部品と状態'],
+  ['level-replication', '復旧先への複製の線'],
+  ['security-entry', '公開 ALB を経由する入口'],
+  ['security-waf', 'WAF の関連付け'],
+  ['security-kms', 'KMS の管理先'],
+  ['security-secrets', '秘密の保管先'],
+  ['security-backup', 'バックアップの経路'],
+  ['security-immutable', 'ロック予定の保管先'],
+];
+const impactNote = (marks: Map<string, StopImpact>, label: (id: string) => string): string =>
+  (['stop', 'partial'] as const)
+    .map((impact) => {
+      const ids = [...marks].filter(([, v]) => v === impact).map(([id]) => label(id));
+      return ids.length
+        ? `${stopImpactLabels[impact].mark}${stopImpactLabels[impact].text}：${ids.join('、')}`
+        : '';
+    })
+    .filter(Boolean)
+    .join('／');
+
+export function inspectAWSBoard(board: AWSBoard): InspectionReport {
+  const placement = board.mode === 'wa';
+  const requirements = !!board.requirements;
+  const mode = `AWS 構成図・${placement ? 'Well-Architected' : 'フリー'}${requirements ? '（要件あり）' : ''}`;
+  if (!placement && !requirements) return { mode, unread: boardUnread, results: [] };
+  const issues = boardIssues(board);
+  const label = (id: string) => boardNodes(board).find((n) => n.id === id)?.label ?? id;
+  const fromIssues = ([rule, text]: [BoardRule, string]): CheckResult => {
+    const found = issues.filter((i) => i.rule === rule);
+    return {
+      id: rule,
+      label: text,
+      status: found.length ? 'fail' : 'pass',
+      ...(found.length ? { note: `${found.length} 件` } : {}),
+    };
+  };
+  const results: CheckResult[] = [];
+  if (placement) results.push(...placementChecks.map(fromIssues));
+  const points = boardSinglePoints(board);
+  results.push({
+    id: 'single-point',
+    label: '1 か所で止まる部品',
+    ...(points.unknown
+      ? { status: 'unknown', note: points.unknown }
+      : points.marks.size
+        ? { status: 'fail', note: impactNote(points.marks, label) }
+        : { status: 'pass' }),
+  });
+  if (points.outside.length)
+    results.push({
+      id: 'outside-services',
+      label: '経路上の VPC の外のサービスの止まり方',
+      status: 'unknown',
+      note: `${points.outside.map(label).join('、')}：AZ の配置が図にないため範囲の外`,
+    });
+  if (board.requirements) {
+    const twoRegions = board.requirements.recommendation.regions === 2;
+    results.push(
+      ...levelChecks
+        .filter(([rule]) => twoRegions || !['level-recovery', 'level-replication'].includes(rule))
+        .map(fromIssues),
+    );
+    const domestic = board.requirements.answers.domestic;
+    if (domestic !== 1)
+      results.push({
+        id: 'domestic',
+        label: 'データを国内だけに置く',
+        status: 'unknown',
+        note:
+          domestic === 2 ? '決まりがあるかが未定' : '実際のリージョン設定を読まないため範囲の外',
+      });
+  }
+  return { mode, unread: boardUnread, results };
+}
+
+const agreementUnread = ['冗長化の欄の値', 'IAM の中身', '実際の設定', '通信の成立'];
+/** ネットワーク観点の許可の線だけで、流れの入口から終点までを数える。 */
+export function agreementFlowGraph(chapter: AgreementChapter): FlowGraph {
+  const steps = chapter.steps.filter((s) => s.perspective === 'network' && s.intent === 'allow');
+  const targets = new Set(steps.map((s) => s.target));
+  const entries = [...new Set(steps.map((s) => s.source))].filter((id) => !targets.has(id));
+  return {
+    entries: entries.length ? entries : steps.slice(0, 1).map((s) => s.source),
+    lines: steps.map((s) => ({ id: s.id, source: s.source, target: s.target })),
+  };
+}
+export function agreementSinglePoints(chapter: AgreementChapter): {
+  marks: Map<string, StopImpact>;
+  unknown?: string;
+} {
+  const graph = agreementFlowGraph(chapter);
+  if (!graph.lines.length)
+    return { marks: new Map(), unknown: 'この章にネットワークの手順がないため範囲の外' };
+  const analysis = flowStopImpacts(
+    graph,
+    graph.lines.flatMap((l) => [l.source, l.target]),
+  );
+  if (!analysis.paths)
+    return { marks: new Map(), unknown: '入口から終点まで続く線がないため経路が未定' };
+  return { marks: analysis.impacts };
+}
+export function inspectAgreement(agreement: Agreement, chapterId?: string): InspectionReport {
+  const chapters = agreement.flows
+    .flatMap((f) => f.chapters)
+    .filter((c) => chapterId === undefined || c.id === chapterId);
+  const label = (id: string) => agreement.components.find((c) => c.id === id)?.label ?? id;
+  return {
+    mode: '合意用の図・ネットワーク',
+    unread: agreementUnread,
+    results: chapters.map((chapter) => {
+      const points = agreementSinglePoints(chapter);
+      return {
+        id: `single-point:${chapter.id}`,
+        label: `1 か所で止まる部品（章「${chapter.label}」）`,
+        ...(points.unknown
+          ? { status: 'unknown' as const, note: points.unknown }
+          : points.marks.size
+            ? { status: 'fail' as const, note: impactNote(points.marks, label) }
+            : { status: 'pass' as const }),
+      };
+    }),
+  };
+}

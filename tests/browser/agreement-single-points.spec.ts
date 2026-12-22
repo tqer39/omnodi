@@ -1,0 +1,120 @@
+import { test, expect } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+
+const exportHTML = (folder: string, name: string, extra: string[]) => {
+  const output = join(folder, name);
+  execFileSync(process.execPath, [
+    'dist/cli.js',
+    'html',
+    'examples/agreement-order.infra',
+    '--style',
+    'agreement',
+    '--perspective',
+    'network',
+    '--out',
+    output,
+    ...extra,
+  ]);
+  return output;
+};
+const boxes = (page: import('@playwright/test').Page) =>
+  page.locator('svg .node > rect:first-of-type, svg .step-badge').evaluateAll((items) =>
+    items.map((r) => {
+      const b = (r as SVGGraphicsElement).getBBox();
+      return [b.x, b.y, b.width, b.height];
+    }),
+  );
+
+for (const [width, height] of [
+  [1280, 720],
+  [375, 812],
+])
+  for (const scheme of ['light', 'dark'] as const)
+    test(`合意用の図のネットワーク観点で止まる部品に印と文字を付ける (${width}, ${scheme})`, async ({
+      page,
+    }) => {
+      const folder = mkdtempSync(join(tmpdir(), 'omnodi-single-points-'));
+      try {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.setViewportSize({ width, height });
+        await page.goto(pathToFileURL(exportHTML(folder, 'plain.html', [])).href);
+        const before = await boxes(page);
+        await expect(page.locator('#inspection-scope')).toBeHidden();
+        await expect(page.locator('.node.single-point')).toHaveCount(0);
+
+        await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
+        await expect(page.locator('#inspection-scope')).toHaveText(
+          /^点検の範囲：合意用の図・ネットワーク／点検した項目 1 件／読まなかったもの：冗長化の欄の値/,
+        );
+        await expect(page.locator('.node.single-point.stop')).toHaveCount(2);
+        // 全体停止は二重枠、一部停止は太枠だけにして、色に頼らず区別する。
+        await expect(page.locator('.node.single-point.stop .single-point-inner')).toHaveCount(2);
+        await expect(page.locator('.node.single-point.partial .single-point-inner')).toHaveCount(0);
+        const notes = page.locator('.diagram-annotation[data-detail^="point:"]');
+        expect(await notes.count()).toBeGreaterThan(0);
+        for (const size of await notes
+          .locator('text')
+          .evaluateAll((t) => t.map((x) => parseFloat(getComputedStyle(x).fontSize))))
+          expect(size).toBeGreaterThanOrEqual(14);
+        // 印を付けても部品と番号札は動かさない。
+        expect(await boxes(page)).toEqual(before);
+        await page.screenshot({
+          path: `artifacts/agreement/single-points-${width}-${scheme}.png`,
+          fullPage: true,
+        });
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
+
+test('書き出しの凡例に点検の範囲を出し、指定しなければ従来の書き出しのまま', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-single-points-svg-'));
+  try {
+    const svg = (name: string, extra: string[]) => {
+      const output = join(folder, name);
+      execFileSync(process.execPath, [
+        'dist/cli.js',
+        'svg',
+        'examples/agreement-order.infra',
+        '--style',
+        'agreement',
+        '--perspective',
+        'network',
+        '--out',
+        output,
+        ...extra,
+      ]);
+      return readFileSync(output, 'utf8');
+    };
+    const plain = svg('plain.svg', []);
+    const off = svg('off.svg', ['--single-points', 'false']);
+    expect(off).toBe(plain);
+    expect(plain).not.toContain('点検の範囲');
+    const marked = svg('marked.svg', ['--single-points', 'true']);
+    expect(marked).toContain('点検の範囲と印');
+    expect(marked).toContain('点検の範囲：合意用の図・ネットワーク');
+    expect(() =>
+      execFileSync(
+        process.execPath,
+        [
+          'dist/cli.js',
+          'html',
+          'examples/agreement-order.infra',
+          '--style',
+          'agreement',
+          '--single-points',
+          'true',
+          '--out',
+          join(folder, 'x.html'),
+        ],
+        { stdio: 'pipe' },
+      ),
+    ).toThrow();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

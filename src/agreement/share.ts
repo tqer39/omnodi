@@ -74,26 +74,39 @@ export function standaloneSVG(svg: SVGSVGElement): string {
   const viewBox = svg.viewBox.baseVal;
   copy.setAttribute('width', String(viewBox.width));
   copy.setAttribute('height', String(viewBox.height));
-  if (svg.dataset.branchLegend) {
-    const rows = JSON.parse(svg.dataset.branchLegend) as string[];
-    const lines = rows.flatMap((row) =>
-      agreementTextLines(row, Math.max(10, Math.floor((viewBox.width - 40) / 14))),
-    );
-    const height = viewBox.height + 64 + lines.length * 22;
+  // 点検の範囲を先に、分岐の凡例を後に置き、どちらも図の下に足して図そのものは動かさない。
+  const sections = [
+    ...(svg.dataset.inspectionLegend
+      ? [['点検の範囲と印', JSON.parse(svg.dataset.inspectionLegend) as string[]] as const]
+      : []),
+    ...(svg.dataset.branchLegend
+      ? [['分岐と終了の凡例', JSON.parse(svg.dataset.branchLegend) as string[]] as const]
+      : []),
+  ];
+  if (sections.length) {
+    const rows = sections.flatMap(([heading, items]) => [
+      { text: heading, heading: true },
+      ...items
+        .flatMap((row) =>
+          agreementTextLines(row, Math.max(10, Math.floor((viewBox.width - 40) / 14))),
+        )
+        .map((text) => ({ text, heading: false })),
+    ]);
+    const height = viewBox.height + 64 + (rows.length - 1) * 22;
     copy.setAttribute('viewBox', `0 0 ${viewBox.width} ${height}`);
     copy.setAttribute('height', String(height));
     const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     group.setAttribute('class', 'branch-legend');
     const color = getComputedStyle(svg.closest('.agreement') ?? svg).color;
-    ['分岐と終了の凡例', ...lines].forEach((line, index) => {
+    rows.forEach((line, index) => {
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       text.setAttribute('x', '20');
       text.setAttribute('y', String(viewBox.height + 30 + index * 22));
       text.setAttribute(
         'style',
-        `fill:${color};stroke:none;font-size:14px;text-anchor:start;font-weight:${index ? 400 : 600}`,
+        `fill:${color};stroke:none;font-size:14px;text-anchor:start;font-weight:${line.heading ? 600 : 400}`,
       );
-      text.textContent = line;
+      text.textContent = line.text;
       group.append(text);
     });
     copy.append(group);
