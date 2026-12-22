@@ -38,6 +38,65 @@ const renderedNoteSizes = (page: import('@playwright/test').Page) =>
     }),
   );
 
+/** 印の注記の枠と、部品・番号札・ほかの注記・線との、図の座標での最小の空き。 */
+const pointNoteGaps = (page: import('@playwright/test').Page) =>
+  page.locator('.canvas svg').evaluate((svg) => {
+    type Box = { x: number; y: number; width: number; height: number };
+    const rect = (e: Element): Box =>
+      e.tagName === 'rect'
+        ? (Object.fromEntries(
+            ['x', 'y', 'width', 'height'].map((k) => [k, Number(e.getAttribute(k))]),
+          ) as Box)
+        : (e as SVGGraphicsElement).getBBox();
+    const gap = (a: Box, b: Box) =>
+      Math.max(
+        b.x - (a.x + a.width),
+        a.x - (b.x + b.width),
+        b.y - (a.y + a.height),
+        a.y - (b.y + b.height),
+      );
+    const shown = (e: Element) => getComputedStyle(e).visibility !== 'hidden';
+    const notes = [...svg.querySelectorAll('.diagram-annotation[data-point] > rect')];
+    const others = [
+      ...svg.querySelectorAll(
+        '.node > rect:first-of-type, .step-badge, .diagram-annotation > rect',
+      ),
+    ].filter((e) => shown(e));
+    const segments = [...svg.querySelectorAll<SVGPathElement>('.edge > path:first-of-type')]
+      .filter(shown)
+      .flatMap((path) => {
+        const v = path
+          .getAttribute('d')!
+          .match(/-?\d+(?:\.\d+)?/g)!
+          .map(Number);
+        const pts: { x: number; y: number }[] = [];
+        for (let i = 0; i < v.length; i += 2) pts.push({ x: v[i], y: v[i + 1] });
+        return pts.slice(1).map((b, i) => ({ a: pts[i], b }));
+      });
+    const segmentGap = (
+      s: { a: { x: number; y: number }; b: { x: number; y: number } },
+      r: Box,
+    ) => {
+      // 線を細かく区切った点と枠との距離の最小。
+      let min = Infinity;
+      for (let t = 0; t <= 1; t += 0.02) {
+        const x = s.a.x + (s.b.x - s.a.x) * t,
+          y = s.a.y + (s.b.y - s.a.y) * t;
+        const dx = Math.max(r.x - x, 0, x - (r.x + r.width)),
+          dy = Math.max(r.y - y, 0, y - (r.y + r.height));
+        min = Math.min(min, Math.hypot(dx, dy));
+      }
+      return min;
+    };
+    return notes.map((note) => {
+      const box = rect(note);
+      return Math.min(
+        ...others.filter((o) => o !== note).map((o) => gap(box, rect(o))),
+        ...segments.map((s) => segmentGap(s, box)),
+      );
+    });
+  });
+
 for (const [width, height] of [
   [1280, 720],
   [375, 812],
@@ -50,9 +109,16 @@ for (const [width, height] of [
     const sizes = await renderedNoteSizes(page);
     expect(sizes.length).toBeGreaterThan(0);
     for (const size of sizes) expect(size).toBeGreaterThanOrEqual(14);
+    // 印の注記も、線・部品・番号札・ほかの注記と 16px 以上あける。
+    for (const gap of await pointNoteGaps(page)) expect(gap).toBeGreaterThanOrEqual(16 - 1e-6);
   });
 
 test('リサイズの直後とフォントの読み込みの後も、印の注記は画面上で 14px 以上', async ({ page }) => {
+  // 注記が消えて測る対象がなくなった場合も通さない。
+  const smallest = async () => {
+    const sizes = await renderedNoteSizes(page);
+    return sizes.length ? Math.min(...sizes) : 0;
+  };
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/agreement.html`);
   await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
@@ -66,8 +132,7 @@ test('リサイズの直後とフォントの読み込みの後も、印の注�
     await page.setViewportSize({ width, height });
     // リサイズの次の描画の直後に測る。
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
-    for (const size of await renderedNoteSizes(page))
-      expect(size, `${width}x${height}`).toBeGreaterThanOrEqual(14);
+    expect(await smallest(), `${width}x${height}`).toBeGreaterThanOrEqual(14);
   }
   // 図の枠だけが変わる場合（周りの欄の高さの変化など）も測り直す。
   await page
@@ -76,10 +141,9 @@ test('リサイズの直後とフォントの読み込みの後も、印の注�
     .evaluate((svg) => {
       (svg as SVGSVGElement).style.width = '60%';
     });
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
-  for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
+  await expect.poll(smallest).toBeGreaterThanOrEqual(14);
   await page.evaluate(() => document.fonts.ready);
-  for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
+  expect(await smallest()).toBeGreaterThanOrEqual(14);
 });
 
 test('自由操作で縮小しても、印の注記は画面上で 14px 以上', async ({ page }) => {
@@ -215,8 +279,14 @@ for (const { input, note, stop, count, label } of [
       await expect(page.locator(`.node[data-component="${stop}"] > title`)).toContainText(
         label.replace('▲ 止まると全体停止', ''),
       );
-      await expect(page.locator(`.diagram-annotation[data-point="${stop}"]`)).toContainText(label);
+      // 16px あけて置けないときは、図の下の「注記の全文」に出す。
+      await expect(
+        page
+          .locator(`.diagram-annotation[data-point="${stop}"], [data-detail-full="point ${stop}"]`)
+          .first(),
+      ).toContainText(label);
       await expect(page.locator('.node.single-point.partial')).toHaveCount(0);
+      for (const gap of await pointNoteGaps(page)) expect(gap).toBeGreaterThanOrEqual(16 - 1e-6);
       // 書き出し
       const svg = join(folder, 'merge.svg');
       run([

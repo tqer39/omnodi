@@ -5,10 +5,10 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
   await expect(page.locator('#map-title')).toHaveText(
     await page.locator('#perspectives [aria-pressed="true"]').innerText(),
   );
-  await expect(page.locator('.canvas svg')).toHaveAttribute(
-    'viewBox',
-    new RegExp(`^0 0 ${page.viewportSize()!.width <= 700 ? 392 : 1160} `),
-  );
+  const scale = await page
+    .locator('.canvas svg')
+    .evaluate((svg) => (svg as SVGGraphicsElement).getScreenCTM()?.a ?? 0);
+  expect(scale).toBeGreaterThanOrEqual(1);
   const collisions = await page.locator('.canvas svg').evaluate((svg) => {
     const world = svg.querySelector('.world')!;
     type Box = { x: number; y: number; width: number; height: number };
@@ -62,19 +62,71 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
           margin: parseFloat(getComputedStyle(element).strokeWidth) / 2,
         };
       });
-    const failures: string[] = [];
+    const segments = paths.flatMap((line, owner) =>
+      line.points.slice(1).map((b, i) => ({ a: line.points[i], b, owner, margin: line.margin })),
+    );
+    for (const element of [...world.querySelectorAll<SVGPathElement>('.badge-leader')].filter(
+      visible,
+    )) {
+      const a = element.getPointAtLength(0),
+        b = element.getPointAtLength(element.getTotalLength());
+      segments.push({
+        a: { x: a.x, y: a.y },
+        b: { x: b.x, y: b.y },
+        owner: paths.findIndex((p) => p.edge === element.closest('.edge')),
+        margin: parseFloat(getComputedStyle(element).strokeWidth) / 2,
+      });
+    }
+    const overlapping: string[] = [];
+    for (const [i, a] of segments.entries())
+      for (const b of segments.slice(i + 1)) {
+        const dx = a.b.x - a.a.x,
+          dy = a.b.y - a.a.y,
+          length = Math.hypot(dx, dy);
+        if (!length) continue;
+        const otherDx = b.b.x - b.a.x,
+          otherDy = b.b.y - b.a.y;
+        if (Math.abs(dx * otherDy - dy * otherDx) > 1e-6) continue;
+        const distance = Math.abs(dx * (b.a.y - a.a.y) - dy * (b.a.x - a.a.x)) / length;
+        const project = (p: Point) => ((p.x - a.a.x) * dx + (p.y - a.a.y) * dy) / length;
+        const shared =
+          Math.min(length, Math.max(project(b.a), project(b.b))) -
+          Math.max(0, Math.min(project(b.a), project(b.b)));
+        const required = 16 + a.margin + b.margin;
+        if (shared > 1e-6 && distance < required - 1e-6)
+          overlapping.push(`主線 ${a.owner}/${b.owner} の空きが16px未満: ${distance}`);
+      }
+    const failures: string[] = [...overlapping];
     const identify = (element: Element) =>
       `${element.closest('[data-step]')?.getAttribute('data-step') ?? element.closest('[data-component]')?.getAttribute('data-component')}:${element.getAttribute('class')}`;
     for (const [i, label] of labels.entries()) {
       const bounds = box(label);
-      for (const other of labels.slice(i + 1))
+      for (const other of labels.slice(i + 1)) {
         if (overlap(bounds, box(other))) failures.push(`${identify(label)} × ${identify(other)}`);
+        const owner = label.closest('.edge');
+        if (owner && other.closest('.edge') === owner) continue;
+        if (label.matches('.step-badge') && other.matches('.step-badge')) {
+          const expanded = {
+            x: bounds.x - 16,
+            y: bounds.y - 16,
+            width: bounds.width + 32,
+            height: bounds.height + 32,
+          };
+          if (overlap(expanded, box(other))) failures.push('番号札どうしの空きが16px未満');
+        }
+      }
       for (const node of nodes)
         if (overlap(bounds, box(node)))
           failures.push(`${identify(label)} × 部品 ${identify(node)}`);
       for (const heading of headings)
         if (overlap(bounds, box(heading))) failures.push(`${identify(label)} × 区画名`);
       for (const line of paths) {
+        if (
+          label.matches('.provisional') &&
+          line.edge === label.closest('.edge') &&
+          line.points.slice(1).some((p, j) => segmentHits(line.points[j], p, bounds, 4))
+        )
+          failures.push('仮の文字と自分の線の交差');
         if (
           line.edge !== label.closest('.edge') &&
           line.points
@@ -89,7 +141,140 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
       for (const mark of [...world.querySelectorAll('.stop-mark')].filter(visible))
         if (overlap(bounds, box(mark))) failures.push(`${identify(label)} × 停止印`);
     }
+    const leavesFrame = (r: Box, p: Point, q: Point) =>
+      (Math.abs(p.x - r.x) < 1e-6 && q.x < p.x && p.y >= r.y && p.y <= r.y + r.height) ||
+      (Math.abs(p.x - r.x - r.width) < 1e-6 && q.x > p.x && p.y >= r.y && p.y <= r.y + r.height) ||
+      (Math.abs(p.y - r.y) < 1e-6 && q.y < p.y && p.x >= r.x && p.x <= r.x + r.width) ||
+      (Math.abs(p.y - r.y - r.height) < 1e-6 && q.y > p.y && p.x >= r.x && p.x <= r.x + r.width);
+    for (const line of paths) {
+      const source = nodes.find(
+        (n) =>
+          n.closest('[data-component]')?.getAttribute('data-component') ===
+          line.edge.getAttribute('data-source'),
+      );
+      const target = nodes.find(
+        (n) =>
+          n.closest('[data-component]')?.getAttribute('data-component') ===
+          line.edge.getAttribute('data-target'),
+      );
+      const start = line.points[0],
+        end = line.points.at(-1)!;
+      const after = line.points.find((p) => Math.hypot(p.x - start.x, p.y - start.y) > 1e-6),
+        before = [...line.points]
+          .reverse()
+          .find((p) => Math.hypot(p.x - end.x, p.y - end.y) > 1e-6);
+      if (!source || !after || !leavesFrame(box(source), start, after))
+        failures.push('送り手の枠の外へ接続していない');
+      if (
+        !line.edge.classList.contains('blocked') &&
+        (!target || !before || !leavesFrame(box(target), end, before))
+      )
+        failures.push('受け手の枠の外から接続していない');
+    }
+    const badgeGroups = paths
+      .map((line) =>
+        [...line.edge.querySelectorAll<SVGGraphicsElement>('.step-badge,.provisional')]
+          .filter(visible)
+          .map(box),
+      )
+      .filter((group) => group.length)
+      .map((group) => ({
+        x: Math.min(...group.map((b) => b.x)),
+        y: Math.min(...group.map((b) => b.y)),
+        right: Math.max(...group.map((b) => b.x + b.width)),
+        bottom: Math.max(...group.map((b) => b.y + b.height)),
+      }));
+    for (const [i, b] of badgeGroups.entries())
+      for (const c of badgeGroups.slice(i + 1))
+        if (b.x < c.right + 16 && b.right + 16 > c.x && b.y < c.bottom + 16 && b.bottom + 16 > c.y)
+          failures.push('仮の状態を含む番号札どうしの空きが16px未満');
+    for (const line of paths) {
+      for (const [i, end] of line.points.slice(1).entries()) {
+        for (const node of nodes) {
+          const id = node.closest('[data-component]')?.getAttribute('data-component');
+          if (
+            (i === 0 && id === line.edge.getAttribute('data-source')) ||
+            (i === line.points.length - 2 &&
+              !line.edge.classList.contains('blocked') &&
+              id === line.edge.getAttribute('data-target'))
+          )
+            continue;
+          if (segmentHits(line.points[i], end, box(node), 16 + line.margin))
+            failures.push('主線と部品の空きが16px未満');
+        }
+      }
+    }
+    const stops = [...world.querySelectorAll<SVGGraphicsElement>('.stop-mark')].filter(visible);
+    for (const [i, mark] of stops.entries()) {
+      const b = box(mark),
+        half = parseFloat(getComputedStyle(mark).strokeWidth) / 2;
+      const expanded = {
+        x: b.x - half - 16,
+        y: b.y - half - 16,
+        width: b.width + 2 * half + 32,
+        height: b.height + 2 * half + 32,
+      };
+      for (const other of stops.slice(i + 1))
+        if (overlap(expanded, box(other))) failures.push('停止印どうしの空きが16px未満');
+      for (const node of nodes)
+        if (overlap(expanded, box(node))) failures.push('停止印と部品の空きが16px未満');
+      for (const label of labels.filter((l) => l.matches('.step-badge')))
+        if (overlap(expanded, box(label))) failures.push('停止印と番号札の空きが16px未満');
+    }
     const area = (svg as SVGSVGElement).viewBox.baseVal;
+    for (const label of labels) {
+      const r = box(label);
+      if (r.x < 0 || r.y < 0 || r.x + r.width > area.width || r.y + r.height > area.height)
+        failures.push(
+          `札・仮の文字・注記が図の外 ${identify(label)} ${JSON.stringify(r)} / ${area.width}x${area.height}`,
+        );
+    }
+    for (const leader of [...world.querySelectorAll<SVGPathElement>('.badge-leader')].filter(
+      visible,
+    )) {
+      const start = leader.getPointAtLength(0),
+        end = leader.getPointAtLength(leader.getTotalLength());
+      for (const label of labels)
+        if (
+          (label.closest('.edge') !== leader.closest('.edge') || label.matches('.provisional')) &&
+          segmentHits(start, end, box(label), label.matches('.provisional') ? 4 : 1)
+        )
+          failures.push('引き出し線と札・注記の交差');
+      for (const node of nodes)
+        if (segmentHits(start, end, box(node), 16.5)) failures.push('引き出し線と部品の交差');
+      for (const heading of headings)
+        if (segmentHits(start, end, box(heading), 16.5)) failures.push('引き出し線と区画名の交差');
+      const corridor = {
+        x: Math.min(start.x, end.x) - 0.1,
+        y: Math.min(start.y, end.y) - 0.1,
+        width: Math.abs(start.x - end.x) + 0.2,
+        height: Math.abs(start.y - end.y) + 0.2,
+      };
+      for (const other of [...world.querySelectorAll<SVGPathElement>('.badge-leader')].filter(
+        visible,
+      )) {
+        if (other === leader) continue;
+        if (
+          segmentHits(
+            other.getPointAtLength(0),
+            other.getPointAtLength(other.getTotalLength()),
+            corridor,
+            0,
+          )
+        )
+          failures.push('引き出し線どうしの交差');
+      }
+      for (const path of paths) {
+        if (
+          path.edge !== leader.closest('.edge') &&
+          path.points.slice(1).some((p, i) => segmentHits(path.points[i], p, corridor, 0))
+        )
+          failures.push('引き出し線と別の線の交差');
+        const tip = path.points.at(-1)!;
+        if (segmentHits(start, end, { x: tip.x - 10, y: tip.y - 10, width: 20, height: 20 }, 1))
+          failures.push('引き出し線と矢印の交差');
+      }
+    }
     for (const line of paths) {
       if (line.points.some((p) => p.x < 0 || p.y < 0 || p.x > area.width || p.y > area.height))
         failures.push(`線 ${identify(line.element)} が図の外`);
@@ -97,7 +282,7 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         if (
           line.points
             .slice(1)
-            .some((p, j) => segmentHits(line.points[j], p, box(heading), line.margin))
+            .some((p, j) => segmentHits(line.points[j], p, box(heading), 16 + line.margin))
         )
           failures.push(`線 ${identify(line.element)} × 区画名`);
       for (const node of nodes) {
@@ -130,6 +315,17 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         text.y + text.height > frame.y + frame.height
       )
         failures.push(`部品名 ${label.textContent} が枠の外`);
+    }
+    for (const badge of [...world.querySelectorAll('.step-badge')].filter(visible)) {
+      const frame = box(badge),
+        text = box(badge.nextElementSibling!);
+      if (
+        text.x < frame.x ||
+        text.y < frame.y ||
+        text.x + text.width > frame.x + frame.width ||
+        text.y + text.height > frame.y + frame.height
+      )
+        failures.push(`番号 ${badge.nextElementSibling!.textContent} が札の枠の外`);
     }
     for (const subtitle of [...world.querySelectorAll('.node-subtitle')].filter(visible)) {
       const bounds = box(subtitle),

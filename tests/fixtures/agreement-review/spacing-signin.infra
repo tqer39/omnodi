@@ -1,0 +1,20 @@
+diagram "架空の本人確認" { agreement {
+component person "窓口1" role="確認の窓口"
+component receipt "窓口2" role="確認の窓口"
+component login "窓口3" role="確認の窓口"
+component storage "窓口4" role="確認の窓口"
+flow f "確認" { chapter ch "確認の章" components=[person,receipt,login,storage] {
+step s0 person -> receipt perspective=authentication action="確認1" description="資料の受け渡しを確認します。" intent=allow
+step s1 receipt -> login perspective=authentication action="確認2" description="資料の受け渡しを確認します。" intent=allow
+step s2 login -> receipt perspective=authentication action="確認3" description="資料の受け渡しを確認します。" intent=allow
+step s3 receipt -> storage perspective=authentication action="確認4" description="資料の受け渡しを確認します。" intent=allow
+step s4 storage -> receipt perspective=authentication action="確認5" description="資料の受け渡しを確認します。" intent=allow
+step s5 receipt -> login perspective=authentication action="確認6" description="資料の受け渡しを確認します。" intent=allow
+step s6 receipt -> receipt perspective=authentication action="確認7" description="資料の受け渡しを確認します。" intent=allow
+step s7 receipt -> storage perspective=authentication action="確認8" description="資料の受け渡しを確認します。" intent=allow
+step s8 receipt -> login perspective=authentication action="確認9" description="資料の受け渡しを確認します。" intent=allow
+step s9 receipt -> storage perspective=authentication action="確認10" description="資料の受け渡しを確認します。" intent=allow
+step s10 receipt -> login perspective=authentication action="確認11" description="資料の受け渡しを確認します。" intent=allow
+step s11 storage -> receipt perspective=authentication action="確認12" description="資料の受け渡しを確認します。" intent=allow
+step s12 receipt -> receipt perspective=authentication action="確認13" description="資料の受け渡しを確認します。" intent=allow
+} } } }

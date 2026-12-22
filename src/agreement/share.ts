@@ -82,6 +82,9 @@ export function standaloneSVG(svg: SVGSVGElement): string {
     ...(svg.dataset.branchLegend
       ? [['分岐と終了の凡例', JSON.parse(svg.dataset.branchLegend) as string[]] as const]
       : []),
+    ...(svg.dataset.annotationLegend
+      ? [['注記の全文', JSON.parse(svg.dataset.annotationLegend) as string[]] as const]
+      : []),
   ];
   if (sections.length) {
     const rows = sections.flatMap(([heading, items]) => [
@@ -92,7 +95,7 @@ export function standaloneSVG(svg: SVGSVGElement): string {
         )
         .map((text) => ({ text, heading: false })),
     ]);
-    const height = viewBox.height + 64 + (rows.length - 1) * 22;
+    const height = viewBox.height + 64 + rows.length * 22;
     copy.setAttribute('viewBox', `0 0 ${viewBox.width} ${height}`);
     copy.setAttribute('height', String(height));
     const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');

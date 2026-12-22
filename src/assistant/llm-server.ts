@@ -1,8 +1,7 @@
-import {
+import type {
   BedrockRuntimeClient,
-  ConverseCommand,
-  type ConverseCommandInput,
-  type ConverseCommandOutput,
+  ConverseCommandInput,
+  ConverseCommandOutput,
 } from '@aws-sdk/client-bedrock-runtime';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ChatMessage } from './contract.js';
@@ -205,16 +204,23 @@ async function complete(
   };
   let client: BedrockRuntimeClient | undefined;
   try {
-    const result = dependencies.converse
-      ? await dependencies.converse(input, signal, {
-          profile: config.profile,
-          region: config.region,
-        })
-      : await (client = new BedrockRuntimeClient({
-          maxAttempts: 1,
-          profile: config.profile,
-          region: config.region,
-        })).send(new ConverseCommand(input), { abortSignal: signal });
+    let result: ConverseCommandOutput;
+    if (dependencies.converse) {
+      result = await dependencies.converse(input, signal, {
+        profile: config.profile,
+        region: config.region,
+      });
+    } else {
+      // 図のCLIからもこのモジュールを使うため、SDKは実際の呼び出しまで読み込まない。
+      const { BedrockRuntimeClient, ConverseCommand } =
+        await import('@aws-sdk/client-bedrock-runtime');
+      client = new BedrockRuntimeClient({
+        maxAttempts: 1,
+        profile: config.profile,
+        region: config.region,
+      });
+      result = await client.send(new ConverseCommand(input), { abortSignal: signal });
+    }
     if (result.stopReason === 'max_tokens')
       throw new PublicError(
         502,

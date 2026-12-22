@@ -10,11 +10,21 @@
   --preview: #006c61;
 }
 @media print {
+  .map-scroll-note,
   .toolbar,
   .chapter-label,
   .step-panel,
   .agreement footer nav {
     display: none !important;
+  }
+  .canvas {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .canvas svg {
+    width: 100% !important;
+    height: auto !important;
   }
   .diagram-layout {
     display: block !important;
@@ -126,7 +136,7 @@ select:focus-visible,
 }
 .sequence-heading text {
   fill: var(--ink);
-  font-size: 13px;
+  font-size: 14px;
 }
 .toolbar {
   display: flex;
@@ -159,12 +169,20 @@ select:focus-visible,
 }
 #tentative-count {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
+}
+.map-scroll-note {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 8px 0;
+}
+.map-scroll-note button {
+  margin: 4px 0;
 }
 .canvas {
   height: clamp(310px, 61vh, 500px);
-  overflow: hidden;
-  touch-action: none;
+  overflow: auto;
+  touch-action: pan-x pan-y;
 }
 svg {
   display: block;
@@ -200,8 +218,8 @@ svg {
 }
 .node-badge {
   fill: var(--muted);
-  font-size: 12px;
-  text-anchor: end;
+  font-size: 14px;
+  text-anchor: middle;
 }
 .edge path {
   fill: none;
@@ -217,8 +235,15 @@ marker path {
 }
 .edge text {
   fill: var(--ink);
-  font-size: 12px;
+  font-size: 14px;
   text-anchor: middle;
+}
+.edge .badge-leader,
+.edge.active .badge-leader,
+.edge.blocked.active .badge-leader {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
 }
 .edge .provisional {
   text-anchor: middle;
@@ -240,7 +265,7 @@ marker path {
   stroke-width: 5;
 }
 .stop-status {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   fill: var(--ink);
   paint-order: stroke;
@@ -323,7 +348,7 @@ nav button {
 .design-note {
   color: var(--muted);
   margin: 10px 0;
-  font-size: 13px;
+  font-size: 14px;
 }
 .component-details {
   display: grid;
@@ -339,7 +364,7 @@ nav button {
   padding: 1px 5px;
   border: 1px solid var(--line);
   border-radius: 3px;
-  font-size: 13px;
+  font-size: 14px;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
@@ -358,6 +383,7 @@ nav button {
   color: var(--danger);
 }
 .free .canvas {
+  touch-action: none;
   cursor: grab;
 }
 @media (prefers-color-scheme: dark) {
@@ -391,8 +417,8 @@ nav button {
     padding: 5px 8px;
   }
   .canvas {
-    height: var(--map-height, 420px);
-    touch-action: pan-y;
+    height: clamp(310px, 61vh, 500px);
+    touch-action: pan-x pan-y;
   }
   svg {
     min-width: 0;
@@ -437,7 +463,7 @@ nav button {
   margin: 0;
   padding: 0 12px 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 #perspectives button:disabled {
   color: var(--muted);
@@ -478,7 +504,7 @@ nav button {
 .node-subtitle {
   text-anchor: middle;
   fill: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 .diagram-annotation rect {
   fill: var(--paper);
@@ -561,7 +587,7 @@ nav button {
 }
 .sequence text {
   fill: var(--ink);
-  font-size: 13px;
+  font-size: 14px;
 }
 .sequence path {
   fill: none;
@@ -603,7 +629,7 @@ nav button {
 .reader-help {
   margin: 0;
   padding: 0 12px 8px;
-  font-size: 12px;
+  font-size: 14px;
 }
 .emphasis-key span {
   display: inline-block;
@@ -669,14 +695,18 @@ nav button {
   }
 }
 
-.preview-provisional {
+.preview-provisional,
+.preview-status-owner {
   fill: var(--preview);
   stroke: var(--paper);
   stroke-width: 4px;
   paint-order: stroke;
   text-anchor: middle;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
+}
+.preview-status-owner {
+  text-anchor: start;
 }
 
 .step-heading {
@@ -697,10 +727,10 @@ nav button {
   margin: 0;
 }
 #reading-width {
-  font-size: 13px;
+  font-size: 14px;
 }
 #loop {
-  font-size: 13px;
+  font-size: 14px;
   padding: 6px 8px;
 }
 #loop[aria-pressed='true'] {
@@ -799,4 +829,45 @@ nav button {
   border-left: 4px solid var(--accent);
   background: var(--surface);
   font-size: 14px;
+}
+.annotation-details {
+  overflow-wrap: anywhere;
+}
+
+@media screen and (min-width: 701px) {
+  /* 箱と通路を縮めず、地図全体をページの縦送りで読む。 */
+  .canvas {
+    height: auto;
+    max-height: none;
+  }
+  .free .canvas {
+    height: clamp(310px, 61vh, 500px);
+    max-height: min(61vh, 500px);
+  }
+}
+@media screen and (min-width: 1240px) {
+  .step-panel {
+    position: sticky;
+    top: 0;
+    align-self: start;
+  }
+}
+
+@media screen and (min-width: 1240px) {
+  .wide-map .diagram-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wide-map .step-panel {
+    position: static;
+    width: min(100%, 300px);
+    border-left: 0;
+    border-top: 0;
+    height: clamp(310px, 61vh, 500px);
+    overflow: auto;
+  }
+  .wide-map.wide-steps .step-panel {
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
 }

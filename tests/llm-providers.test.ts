@@ -1,4 +1,5 @@
 import { it } from 'node:test';
+import { registerHooks } from 'node:module';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
@@ -423,4 +424,52 @@ it('中止をAPIへ伝播し、同時生成を拒否し、中止後に次の生�
   const third = exchange({ provider: 'api', messages, apiKey: 'bad' });
   await handler(third.req, third.res);
   assert.equal(third.result().status, 400);
+});
+
+it('遅延したSDKで実クライアント経路へ進み、成功・失敗の両方で解放する', async () => {
+  const key = Symbol.for('omnodi-sdk-lazy-test');
+  const state = { events: [] as string[], fail: false };
+  Reflect.set(globalThis, key, state);
+  const source = `
+const state=globalThis[Symbol.for('omnodi-sdk-lazy-test')];
+state.events.push('import');
+export class ConverseCommand {constructor(input){this.input=input;}}
+export class BedrockRuntimeClient {
+ constructor(options){if(options.maxAttempts!==1)throw Error('attempts');state.events.push('create');}
+ async send(command,options){
+  if(command.input.modelId!=='example-bedrock'||!options.abortSignal)throw Error('input');
+  state.events.push('send');if(state.fail)throw Error('test-send-failed');
+  return {stopReason:'end_turn',usage:{inputTokens:1,outputTokens:1},output:{message:{content:[{text:'ok'}]}}};
+ }
+ destroy(){state.events.push('destroy');}
+}`;
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      return specifier === '@aws-sdk/client-bedrock-runtime'
+        ? { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true }
+        : nextResolve(specifier, context);
+    },
+  });
+  try {
+    const handler = createLLMHandler({ env });
+    assert.deepEqual(state.events, []);
+    for (const fail of [false, true]) {
+      state.fail = fail;
+      const request = exchange({ provider: 'bedrock' }, { path: '/api/llm/test' });
+      await handler(request.req, request.res);
+      assert.equal(request.result().status, fail ? 502 : 200);
+    }
+    assert.deepEqual(state.events, [
+      'import',
+      'create',
+      'send',
+      'destroy',
+      'create',
+      'send',
+      'destroy',
+    ]);
+  } finally {
+    hooks.deregister();
+    Reflect.deleteProperty(globalThis, key);
+  }
 });
