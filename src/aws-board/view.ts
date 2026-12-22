@@ -365,8 +365,15 @@ export function mountAWSBoard(root: HTMLElement): void {
         },
       );
     } else if (action === 'points') {
+      // 配置が作れたときだけ切り替え、表示と内部の設定をずらさない。
       showPoints = !showPoints;
-      layout = layoutFor(board);
+      try {
+        layout = layoutFor(board);
+        report('');
+      } catch (error) {
+        showPoints = !showPoints;
+        report(error instanceof Error ? error.message : '印を付けられませんでした。');
+      }
       render('points');
     } else if (action === 'checks') {
       showChecks = !(showChecks && !selected && !selectedEdge);
@@ -509,11 +516,18 @@ export function mountAWSBoard(root: HTMLElement): void {
         }),
       );
     else if (action === 'undo' && history.length) {
+      let restored: BoardLayout;
+      try {
+        restored = layoutFor(history.at(-1)!);
+      } catch (error) {
+        report(error instanceof Error ? error.message : '元に戻せませんでした。');
+        return;
+      }
       const previousAnswers = JSON.stringify(board.requirements?.answers);
       board = history.pop()!;
       if (JSON.stringify(board.requirements?.answers) !== previousAnswers)
         answers = structuredClone(board.requirements?.answers ?? initialAnswers());
-      layout = layoutFor(board);
+      layout = restored;
       revision++;
       report('');
       selected = picked = linking = selectedEdge = exceptionKey = undefined;
@@ -843,7 +857,7 @@ function drawBoard(
       (b.height - (node.groups.length ? 24 : 0) - detailLines.length * 16) / 2 +
       (impact ? boardMarkHeight / 2 : 0);
     const mark = impact
-      ? `<text class="node-mark ${impact}" x="${b.x + b.width / 2}" y="${b.y + 19}">${stopImpactLabels[impact].mark} ${b.width >= 160 ? stopImpactLabels[impact].text : impact === 'stop' ? '全体停止' : '一部停止'}</text>`
+      ? `<text class="node-mark ${impact}" x="${b.x + b.width / 2}" y="${b.y + 19}">${stopImpactLabels[impact].mark} ${b.width >= 192 ? stopImpactLabels[impact].text : impact === 'stop' ? '全体停止' : '一部停止'}</text>`
       : '';
     const tagSlot = (b.width - 8) / Math.max(1, node.groups.length);
     svg += `<g class="board-node ${node.state === 'stopped' ? 'stopped' : ''} ${selected === node.id ? 'selected' : ''} ${issues.some((i) => i.node === node.id) ? 'violation' : ''} ${impact ? `single-point ${impact}` : ''} ${status}" role="button" tabindex="0" aria-label="${esc(node.label)}（${node.id}）${impact ? `。${stopImpactLabels[impact].detail}` : ''}${statusText}" data-action="node:${node.id}" data-focus="node:${node.id}"><title>${esc(node.label)}${impact ? `：${stopImpactLabels[impact].detail}` : ''}${statusText}</title><rect class="node-box" x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="6"/>${mark}${lines.map((line, i) => `<text class="node-name" dominant-baseline="central" x="${b.x + b.width / 2}" y="${center + (i - (lines.length - 1) / 2) * 18}">${esc(line)}</text>`).join('')}${detailLines.map((line, i) => `<text class="node-state" x="${b.x + b.width / 2}" y="${b.y + b.height - (node.groups.length ? 28 : 8) - (detailLines.length - 1 - i) * 16}">${esc(line)}</text>`).join('')}${node.groups.map((id, i) => `<g class="sg-tag"><rect x="${b.x + 4 + i * tagSlot}" y="${b.y + b.height - 20}" width="${tagSlot - 4}" height="16" rx="4"/><text x="${b.x + 4 + i * tagSlot + (tagSlot - 4) / 2}" y="${b.y + b.height - 8}">${esc([...groups.find((g) => g.id === id)!.label].slice(0, Math.min(3, Math.floor((tagSlot - 4) / 11))).join(''))}</text><title>SG：${esc(groups.find((g) => g.id === id)!.label)}</title></g>`).join('')}</g>`;

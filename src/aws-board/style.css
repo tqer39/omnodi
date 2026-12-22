@@ -559,7 +559,8 @@ footer {
 }
 .node-mark {
   fill: var(--danger);
-  font-size: 14px;
+  /* 図は最小 0.875 倍まで縮むため、画面上で 14px を割らない大きさにする。 */
+  font-size: 16px;
   font-weight: 700;
   text-anchor: middle;
 }

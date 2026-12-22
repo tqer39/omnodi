@@ -10,8 +10,10 @@ import {
   writeAWSBoard,
   type AWSBoard,
 } from '../src/core/aws-board.js';
+import { layoutAWSBoard } from '../src/core/aws-board-layout.js';
 import { boardFailure, boardScenarios, boardSinglePoints } from '../src/core/aws-board-failure.js';
 import {
+  agreementSinglePoints,
   inspectAWSBoard,
   inspectAgreement,
   inspectionExitCode,
@@ -141,11 +143,11 @@ test('AWS 構成図では 1 つの AZ だけの部品を線から判定する', 
 
 test('AZ が止まる筋書きは、1 つの AZ の部品を止め、またがる部品は続ける', () => {
   const b = board();
-  const az = boardFailure(b, 'az:region:a');
+  const az = boardFailure(b, 'az:a:region');
   assert.deepEqual([...az.failed], ['ecs1']);
   assert.deepEqual([...az.reduced].sort(), ['alb1', 'rds1']);
   assert.equal(az.outcome, 'stop');
-  assert.equal(boardFailure(b, 'az:region:c').outcome, 'ok');
+  assert.equal(boardFailure(b, 'az:c:region').outcome, 'ok');
   assert.equal(boardFailure(b, 'node:s31').outcome, 'degraded');
   assert.throws(() => boardFailure(b, 'node:none'), /選んで/);
 });
@@ -156,7 +158,7 @@ test('要件の「耐えたい障害」を筋書きとして選べる', () => {
     boardScenarios(one)
       .filter((s) => s.required)
       .map((s) => s.id),
-    ['az:region:a', 'az:region:c'],
+    ['az:a:region', 'az:c:region'],
   );
   const whole = generateAWSRequirements({ ...initialAnswers(), failure: 2 });
   const required = boardScenarios(whole).filter((s) => s.required);
@@ -248,4 +250,87 @@ test('inspect CLI は満たさない 2、判断できない 3、問題なし 0 �
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('線の書き順を入れ替えても、止まる部品の判定は変わらない', () => {
+  const pairs: [string, string][] = [
+    ['u', 'a'],
+    ['u', 'b'],
+    ['a', 'b'],
+    ['b', 'a'],
+    ['b', 'end'],
+  ];
+  const first = flowStopImpacts(graph(['u'], pairs), ['a', 'b', 'end']).impacts;
+  const swapped = flowStopImpacts(graph(['u'], [pairs[1], pairs[0], ...pairs.slice(2)]), [
+    'a',
+    'b',
+    'end',
+  ]).impacts;
+  assert.deepEqual([...first].sort(), [...swapped].sort());
+  assert.equal(first.get('b'), 'stop');
+  assert.equal(first.has('a'), false);
+});
+
+test('ID に区切り文字を含む区画や部品も、選んだとおりに止める', () => {
+  let b = board();
+  b = editAWSBoard(b, (d) => {
+    for (const r of d.diagram.resources) {
+      if (r.id === 'ecs1') r.id = 'ecs:api';
+      if (r.id === 'region') r.id = 'region:main';
+      if (r.parentId === 'region') r.parentId = 'region:main';
+    }
+    for (const e of d.diagram.connections) {
+      if (e.source === 'ecs1') e.source = 'ecs:api';
+      if (e.target === 'ecs1') e.target = 'ecs:api';
+    }
+  });
+  assert.deepEqual([...boardFailure(b, 'az:a:region:main').failed], ['ecs:api']);
+  assert.deepEqual([...boardFailure(b, 'node:ecs:api').failed], ['ecs:api']);
+  assert.equal(boardFailure(b, 'node:ecs:api').outcome, 'stop');
+});
+
+test('入口のある流れと別に、往復だけの流れも点検から外さない', () => {
+  const parsed = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8'));
+  const chapter = structuredClone(parsed.diagram!.agreement!.flows[0].chapters[0]);
+  const base = chapter.steps.find((s) => s.perspective === 'network')!;
+  const step = (id: string, source: string, target: string) => ({ ...base, id, source, target });
+  chapter.steps = [
+    step('s1', 'customer', 'api'),
+    step('s2', 'api', 'database'),
+    step('s3', 'database', 'api'),
+    step('s4', 'api', 'customer'),
+    step('s5', 'entry', 'files'),
+  ];
+  const marks = agreementSinglePoints(chapter).marks;
+  assert.equal(marks.get('files'), 'partial');
+  assert.equal(marks.get('api'), 'partial');
+  chapter.steps = chapter.steps.map((s) => ({ ...s, intent: 'block' as const }));
+  assert.match(agreementSinglePoints(chapter).unknown!, /止める/);
+});
+
+test('印の行を足すときは部品の間隔を詰めず、収まらなければ印を付けない', () => {
+  let b = addBoardNode(emptyAWSBoard(), 'user', 'external', 'both');
+  let previous = 'user1';
+  for (let i = 1; i <= 59; i++) {
+    b = addBoardNode(b, 'ecs', 'application', 'a');
+    b = connectBoardNodes(b, previous, `ecs${i}`);
+    previous = `ecs${i}`;
+  }
+  const marks = new Set(boardSinglePoints(b).marks.keys());
+  const plain = layoutAWSBoard(b);
+  assert.throws(() => layoutAWSBoard(b, marks), /間隔を保ったまま/);
+  const short = (count: number) => {
+    let s = addBoardNode(emptyAWSBoard(), 'user', 'external', 'both');
+    s = addBoardNode(s, 'ecs', 'application', 'a');
+    s = addBoardNode(s, 'ecs', 'application', 'a');
+    s = connectBoardNodes(connectBoardNodes(s, 'user1', 'ecs1'), 'ecs1', 'ecs2');
+    return count ? new Set(boardSinglePoints(s).marks.keys()) : s;
+  };
+  const small = short(0) as AWSBoard;
+  const before = layoutAWSBoard(small);
+  const after = layoutAWSBoard(small, short(1) as Set<string>);
+  const gap = (l: typeof before) =>
+    l.boxes.get('ecs2')!.y - (l.boxes.get('ecs1')!.y + l.boxes.get('ecs1')!.height);
+  assert.equal(gap(after), gap(before));
+  assert.ok(plain.height > 0);
 });

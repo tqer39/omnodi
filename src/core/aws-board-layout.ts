@@ -67,10 +67,29 @@ const nodeHeight = (node: BoardNode, width: number, marked?: ReadonlySet<string>
 
 /** 文字を縮めず、短い名前の部品を一画面で説明できる密度にする。 */
 export function layoutAWSBoard(board: AWSBoard, marked?: ReadonlySet<string>): BoardLayout {
-  return layoutBoard(board, 48, marked);
+  if (!marked?.size) return layoutBoard(board, 48);
+  // 印のために間隔を詰めない。印なしの図と同じ間隔で収まらなければ表示を変えない。
+  let gap = 48;
+  try {
+    layoutBoard(board, 48, undefined, false);
+  } catch {
+    gap = 16;
+  }
+  try {
+    return layoutBoard(board, gap, marked, false);
+  } catch {
+    throw new Error(
+      '印の行を足すと部品の間隔を保ったまま表示できる高さを超えるため、印を付けませんでした。',
+    );
+  }
 }
 
-function layoutBoard(board: AWSBoard, gap: number, marked?: ReadonlySet<string>): BoardLayout {
+function layoutBoard(
+  board: AWSBoard,
+  gap: number,
+  marked?: ReadonlySet<string>,
+  shrink = true,
+): BoardLayout {
   const nodes = boardNodes(board),
     boxes = new Map<string, BoardBox>(),
     cells: BoardCell[] = [];
@@ -216,7 +235,7 @@ function layoutBoard(board: AWSBoard, gap: number, marked?: ReadonlySet<string>)
     height = bottom + 16;
   }
   if (height > 8192) {
-    if (gap > 16) return layoutBoard(board, 16, marked);
+    if (gap > 16 && shrink) return layoutBoard(board, 16, marked);
     throw new Error(
       '部品を重ねずに表示できる高さ（8192px）を超えるため、変更を反映しませんでした。',
     );

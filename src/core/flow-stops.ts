@@ -16,23 +16,25 @@ export interface FlowGraph {
 export type StopImpact = 'stop' | 'partial';
 export type FlowOutcome = 'stop' | 'degraded' | 'ok';
 
-/** 戻りの線（応答や最初への戻り）を外し、入口から先へ進む線だけを残す。 */
+/**
+ * 戻りの線（応答や最初への戻り）を外し、入口から先へ進む線だけを残す。
+ * 入口からの最短の段数で判定し、線の書き順で結果が変わらないようにする。
+ */
 function forwardLines(graph: FlowGraph): FlowLine[] {
-  const out = new Map<string, FlowLine[]>();
-  for (const line of graph.lines) out.set(line.source, [...(out.get(line.source) ?? []), line]);
-  const state = new Map<string, 'open' | 'done'>();
-  const kept: FlowLine[] = [];
-  const visit = (id: string) => {
-    state.set(id, 'open');
-    for (const line of out.get(id) ?? []) {
-      if (line.source === line.target || state.get(line.target) === 'open') continue;
-      kept.push(line);
-      if (!state.has(line.target)) visit(line.target);
-    }
-    state.set(id, 'done');
-  };
-  for (const entry of graph.entries) if (!state.has(entry)) visit(entry);
-  return kept;
+  const depth = new Map(graph.entries.map((id) => [id, 0]));
+  const queue = [...graph.entries];
+  while (queue.length) {
+    const id = queue.shift()!;
+    for (const line of graph.lines)
+      if (line.source === id && !depth.has(line.target)) {
+        depth.set(line.target, depth.get(id)! + 1);
+        queue.push(line.target);
+      }
+  }
+  return graph.lines.filter(
+    (l) =>
+      l.source !== l.target && depth.has(l.source) && depth.get(l.target)! >= depth.get(l.source)!,
+  );
 }
 function reach(entries: string[], lines: FlowLine[], removed: Set<string>): Set<string> {
   const seen = new Set(entries.filter((e) => !removed.has(e)));

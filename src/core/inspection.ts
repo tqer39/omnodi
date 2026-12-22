@@ -154,8 +154,15 @@ export function agreementFlowGraph(chapter: AgreementChapter): FlowGraph {
   const steps = chapter.steps.filter((s) => s.perspective === 'network' && s.intent === 'allow');
   const targets = new Set(steps.map((s) => s.target));
   const entries = [...new Set(steps.map((s) => s.source))].filter((id) => !targets.has(id));
+  // 入口のない往復だけの流れも外さず、書いた順で最初の送り手を入口にする。
+  const group = new Map<string, string>();
+  const find = (id: string): string =>
+    group.get(id) === undefined || group.get(id) === id ? id : find(group.get(id)!);
+  for (const s of steps) group.set(find(s.source), find(s.target));
+  for (const s of steps)
+    if (!entries.some((e) => find(e) === find(s.source))) entries.push(s.source);
   return {
-    entries: entries.length ? entries : steps.slice(0, 1).map((s) => s.source),
+    entries,
     lines: steps.map((s) => ({ id: s.id, source: s.source, target: s.target })),
   };
 }
@@ -165,7 +172,12 @@ export function agreementSinglePoints(chapter: AgreementChapter): {
 } {
   const graph = agreementFlowGraph(chapter);
   if (!graph.lines.length)
-    return { marks: new Map(), unknown: 'この章にネットワークの手順がないため範囲の外' };
+    return {
+      marks: new Map(),
+      unknown: chapter.steps.some((s) => s.perspective === 'network')
+        ? 'ネットワークの手順がすべて「止める」で、通れる経路がないため範囲の外'
+        : 'この章にネットワークの手順がないため範囲の外',
+    };
   const analysis = flowStopImpacts(
     graph,
     graph.lines.flatMap((l) => [l.source, l.target]),

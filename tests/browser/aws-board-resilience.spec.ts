@@ -48,6 +48,7 @@ for (const [width, height] of [
         mimeType: 'application/json',
         buffer: Buffer.from(writeAWSBoard(board())),
       });
+      await expect(page.locator('.board-node .node-box')).toHaveCount(5);
       const before = await boxes(page);
       // 選ぶまでは従来の図のまま。
       await expect(page.locator('.node-mark')).toHaveCount(0);
@@ -55,9 +56,14 @@ for (const [width, height] of [
 
       await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
       const mark = page.locator('[data-action="node:ecs1"] .node-mark');
-      await expect(mark).toHaveText('▲ 止まると全体停止');
+      await expect(mark).toHaveText('▲ 全体停止');
       expect(
-        await mark.evaluate((t) => parseFloat(getComputedStyle(t).fontSize)),
+        // 図の縮小を含めた画面上の大きさで確かめる。
+        await mark.evaluate((t) => {
+          const svg = (t as SVGTextElement).ownerSVGElement!;
+          const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+          return parseFloat(getComputedStyle(t).fontSize) * scale;
+        }),
       ).toBeGreaterThanOrEqual(14);
       // 印の行を足しても、部品同士の間隔は縮めない。
       const marked = await boxes(page);
@@ -76,7 +82,7 @@ for (const [width, height] of [
           );
         }
 
-      await page.locator('#board-scenario').selectOption('az:region:a');
+      await page.locator('#board-scenario').selectOption('az:a:region');
       await expect(page.locator('.resilience-result')).toContainText('結果：止まる');
       await expect(page.locator('[data-action="node:ecs1"]')).toHaveClass(/failed/);
       await expect(page.locator('[data-action="node:alb1"]')).toHaveClass(/reduced/);
@@ -86,7 +92,7 @@ for (const [width, height] of [
         path: `artifacts/aws-board/screenshots/resilience-${width}-${scheme}.png`,
         fullPage: true,
       });
-      await page.locator('#board-scenario').selectOption('az:region:c');
+      await page.locator('#board-scenario').selectOption('az:c:region');
       await expect(page.locator('.resilience-result')).toContainText('結果：問題なく続く');
       await expect(page.locator('.board-edge.remaining')).toHaveCount(4);
 

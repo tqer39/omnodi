@@ -80,7 +80,7 @@ export function boardScenarios(board: AWSBoard): BoardScenario[] {
   return [
     ...regions.flatMap((region, i) =>
       boardAZs(board, region.id).map((az) => ({
-        id: `az:${region.id}:${az}`,
+        id: `az:${az}:${region.id}`,
         label: `AZ ${az}${many ? `（${region.label}）` : ''} が止まる`,
         required: failure === 1 && i === 0,
       })),
@@ -106,7 +106,10 @@ export interface BoardFailure extends FlowFailure {
   zones: { region: string; az?: string }[];
 }
 export function boardFailure(board: AWSBoard, scenario: string): BoardFailure {
-  const [type, first, second] = scenario.split(':');
+  // ID には ':' を含められるため、種類と AZ だけを先頭から切り出す。
+  const type = scenario.slice(0, scenario.indexOf(':'));
+  const rest = scenario.slice(type.length + 1);
+  const [first, second] = type === 'az' ? [rest.slice(2), rest[0]] : [rest, ''];
   const nodes = boardNodes(board);
   const failed = new Set<string>(),
     reduced = new Set<string>();
