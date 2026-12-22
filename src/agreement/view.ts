@@ -812,7 +812,7 @@ export function mountAgreement(
     else if (!reduced.matches) svg.unpauseAnimations();
     svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
     el<HTMLElement>('.map-scroll-note span').textContent =
-      window.innerWidth > 700
+      window.innerWidth > 700 && !free
         ? '文字を小さくせずに表示します。縦にページを送って読めます。横幅が足りないときは図の枠を横に送れます（Shift＋矢印キーでも操作できます）。'
         : '文字を小さくせずに表示します。図がはみ出すときは、枠の中を縦横に送って読めます（Shift＋矢印キーでも操作できます）。';
     el<HTMLElement>('.map-scroll-note span').hidden =

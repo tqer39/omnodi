@@ -136,6 +136,7 @@ test('自由操作では図枠を限定し、図の外からページを縦に�
   await page.locator('#open').setInputFiles('tests/fixtures/agreement-review/spacing-dense.infra');
   await page.getByRole('button', { name: '自由に動かす', exact: true }).click();
   expect(await page.locator('.canvas').evaluate((e) => e.clientHeight)).toBeLessThanOrEqual(500);
+  await expect(page.locator('.map-scroll-note span')).toContainText('枠の中を縦横に送って読めます');
   await page.locator('.canvas').focus();
   await page.keyboard.press('Shift+ArrowDown');
   expect(await page.locator('.canvas').evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
