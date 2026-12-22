@@ -127,6 +127,9 @@ export function mountAgreement(
   let followedSequenceKey = '';
   let focusFirst = false;
   let printing = false;
+  // 印の注記の文字の大きさ。描いた後に画面上の縮小を測り直し、14px を割るときは描き直す。
+  let pointFont = 0;
+  let pointFontFloor = 0;
   const preview = () =>
     printing ? undefined : focusFirst ? (focusIndex ?? hoverIndex) : (hoverIndex ?? focusIndex);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -613,12 +616,14 @@ export function mountAgreement(
       shown.width > 0 && shown.height > 0
         ? Math.min(shown.width / layout.width, shown.height / layout.height)
         : 1;
-    const pointFont = Math.max(14, Math.ceil(14 / Math.min(1, scale)));
+    pointFont = 0;
+    const font = Math.max(14, Math.ceil(14 / Math.min(1, scale)), pointFontFloor);
     for (const n of layout.nodes) {
       const impact = points?.marks.get(n.component.id);
       if (!impact || (build && !visible(n.component.id))) continue;
+      pointFont = font;
       requests.push({
-        fontSize: pointFont,
+        fontSize: font,
         id: `point:${n.component.id}`,
         text: pointText(n.component.id, false),
         provisional: false,
@@ -1158,6 +1163,18 @@ export function mountAgreement(
           button.getBoundingClientRect().bottom - branchPanel.getBoundingClientRect().bottom + 4,
         );
     }
+    // 描く前の見積もりは前の図の枠で測るため、描いた後の実際の縮小で確かめる。
+    const needed = neededPointFont();
+    if (needed > pointFont && pointFont && !pointFontFloor) {
+      pointFontFloor = needed;
+      draw(true);
+      pointFontFloor = 0;
+    }
+  }
+  /** 今の図の縮小で、印の注記が画面上 14px 以上になる図の座標での大きさ。 */
+  function neededPointFont(): number {
+    const scale = svg.getScreenCTM()?.a;
+    return scale ? Math.max(14, Math.ceil(14 / Math.min(1, scale))) : 14;
   }
   function go(delta: number): void {
     resetPreview();
@@ -1514,6 +1531,11 @@ export function mountAgreement(
       revealRow(focused);
   };
   window.addEventListener('resize', resize);
+  // 文字の読み込みや周りの欄の高さの変化でも図の枠は変わるため、枠の大きさの変化を見て測り直す。
+  const pointFontWatcher = new ResizeObserver(() => {
+    if (pointFont && neededPointFont() !== pointFont) draw(true);
+  });
+  pointFontWatcher.observe(svg);
   const beforePrint = () => {
     printing = true;
     draw(true);
@@ -1535,6 +1557,7 @@ export function mountAgreement(
     canvas.removeEventListener('wheel', wheel);
     reduced.removeEventListener('change', motionChange);
     window.removeEventListener('resize', resize);
+    pointFontWatcher.disconnect();
     window.removeEventListener('beforeprint', beforePrint);
     window.removeEventListener('afterprint', afterPrint);
     root.replaceChildren();

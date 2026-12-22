@@ -16,36 +16,14 @@ export interface FlowGraph {
 export type StopImpact = 'stop' | 'partial';
 export type FlowOutcome = 'stop' | 'degraded' | 'ok';
 
-/**
- * 戻りの線（応答や最初への戻り）を外し、入口から先へ進む線だけを残す。
- * 戻りとみなすのは、受け手から送り手へ戻れる輪の中で、入口からの最短の段数が減る線だけにする。
- * 近道と長い経路が同じ終点へ合流する図で、長い経路の最後の線を外さないため。
- * 段数は書き順によらないため、線の書き順で結果は変わらない。
- */
-function forwardLines(graph: FlowGraph): FlowLine[] {
-  const depth = new Map(graph.entries.map((id) => [id, 0]));
-  const queue = [...graph.entries];
-  while (queue.length) {
-    const id = queue.shift()!;
-    for (const line of graph.lines)
-      if (line.source === id && !depth.has(line.target)) {
-        depth.set(line.target, depth.get(id)! + 1);
-        queue.push(line.target);
-      }
-  }
-  return graph.lines.filter(
-    (l) =>
-      l.source !== l.target &&
-      depth.has(l.source) &&
-      !(
-        depth.get(l.target)! < depth.get(l.source)! &&
-        reach([l.target], graph.lines, new Set()).has(l.source)
-      ),
-  );
+/** 自分へ戻る線は、どこへも進まないので経路に入れない。 */
+function movingLines(graph: FlowGraph): FlowLine[] {
+  return graph.lines.filter((l) => l.source !== l.target);
 }
-function reach(entries: string[], lines: FlowLine[], removed: Set<string>): Set<string> {
-  const seen = new Set(entries.filter((e) => !removed.has(e)));
-  const queue = [...seen];
+/** starts から 1 本以上の線をたどって届く部品。removed の部品は通らない。 */
+function reach(starts: string[], lines: FlowLine[], removed: Set<string>): Set<string> {
+  const seen = new Set<string>();
+  const queue = starts.filter((s) => !removed.has(s));
   while (queue.length) {
     const id = queue.shift()!;
     for (const line of lines)
@@ -56,12 +34,20 @@ function reach(entries: string[], lines: FlowLine[], removed: Set<string>): Set<
   }
   return seen;
 }
-/** 入口から届く終点。終点ごとに 1 本の経路として数える。 */
-function ends(graph: FlowGraph, lines: FlowLine[]): string[] {
-  const reached = reach(graph.entries, lines, new Set());
-  return [...reached].filter(
+/**
+ * 何も止めていない図で決まる元の終点。
+ * 入口から届き、どこへも線が出ない部品（行き止まり）を終点とする。
+ * 行き止まりに届かない往復だけの流れは、その入口へ戻ることを終点とする。
+ */
+function originalEnds(graph: FlowGraph, lines: FlowLine[]): string[] {
+  const sinks = [...reach(graph.entries, lines, new Set())].filter(
     (id) => !graph.entries.includes(id) && !lines.some((l) => l.source === id),
   );
+  const returns = graph.entries.filter((entry) => {
+    const reached = reach([entry], lines, new Set());
+    return reached.has(entry) && !sinks.some((id) => reached.has(id));
+  });
+  return [...sinks, ...returns];
 }
 
 export interface FlowAnalysis {
@@ -70,8 +56,8 @@ export interface FlowAnalysis {
   impacts: Map<string, StopImpact>;
 }
 export function flowStopImpacts(graph: FlowGraph, candidates: Iterable<string>): FlowAnalysis {
-  const lines = forwardLines(graph);
-  const targets = ends(graph, lines);
+  const lines = movingLines(graph);
+  const targets = originalEnds(graph, lines);
   const impacts = new Map<string, StopImpact>();
   if (!targets.length) return { paths: 0, impacts };
   for (const id of candidates) {
@@ -95,23 +81,24 @@ export interface FlowFailure {
   remaining: Set<string>;
 }
 export function flowFailure(graph: FlowGraph, failed: Set<string>): FlowFailure {
-  const lines = forwardLines(graph);
-  const targets = ends(graph, lines);
+  const lines = movingLines(graph);
+  const targets = originalEnds(graph, lines);
   const blocked = new Set(
     graph.lines.filter((l) => failed.has(l.source) || failed.has(l.target)).map((l) => l.id),
   );
   const reached = reach(graph.entries, lines, failed);
   const alive = targets.filter((t) => reached.has(t));
   // 届く終点から逆にたどれる線だけを、残る経路として強調する。
+  const from = new Set([...graph.entries.filter((e) => !failed.has(e)), ...reached]);
   const back = new Set(alive);
   for (let size = -1; size !== back.size;) {
     size = back.size;
     for (const l of lines)
-      if (back.has(l.target) && reached.has(l.source) && !failed.has(l.source)) back.add(l.source);
+      if (back.has(l.target) && from.has(l.source) && !failed.has(l.source)) back.add(l.source);
   }
   const remaining = new Set(
     lines
-      .filter((l) => !blocked.has(l.id) && reached.has(l.source) && back.has(l.target))
+      .filter((l) => !blocked.has(l.id) && from.has(l.source) && back.has(l.target))
       .map((l) => l.id),
   );
   const lostPaths = targets.length - alive.length;

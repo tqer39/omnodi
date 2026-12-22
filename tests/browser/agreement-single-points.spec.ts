@@ -52,62 +52,104 @@ for (const [width, height] of [
     for (const size of sizes) expect(size).toBeGreaterThanOrEqual(14);
   });
 
-test('近道と長い経路が 1 つの終点へ合流する図では、終点が止まると全体停止（画面・CLI・書き出し）', async ({
-  page,
-}) => {
-  const folder = mkdtempSync(join(tmpdir(), 'omnodi-merge-'));
-  const input = 'tests/fixtures/agreement-merge.infra';
-  const run = (args: string[]) =>
-    execFileSync(process.execPath, ['dist/cli.js', ...args], { encoding: 'utf8' });
-  try {
-    // CLI：唯一の終点と入口だけが全体停止で、長い経路の途中は印を付けない。
-    let inspected = '';
-    try {
-      run(['inspect', input]);
-    } catch (error) {
-      inspected = String((error as { stdout: string }).stdout);
-    }
-    expect(inspected).toContain('▲止まると全体停止：注文の入口、注文データ');
-    expect(inspected).not.toContain('△');
-    // 画面
-    const html = join(folder, 'merge.html');
-    run([
-      'html',
-      input,
-      '--style',
-      'agreement',
-      '--perspective',
-      'network',
-      '--single-points',
-      'true',
-      '--out',
-      html,
-    ]);
-    await page.goto(pathToFileURL(html).href);
-    await expect(page.locator('.node.single-point.stop')).toHaveCount(2);
-    await expect(page.locator('.node[data-component="database"]')).toHaveClass(/stop/);
-    await expect(page.locator('.node.single-point.partial')).toHaveCount(0);
-    // 書き出し
-    const svg = join(folder, 'merge.svg');
-    run([
-      'svg',
-      input,
-      '--style',
-      'agreement',
-      '--perspective',
-      'network',
-      '--single-points',
-      'true',
-      '--out',
-      svg,
-    ]);
-    const exported = readFileSync(svg, 'utf8');
-    expect(exported).toContain('▲止まると全体停止：注文の入口、注文データ');
-    expect(exported).not.toContain('△止まると一部停止');
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
+test('リサイズの直後とフォントの読み込みの後も、印の注記は画面上で 14px 以上', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/agreement.html`);
+  await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+  await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
+  for (const [width, height] of [
+    [900, 700],
+    [375, 812],
+    [600, 500],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    // リサイズの次の描画の直後に測る。
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+    for (const size of await renderedNoteSizes(page))
+      expect(size, `${width}x${height}`).toBeGreaterThanOrEqual(14);
   }
+  // 図の枠だけが変わる場合（周りの欄の高さの変化など）も測り直す。
+  await page
+    .locator('svg')
+    .first()
+    .evaluate((svg) => {
+      (svg as SVGSVGElement).style.width = '60%';
+    });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+  for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
+  await page.evaluate(() => document.fonts.ready);
+  for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
 });
+
+for (const { input, note, stop } of [
+  {
+    input: 'tests/fixtures/agreement-merge.infra',
+    note: '▲止まると全体停止：注文の入口、注文データ',
+    stop: 'database',
+  },
+  {
+    // 戻り線（注文データ→注文の入口）がある形。
+    input: 'tests/fixtures/agreement-merge-return.infra',
+    note: '▲止まると全体停止：注文データ、注文書',
+    stop: 'files',
+  },
+])
+  test(`近道と長い経路が 1 つの終点へ合流する図では、終点が止まると全体停止（画面・CLI・書き出し）：${input}`, async ({
+    page,
+  }) => {
+    const folder = mkdtempSync(join(tmpdir(), 'omnodi-merge-'));
+    const run = (args: string[]) =>
+      execFileSync(process.execPath, ['dist/cli.js', ...args], { encoding: 'utf8' });
+    try {
+      // CLI：唯一の終点と入口だけが全体停止で、長い経路の途中は印を付けない。
+      let inspected = '';
+      try {
+        run(['inspect', input]);
+      } catch (error) {
+        inspected = String((error as { stdout: string }).stdout);
+      }
+      expect(inspected).toContain(note);
+      expect(inspected).not.toContain('△');
+      // 画面
+      const html = join(folder, 'merge.html');
+      run([
+        'html',
+        input,
+        '--style',
+        'agreement',
+        '--perspective',
+        'network',
+        '--single-points',
+        'true',
+        '--out',
+        html,
+      ]);
+      await page.goto(pathToFileURL(html).href);
+      await expect(page.locator('.node.single-point.stop')).toHaveCount(2);
+      await expect(page.locator(`.node[data-component="${stop}"]`)).toHaveClass(/stop/);
+      await expect(page.locator('.node.single-point.partial')).toHaveCount(0);
+      // 書き出し
+      const svg = join(folder, 'merge.svg');
+      run([
+        'svg',
+        input,
+        '--style',
+        'agreement',
+        '--perspective',
+        'network',
+        '--single-points',
+        'true',
+        '--out',
+        svg,
+      ]);
+      const exported = readFileSync(svg, 'utf8');
+      expect(exported).toContain(note);
+      expect(exported).not.toContain('△止まると一部停止');
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
 
 for (const [width, height] of [
   [1280, 720],

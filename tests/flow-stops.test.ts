@@ -72,7 +72,7 @@ test('別の経路が残る部品は一部停止、並列の部品は印を付�
   assert.equal(impacts.has('y'), false);
 });
 
-test('応答や最初への戻りの線は経路の終点を消さない', () => {
+test('行き止まりのない往復だけの流れは、入口へ戻ることを終点にする', () => {
   const g = graph(
     ['u'],
     [
@@ -85,7 +85,8 @@ test('応答や最初への戻りの線は経路の終点を消さない', () =>
   const { impacts, paths } = flowStopImpacts(g, ['api', 'db']);
   assert.equal(paths, 1);
   assert.equal(impacts.get('api'), 'stop');
-  assert.equal(impacts.get('db'), 'stop');
+  // u→api→u の経路が db を通らずに入口へ戻るので、線だけでは db を止まる部品とみなさない。
+  assert.equal(impacts.has('db'), false);
 });
 
 test('止めた部品の線を通れなくし、残る経路だけを数える', () => {
@@ -373,4 +374,106 @@ test('近道と長い経路が 1 つの終点へ合流しても、長い経路�
     parseDSL(readFileSync('tests/fixtures/agreement-merge.infra', 'utf8')).diagram!.agreement!,
   );
   assert.equal(merged.results[0].note, '▲止まると全体停止：注文の入口、注文データ');
+});
+
+test('戻り線のある近道と長い経路の合流でも、唯一の終点が止まると全体停止', () => {
+  const g = graph(
+    ['u'],
+    [
+      ['u', 'a'],
+      ['a', 'b'],
+      ['b', 'c'],
+      ['c', 'z'],
+      ['u', 'c'],
+      ['c', 'a'],
+    ],
+  );
+  const { impacts, paths } = flowStopImpacts(g, ['a', 'b', 'c', 'z']);
+  assert.equal(paths, 1);
+  assert.deepEqual([...impacts].sort(), [
+    ['c', 'stop'],
+    ['z', 'stop'],
+  ]);
+  assert.equal(flowFailure(g, new Set(['z'])).outcome, 'stop');
+  assert.equal(flowFailure(g, new Set(['a'])).outcome, 'ok');
+  const report = inspectAgreement(
+    parseDSL(readFileSync('tests/fixtures/agreement-merge-return.infra', 'utf8')).diagram!
+      .agreement!,
+  );
+  assert.equal(report.results[0].note, '▲止まると全体停止：注文データ、注文書');
+  const cli = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', 'src/cli.ts', 'inspect', 'tests/fixtures/agreement-merge-return.infra'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(cli.status, 2, cli.stderr);
+  assert.match(cli.stdout, /▲止まると全体停止：注文データ、注文書/);
+  assert.doesNotMatch(cli.stdout, /△/);
+});
+
+/**
+ * docs/2d-inspection.md の定義をそのまま書いた総当たりの判定。
+ * 自分へ戻る線を除き、入口から始まる単純な道をすべて列挙して、止めた部品を通らずに元の終点へ届くかを見る。
+ */
+function bruteForce(g: FlowGraph, nodes: string[]) {
+  const lines = g.lines.filter((l) => l.source !== l.target);
+  const walk = (starts: string[], removed?: string) => {
+    const hit = new Set<string>();
+    const go = (at: string, visited: Set<string>) => {
+      for (const l of lines) {
+        if (l.source !== at || l.target === removed) continue;
+        hit.add(l.target);
+        if (!visited.has(l.target)) go(l.target, new Set([...visited, l.target]));
+      }
+    };
+    for (const e of starts) if (e !== removed) go(e, new Set([e]));
+    return hit;
+  };
+  const all = walk(g.entries);
+  const sinks = nodes.filter(
+    (n) => all.has(n) && !g.entries.includes(n) && !lines.some((l) => l.source === n),
+  );
+  const returns = g.entries.filter((e) => {
+    const hit = walk([e]);
+    return hit.has(e) && !sinks.some((s) => hit.has(s));
+  });
+  const ends = [...sinks, ...returns];
+  const impacts = new Map<string, string>();
+  if (ends.length)
+    for (const n of nodes) {
+      if (g.entries.includes(n)) continue;
+      const reached = walk(g.entries, n);
+      const lost = ends.filter((t) => !reached.has(t)).length;
+      if (lost === ends.length) impacts.set(n, 'stop');
+      else if (lost) impacts.set(n, 'partial');
+    }
+  return { paths: ends.length, impacts };
+}
+
+test('小さな図をたくさん作り、総当たりの判定と結果が一致する', () => {
+  let seed = 20261222;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let round = 0; round < 3000; round++) {
+    const nodes = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].slice(0, 5 + Math.floor(random() * 2));
+    const pairs: [string, string][] = [];
+    for (const a of nodes)
+      for (const b of nodes) if (random() < (a === b ? 0.1 : 0.3)) pairs.push([a, b]);
+    const entries = nodes.filter((_, i) => i === 0 || random() < 0.15);
+    const g = graph(entries, pairs);
+    const expected = bruteForce(g, nodes);
+    const actual = flowStopImpacts(g, nodes);
+    const label = JSON.stringify({ entries, pairs });
+    assert.equal(actual.paths, expected.paths, label);
+    assert.deepEqual([...actual.impacts].sort(), [...expected.impacts].sort(), label);
+    // 止めた部品が 1 つのときの筋書きの結果も、同じ定義に従う。
+    for (const n of nodes.filter((n) => !entries.includes(n))) {
+      const outcome = flowFailure(g, new Set([n])).outcome;
+      const impact = expected.impacts.get(n);
+      assert.equal(
+        outcome,
+        expected.paths ? (impact === 'stop' ? 'stop' : impact ? 'degraded' : 'ok') : undefined,
+        label,
+      );
+    }
+  }
 });
