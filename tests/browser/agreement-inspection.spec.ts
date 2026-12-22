@@ -440,30 +440,33 @@ test('処理の一覧は上下キーで一時表示し、確定と区別してTa
   expect(await page.evaluate(() => scrollY)).toBe(enteredScroll);
 });
 
-test('一区画の12部品は必要時だけ折り返し、12文字名と線と番号を読める', async ({ page }) => {
-  test.setTimeout(60000);
-  const names = [
-    '注文受付決済依頼処理基盤',
-    '商品在庫引当処理管理基盤',
-    '顧客情報照会処理管理基盤',
-    '請求金額計算処理管理基盤',
-    '注文情報保存処理管理基盤',
-    '支払結果確認処理管理基盤',
-    '発送通知配信処理管理基盤',
-    '返金要求受付処理管理基盤',
-    '購入履歴参照処理管理基盤',
-    '配送状況照会処理管理基盤',
-    '割引条件確認処理管理基盤',
-    '会員登録受付処理管理基盤',
-  ];
-  for (const name of names) expect([...name]).toHaveLength(12);
-  await page.setViewportSize({ width: 1280, height: 720 });
-  for (const [longCount, returning] of [
-    [0, false],
-    [2, false],
-    [2, true],
-    [12, true],
-  ] as const) {
+for (const [longCount, returning] of [
+  [0, false],
+  [2, false],
+  [2, true],
+  [12, true],
+] as const)
+  test(`一区画の12部品は必要時だけ折り返し、12文字名と線と番号を読める（長名${longCount}・${returning ? '戻り' : '直列'}）`, async ({
+    page,
+  }) => {
+    test.setTimeout(60000);
+    const names = [
+      '注文受付決済依頼処理基盤',
+      '商品在庫引当処理管理基盤',
+      '顧客情報照会処理管理基盤',
+      '請求金額計算処理管理基盤',
+      '注文情報保存処理管理基盤',
+      '支払結果確認処理管理基盤',
+      '発送通知配信処理管理基盤',
+      '返金要求受付処理管理基盤',
+      '購入履歴参照処理管理基盤',
+      '配送状況照会処理管理基盤',
+      '割引条件確認処理管理基盤',
+      '会員登録受付処理管理基盤',
+    ];
+    for (const name of names) expect([...name]).toHaveLength(12);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     const components: Agreement['components'] = names.map((name, i) => ({
       id: `z${i}`,
       label: i < longCount ? name : `部品${i + 1}`,
@@ -576,8 +579,7 @@ test('一区画の12部品は必要時だけ折り返し、12文字名と線と�
         await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
       }
     }
-  }
-});
+  });
 
 test('フォーカスが一覧を離れてもマウスが残る間は再生を止める', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
