@@ -1006,7 +1006,7 @@ test('区画内で三部品が続いても途中の送り手と受け手の枠�
   assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
-test('見出しの短縮は二行以内で仮と未定を残し、長さで配置を変えない', () => {
+test('既存の短縮表示を保ち、配置では長い見出しの全文と状態を残す', () => {
   for (const state of [
     { tentative: true, undecided: false, suffix: '（仮）' },
     { tentative: false, undecided: true, suffix: '未定' },
@@ -1029,14 +1029,19 @@ test('見出しの短縮は二行以内で仮と未定を残し、長さで配�
       .forEach((f) => (f.value = String(f.value) + '長'.repeat(120))),
   );
   const after = layoutAgreement(data, data.flows[0].chapters[0], 'network');
-  assert.equal(after.height, before.height);
   assert.deepEqual(
-    after.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize })),
-    before.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize })),
+    after.nodes.map((n) => n.component.id),
+    before.nodes.map((n) => n.component.id),
   );
+  assert.ok(after.nodes.every((n) => n.fontSize >= 14));
+  for (const group of after.groups) {
+    assert.equal(agreementHeading(group).text, group.label);
+    assert.equal(agreementHeading(group).shortened, false);
+  }
+  assert.deepEqual(agreementSpacingViolations(after), []);
 });
 
-test('12区画の見出しを120文字にしても部品の座標と文字サイズが変わらない', () => {
+test('12区画の120文字の見出しは高さを広げ、文字サイズと間隔を保つ', () => {
   const data: Agreement = {
     components: Array.from({ length: 12 }, (_, i) => ({
       id: `z${i}`,
@@ -1076,10 +1081,16 @@ test('12区画の見出しを120文字にしても部品の座標と文字サイ
     (n, i) => (n.facts[0].value = '長'.repeat(118) + String(i).padStart(2, '０')),
   );
   const after = layoutAgreement(data, c, 'network');
-  assert.equal(after.height, before.height);
+  assert.ok(after.height > before.height);
   const geometry = (map: typeof before) =>
-    map.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize }));
+    map.nodes.map(({ x, width, height, fontSize }) => ({ x, width, height, fontSize }));
   assert.deepEqual(geometry(after), geometry(before));
+  assert.ok(
+    after.groups.every(
+      (g) => agreementHeading(g).text === g.label && !agreementHeading(g).shortened,
+    ),
+  );
+  assert.deepEqual(agreementSpacingViolations(after), []);
 });
 
 test('狭い画面の内部から外部への停止線は枠の外側を通り上端境界へ向かう', () => {

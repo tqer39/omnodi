@@ -3,6 +3,7 @@ import {
   agreementLineKey,
   agreementReachableBadgeWidth,
   agreementSpacingViolations,
+  agreementHeading,
   tentative,
 } from './agreement-view.js';
 
@@ -34,6 +35,10 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
   for (const [, b] of entries)
     for (const id of [b.source, b.target]) degree.set(id, (degree.get(id) ?? 0) + 1);
   const fanHeight = 48 + Math.max(1, ...degree.values()) * 24;
+  const headingTop = Math.max(
+    144,
+    ...grouping.map((g) => 72 + agreementHeading(g).lines.length * 19),
+  );
   let left = 48;
   for (const g of grouping) {
     const members = base.nodes.filter((n) => !base.groups.length || n.group === g.id);
@@ -55,7 +60,7 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
       nodes.push({
         ...n,
         x: contentX + (i % columns) * cellWidth,
-        y: 144 + Math.floor(i / columns) * rowHeight,
+        y: headingTop + Math.floor(i / columns) * rowHeight,
         badgeSide: 'top',
       }),
     );
@@ -80,9 +85,12 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
     left += width + 48;
   }
   const bottom = Math.max(204, ...nodes.map((n) => n.y + n.height)) + fanHeight;
-  const trackStart = bottom + 180;
+  // 区画を横切る共通通路は全ての枠より下へ出し、区画内には関係する縦線だけを残す。
+  const separated = groups.length > 1;
+  const frameBottom = bottom + 180 + entries.length * 48;
+  const trackStart = separated ? frameBottom + 180 : bottom + 180;
   const height = trackStart + entries.length * 48 + 72;
-  groups.forEach((g) => (g.height = height - 48));
+  groups.forEach((g) => (g.height = separated ? frameBottom - g.y : height - 48));
   const width = left + 48,
     routes = new Map<string, AgreementLine>();
   const contacts = new Map<string, number>();
@@ -126,17 +134,17 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
                 ? group!.x + group!.width
                 : group!.x
               : rail.source + 36,
-            y,
+            y: boundary ? bottom + 144 + i * 48 : y,
           }
         : z.end;
     const points =
       step.intent === 'block'
-        ? [a.end, a.out, { x: rail.source, y }, end]
+        ? [a.end, a.out, { x: rail.source, y: end.y }, end]
         : [a.end, a.out, { x: rail.source, y }, { x: rail.target, y }, z.out, z.end];
     const reserved = agreementReachableBadgeWidth(base.steps, b.indexes) + 4;
-    const badgeX = rail.source + reserved / 2 + 24,
-      labelY = bottom + 60;
     const status = b.indexes.some((j) => tentative(base.steps[j].facts));
+    const badgeX = rail.source + (status ? reserved / 2 + 24 : 0),
+      labelY = bottom + 60;
     routes.set(key, {
       points,
       d: points.map((p, j) => `${j ? 'L' : 'M'} ${p.x} ${p.y}`).join(' '),
@@ -148,10 +156,14 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
         width: reserved,
         height: status ? 58 : 26,
       },
-      leader: [
-        { x: rail.source, y: labelY },
-        { x: badgeX, y: labelY },
-      ],
+      ...(status
+        ? {
+            leader: [
+              { x: rail.source, y: labelY },
+              { x: badgeX, y: labelY },
+            ],
+          }
+        : {}),
       endX: end.x,
       endY: end.y,
       boundary,

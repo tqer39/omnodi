@@ -959,7 +959,7 @@ test('12 個の普通の日本語名を二行以内で読み、線と番号を�
   }
 });
 
-test('12 区画の全見出しが120文字でも二行に短縮し、全文と部品名14pxを保つ', async ({ page }) => {
+test('12 区画の120文字の見出しを全文で読み、部品名14pxと間隔を保つ', async ({ page }) => {
   const components: Agreement['components'] = Array.from({ length: 12 }, (_, i) => ({
     id: `z${i}`,
     label: `部品${i + 1}`,
@@ -1020,11 +1020,11 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
   for (const detail of ['やさしく', 'くわしく']) {
     await page.getByRole('button', { name: detail, exact: true }).click();
     await expect(page.locator('.node-label:visible')).toHaveCount(12);
-    await expect(page.locator('.heading-details li')).toHaveCount(12);
+    await expect(page.locator('.heading-details li')).toHaveCount(0);
     const headings = page.locator('.region-label');
     await expect(headings).toHaveCount(12);
     for (let i = 0; i < 12; i++) {
-      expect(await headings.nth(i).locator('tspan').count()).toBeLessThanOrEqual(2);
+      expect(await headings.nth(i).locator('tspan').count()).toBeGreaterThan(2);
       const bounds = await headings.nth(i).evaluate((n) => {
         const heading = (n as SVGGraphicsElement).getBBox();
         const regions = [
@@ -1046,11 +1046,11 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
       });
       expect(bounds.right).toBeLessThanOrEqual(bounds.regionRight);
       expect(bounds.bottom).toBeLessThanOrEqual(bounds.regionBottom);
-      expect(await headings.nth(i).textContent()).toContain('…');
+      expect(await headings.nth(i).textContent()).not.toContain('…');
       if (i % 2) expect(await headings.nth(i).textContent()).toContain('（仮）');
       const full = String(components[i].facts[0].value);
       await expect(page.locator('#map-description')).toContainText(full);
-      await expect(page.locator('.heading-details li').nth(i)).toContainText(full);
+      await expect(headings.nth(i)).toContainText(full);
     }
     await expectAgreementGeometry(page);
     for (const bounds of await page.locator('.node rect,.region rect').evaluateAll((nodes) =>

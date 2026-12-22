@@ -243,7 +243,23 @@ marker path {
 .edge.blocked.active .badge-leader {
   stroke: var(--muted);
   stroke-width: 1;
-  stroke-dasharray: 2 3;
+  stroke-dasharray: none;
+}
+.badge-anchor {
+  fill: var(--muted);
+  stroke: none;
+}
+.edge.active .badge-leader {
+  stroke: var(--accent);
+}
+.edge.active .badge-anchor {
+  fill: var(--accent);
+}
+.edge.blocked.active .badge-leader {
+  stroke: var(--danger);
+}
+.edge.blocked.active .badge-anchor {
+  fill: var(--danger);
 }
 .edge .provisional {
   text-anchor: middle;

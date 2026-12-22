@@ -238,16 +238,33 @@ export interface AgreementGroup {
   undecided: boolean;
   headingInset?: number;
   headingWidth?: number;
+  fullHeading?: boolean;
 }
 /** 状態の印を末尾に残し、見出しだけを二行以内に短縮する。 */
 export function agreementHeading(
   group: Pick<
     AgreementGroup,
-    'label' | 'width' | 'tentative' | 'undecided' | 'headingInset' | 'headingWidth'
+    'label' | 'width' | 'tentative' | 'undecided' | 'headingInset' | 'headingWidth' | 'fullHeading'
   >,
 ) {
   const columns = agreementHeadingColumns(group.headingWidth ?? group.width, group.headingInset);
   const original = agreementTextLines(group.label, columns);
+  if (group.fullHeading) {
+    const lines: string[] = [];
+    let line = '';
+    for (const { segment } of words.segment(group.label)) {
+      if (agreementTextWidth(line + segment) <= columns) {
+        line += segment;
+        continue;
+      }
+      if (line) lines.push(line);
+      const pieces = agreementTextLines(segment, columns);
+      lines.push(...pieces.slice(0, -1));
+      line = pieces.at(-1) ?? '';
+    }
+    if (line) lines.push(line);
+    return { text: group.label, lines, shortened: false };
+  }
   if (original.length <= 2) return { text: group.label, lines: original, shortened: false };
   const suffix = `${group.undecided ? '未定' : ''}${group.tentative ? '（仮）' : ''}`;
   const body = [
@@ -397,7 +414,16 @@ export function layoutAgreement(
       agreementTextLines(n.component.label, (n.width - 16) / n.fontSize).length > 1,
   );
   try {
-    if (!narrowName && !agreementSpacingViolations(map).length) {
+    if (
+      !narrowName &&
+      !map.groups.some((g) => agreementHeading(g).shortened) &&
+      !agreementSpacingViolations(map).length &&
+      (!['network', 'security'].includes(perspective) ||
+        map.steps.every((s, i) => {
+          const points = routeAgreement(map, s, i).points;
+          return points.slice(1).every((p, j) => p.x === points[j].x || p.y === points[j].y);
+        }))
+    ) {
       if (!map.groups.length) {
         const lines = [
           ...new Map(
@@ -1475,6 +1501,43 @@ export function routeAgreement(
   return routes.get(agreementLineKey(step))!;
 }
 
+/** 関係する区画の出入口は横切れるが、枠に沿う線と無関係な区画への侵入は避ける。 */
+export function agreementGroupSegmentAllowed(
+  groups: AgreementGroup[],
+  sourceGroup: string,
+  targetGroup: string | undefined,
+  a: AgreementPoint,
+  b: AgreementPoint,
+  allowApproach = false,
+): boolean {
+  const gap = agreementClearance + 4;
+  for (const g of groups) {
+    if (!agreementSegmentIntersects(a, b, g, gap)) continue;
+    if (g.id !== sourceGroup && g.id !== targetGroup) return false;
+    const edges = [
+      { x: g.x, y: g.y, width: 0, height: g.height },
+      { x: g.x + g.width, y: g.y, width: 0, height: g.height },
+      { x: g.x, y: g.y, width: g.width, height: 0 },
+      { x: g.x, y: g.y + g.height, width: g.width, height: 0 },
+    ];
+    for (const edge of edges) {
+      if (!agreementSegmentIntersects(a, b, edge, gap)) continue;
+      const vertical = edge.width === 0;
+      // 探索中の短い格子辺は出入口へ接近できる。完成後は連結済みの線分で横断を検査する。
+      if (allowApproach && (vertical ? a.y === b.y : a.x === b.x)) continue;
+      const before = vertical ? a.x - edge.x : a.y - edge.y;
+      const after = vertical ? b.x - edge.x : b.y - edge.y;
+      if (Math.abs(before - after) < 1e-6 || before * after > 0) return false;
+      const t = before / (before - after);
+      const cross = vertical ? a.y + (b.y - a.y) * t : a.x + (b.x - a.x) * t;
+      const start = vertical ? edge.y : edge.x;
+      const extent = vertical ? edge.height : edge.width;
+      if (cross < start || cross > start + extent) return false;
+    }
+  }
+  return true;
+}
+
 /** 固定経路の空きを検査する。端点に接続する区間と、自分の線上の札は除く。 */
 export function agreementSpacingViolations(map: AgreementMap): string[] {
   const steps = [...new Map(map.steps.map((s) => [agreementLineKey(s), s])).values()];
@@ -1595,6 +1658,18 @@ export function agreementSpacingViolations(map: AgreementMap): string[] {
       const distance = Math.abs(dx * (t.a.y - s.a.y) - dy * (t.a.x - s.a.x)) / length;
       if (overlap > 1e-6 && distance < agreementLanePitch - 1e-6) errors.push('平行線の間隔');
     }
+    const source = map.nodes.find((n) => n.component.id === steps[s.owner].source)!;
+    const target = map.nodes.find((n) => n.component.id === steps[s.owner].target)!;
+    if (
+      !agreementGroupSegmentAllowed(
+        map.groups,
+        source.group,
+        steps[s.owner].intent === 'block' ? undefined : target.group,
+        s.a,
+        s.b,
+      )
+    )
+      errors.push('線と区画枠の間隔');
     for (const node of map.nodes) {
       if (
         (s.i === 0 && steps[s.owner].source === node.component.id) ||
@@ -1636,6 +1711,15 @@ export function agreementSpacingViolations(map: AgreementMap): string[] {
         errors.push('札どうしの間隔');
     for (const node of map.nodes)
       if (boxesIntersect(line.badge, node, agreementClearance)) errors.push('札と部品の間隔');
+    for (const group of map.groups)
+      for (const edge of [
+        { x: group.x, y: group.y, width: group.width, height: 0 },
+        { x: group.x, y: group.y + group.height, width: group.width, height: 0 },
+        { x: group.x, y: group.y, width: 0, height: group.height },
+        { x: group.x + group.width, y: group.y, width: 0, height: group.height },
+      ])
+        if (boxesIntersect(line.badge, edge, agreementClearance + 4))
+          errors.push('札と区画枠の間隔');
   }
   return errors;
 }
