@@ -62,6 +62,11 @@ const svgText = (
         `<tspan x="${x}" dy="${i ? (fontSize ? fontSize + 5 : 19) : 0}">${escape(line)}</tspan>`,
     )
     .join('')}</text>`;
+/**
+ * 印の注記の枠と、部品・線・番号札・ほかの注記の枠との座標の空き。
+ * 見た目の空き 16px に、注記の枠線（0.5）と、相手のいちばん太い線（止める印 5、印付きの部品の枠 3.5）の半分ずつを足す。
+ */
+const pointNoteGap = 16 + 0.5 / 2 + 5 / 2;
 export interface AgreementViewState {
   chapterIndex: number;
   perspective: AgreementPerspective;
@@ -667,11 +672,11 @@ export function mountAgreement(
         // 手順の ID と重ならないよう、ID に使えない空白で区切り、種類は point で示す。
         id: `point ${n.component.id}`,
         point: n.component.id,
-        // 線・部品・番号札・ほかの注記と 16px 以上あける。
-        gap: 16,
+        // 描かれた枠線・線の外側の縁どうしで 16px 以上あける。
+        gap: pointNoteGap,
         text: pointText(n.component.id, false),
         provisional: false,
-        anchor: { x: n.x + n.width / 2, y: n.y - 16 - (font + 12) / 2 },
+        anchor: { x: n.x + n.width / 2, y: n.y - pointNoteGap - (font + 12) / 2 },
       });
     }
     const currentGroups = new Set(
@@ -713,8 +718,8 @@ export function mountAgreement(
       return (
         a.x + a.width < n.x ||
         a.x > n.x + n.width ||
-        a.y - (n.y + n.height) > 16 ||
-        n.y - (a.y + a.height) > 16
+        a.y - (n.y + n.height) > pointNoteGap ||
+        n.y - (a.y + a.height) > pointNoteGap
       );
     };
     const distant = new Set([

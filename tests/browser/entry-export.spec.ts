@@ -104,7 +104,8 @@ test('開発用入口から既存画面・AWSへ入り、今の構成探索を�
     await page.goto(base);
     await page.getByRole('button', { name: choice, exact: true }).click();
     await expect(page).toHaveURL(/viewer\.html$/);
-    await expect(page.locator('.react-flow')).toBeVisible();
+    // 既存画面は読み込みが重く、CI の並列実行の負荷では最初の描画が既定の 5 秒を超えることがある。
+    await expect(page.locator('.react-flow')).toBeVisible({ timeout: 15_000 });
   }
   await page.goto(base);
   await page.getByRole('button', { name: 'AWS 構成図を作る', exact: true }).click();

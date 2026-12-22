@@ -38,64 +38,74 @@ const renderedNoteSizes = (page: import('@playwright/test').Page) =>
     }),
   );
 
-/** 印の注記の枠と、部品・番号札・ほかの注記・線との、図の座標での最小の空き。 */
-const pointNoteGaps = (page: import('@playwright/test').Page) =>
-  page.locator('.canvas svg').evaluate((svg) => {
-    type Box = { x: number; y: number; width: number; height: number };
-    const rect = (e: Element): Box =>
-      e.tagName === 'rect'
-        ? (Object.fromEntries(
-            ['x', 'y', 'width', 'height'].map((k) => [k, Number(e.getAttribute(k))]),
-          ) as Box)
-        : (e as SVGGraphicsElement).getBBox();
-    const gap = (a: Box, b: Box) =>
-      Math.max(
-        b.x - (a.x + a.width),
-        a.x - (b.x + b.width),
-        b.y - (a.y + a.height),
-        a.y - (b.y + b.height),
-      );
-    const shown = (e: Element) => getComputedStyle(e).visibility !== 'hidden';
-    const notes = [...svg.querySelectorAll('.diagram-annotation[data-point] > rect')];
-    const others = [
-      ...svg.querySelectorAll(
-        '.node > rect:first-of-type, .step-badge, .diagram-annotation > rect',
-      ),
-    ].filter((e) => shown(e));
-    const segments = [...svg.querySelectorAll<SVGPathElement>('.edge > path:first-of-type')]
-      .filter(shown)
-      .flatMap((path) => {
-        const v = path
-          .getAttribute('d')!
-          .match(/-?\d+(?:\.\d+)?/g)!
-          .map(Number);
-        const pts: { x: number; y: number }[] = [];
-        for (let i = 0; i < v.length; i += 2) pts.push({ x: v[i], y: v[i + 1] });
-        return pts.slice(1).map((b, i) => ({ a: pts[i], b }));
+/**
+ * 印の注記の枠と、部品・番号札・ほかの注記・線との、図の座標での最小の空き。
+ * main の間隔の検査と同じく、描かれた枠線・線の太さの半分ずつを引き、外側の縁どうしで測る。
+ */
+const pointNoteGaps = (page: import('@playwright/test').Page, selector = '.canvas svg') =>
+  page
+    .locator(selector)
+    .first()
+    .evaluate((svg) => {
+      type Box = { x: number; y: number; width: number; height: number };
+      const rect = (e: Element): Box =>
+        e.tagName === 'rect'
+          ? (Object.fromEntries(
+              ['x', 'y', 'width', 'height'].map((k) => [k, Number(e.getAttribute(k))]),
+            ) as Box)
+          : (e as SVGGraphicsElement).getBBox();
+      const half = (e: Element) => {
+        const style = getComputedStyle(e);
+        return style.stroke === 'none' ? 0 : (parseFloat(style.strokeWidth) || 0) / 2;
+      };
+      const gap = (a: Box, b: Box) =>
+        Math.max(
+          b.x - (a.x + a.width),
+          a.x - (b.x + b.width),
+          b.y - (a.y + a.height),
+          a.y - (b.y + b.height),
+        );
+      const shown = (e: Element) => getComputedStyle(e).visibility !== 'hidden';
+      const notes = [...svg.querySelectorAll('.diagram-annotation[data-point] > rect')];
+      const others = [
+        ...svg.querySelectorAll(
+          '.node > rect:first-of-type, .step-badge, .diagram-annotation > rect',
+        ),
+      ].filter((e) => shown(e));
+      const segments = [...svg.querySelectorAll<SVGPathElement>('.edge > path:first-of-type')]
+        .filter(shown)
+        .flatMap((path) => {
+          const v = path
+            .getAttribute('d')!
+            .match(/-?\d+(?:\.\d+)?/g)!
+            .map(Number);
+          const pts: { x: number; y: number }[] = [];
+          for (let i = 0; i < v.length; i += 2) pts.push({ x: v[i], y: v[i + 1] });
+          return pts.slice(1).map((b, i) => ({ a: pts[i], b, margin: half(path) }));
+        });
+      const segmentGap = (
+        s: { a: { x: number; y: number }; b: { x: number; y: number } },
+        r: Box,
+      ) => {
+        // 線を細かく区切った点と枠との距離の最小。
+        let min = Infinity;
+        for (let t = 0; t <= 1; t += 0.02) {
+          const x = s.a.x + (s.b.x - s.a.x) * t,
+            y = s.a.y + (s.b.y - s.a.y) * t;
+          const dx = Math.max(r.x - x, 0, x - (r.x + r.width)),
+            dy = Math.max(r.y - y, 0, y - (r.y + r.height));
+          min = Math.min(min, Math.hypot(dx, dy));
+        }
+        return min;
+      };
+      return notes.map((note) => {
+        const box = rect(note);
+        return Math.min(
+          ...others.filter((o) => o !== note).map((o) => gap(box, rect(o)) - half(note) - half(o)),
+          ...segments.map((s) => segmentGap(s, box) - half(note) - s.margin),
+        );
       });
-    const segmentGap = (
-      s: { a: { x: number; y: number }; b: { x: number; y: number } },
-      r: Box,
-    ) => {
-      // 線を細かく区切った点と枠との距離の最小。
-      let min = Infinity;
-      for (let t = 0; t <= 1; t += 0.02) {
-        const x = s.a.x + (s.b.x - s.a.x) * t,
-          y = s.a.y + (s.b.y - s.a.y) * t;
-        const dx = Math.max(r.x - x, 0, x - (r.x + r.width)),
-          dy = Math.max(r.y - y, 0, y - (r.y + r.height));
-        min = Math.min(min, Math.hypot(dx, dy));
-      }
-      return min;
-    };
-    return notes.map((note) => {
-      const box = rect(note);
-      return Math.min(
-        ...others.filter((o) => o !== note).map((o) => gap(box, rect(o))),
-        ...segments.map((s) => segmentGap(s, box)),
-      );
     });
-  });
 
 for (const [width, height] of [
   [1280, 720],
@@ -303,6 +313,10 @@ for (const { input, note, stop, count, label } of [
       ]);
       const exported = readFileSync(svg, 'utf8');
       expect(exported).toContain(note);
+      // 書き出した SVG でも、描かれた縁どうしで 16px 以上あいている。
+      await page.goto(pathToFileURL(svg).href);
+      for (const gap of await pointNoteGaps(page, 'svg'))
+        expect(gap).toBeGreaterThanOrEqual(16 - 1e-6);
       expect(exported).not.toContain('△止まると一部停止');
     } finally {
       rmSync(folder, { recursive: true, force: true });
