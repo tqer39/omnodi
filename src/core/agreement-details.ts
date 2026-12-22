@@ -28,6 +28,8 @@ export interface AgreementAnnotationRequest {
   maxLines?: number;
   /** 図の座標での文字の大きさ。縮小表示でも画面上の大きさを保つときだけ指定する。 */
   fontSize?: number;
+  /** 止まる部品の印の注記なら、その部品の ID。手順の ID とは別に種類を示す。 */
+  point?: string;
 }
 export interface AgreementAnnotation extends AgreementBox {
   id: string;
@@ -35,6 +37,7 @@ export interface AgreementAnnotation extends AgreementBox {
   lines: string[];
   provisional: boolean;
   fontSize?: number;
+  point?: string;
 }
 const overlaps = (a: AgreementBox, b: AgreementBox) =>
   a.x < b.x + b.width + 4 &&
@@ -144,6 +147,7 @@ export function agreementAnnotations(
         provisional: request.provisional,
         lines,
         ...(request.fontSize ? { fontSize: request.fontSize } : {}),
+        ...(request.point === undefined ? {} : { point: request.point }),
       };
       result.push(label);
       boxes.push(label);

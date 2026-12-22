@@ -622,14 +622,17 @@ export function mountAgreement(
         ? Math.min(shown.width / layout.width, shown.height / layout.height)
         : 1;
     pointFont = 0;
-    const font = Math.max(14, Math.ceil(14 / Math.min(1, scale)), pointFontFloor);
+    // 自由な拡大縮小（camera.scale）で縮めたときも、画面上で 14px を割らないようにする。
+    const font = Math.max(14, Math.ceil(14 / Math.min(1, scale * camera.scale)), pointFontFloor);
     for (const n of layout.nodes) {
       const impact = points?.marks.get(n.component.id);
       if (!impact || (build && !visible(n.component.id))) continue;
       pointFont = font;
       requests.push({
         fontSize: font,
-        id: `point:${n.component.id}`,
+        // 手順の ID と重ならないよう、ID に使えない空白で区切り、種類は point で示す。
+        id: `point ${n.component.id}`,
+        point: n.component.id,
         text: pointText(n.component.id, false),
         provisional: false,
         anchor: { x: n.x + n.width / 2, y: n.y - 14 },
@@ -640,8 +643,8 @@ export function mountAgreement(
         .filter((n) => step && (n.component.id === step.source || n.component.id === step.target))
         .map((n) => n.group),
     );
-    const priority = (r: { id: string }) =>
-      r.id.startsWith('point:') ||
+    const priority = (r: { id: string; point?: string }) =>
+      r.point !== undefined ||
       r.id === step?.id ||
       currentGroups.has(r.id) ||
       r.id === `node:${step?.source}` ||
@@ -658,7 +661,7 @@ export function mountAgreement(
           layout,
           requests.filter(
             (r) =>
-              r.id.startsWith('point:') ||
+              r.point !== undefined ||
               r.id === step?.id ||
               currentGroups.has(r.id) ||
               r.id === `node:${step?.source}` ||
@@ -670,7 +673,7 @@ export function mountAgreement(
     };
     let annotations = place();
     const apart = (a: (typeof annotations)[number]) => {
-      const n = layout.nodes.find((n) => `point:${n.component.id}` === a.id)!;
+      const n = layout.nodes.find((n) => n.component.id === a.point)!;
       return (
         a.x + a.width < n.x ||
         a.x > n.x + n.width ||
@@ -678,29 +681,24 @@ export function mountAgreement(
         n.y - (a.y + a.height) > 16
       );
     };
-    const distant = new Set(
-      [
-        ...annotations.filter((a) => a.id.startsWith('point:') && apart(a)).map((a) => a.id),
-        ...requests
-          .filter((r) => r.id.startsWith('point:') && !annotations.some((a) => a.id === r.id))
-          .map((r) => r.id),
-      ].map((id) => id.slice('point:'.length)),
-    );
+    const distant = new Set([
+      ...annotations.filter((a) => a.point !== undefined && apart(a)).map((a) => a.point!),
+      ...requests
+        .filter((r) => r.point !== undefined && !annotations.some((a) => a.id === r.id))
+        .map((r) => r.point!),
+    ]);
     if (distant.size) {
       for (const r of requests)
-        if (r.id.startsWith('point:') && distant.has(r.id.slice('point:'.length)))
-          r.text = pointText(r.id.slice('point:'.length), true);
+        if (r.point !== undefined && distant.has(r.point)) r.text = pointText(r.point, true);
       annotations = place();
     }
-    for (const a of annotations)
-      if (a.id.startsWith('point:')) a.text = pointText(a.id.slice('point:'.length), true);
-    for (const r of requests)
-      if (r.id.startsWith('point:')) r.text = pointText(r.id.slice('point:'.length), true);
+    for (const a of annotations) if (a.point !== undefined) a.text = pointText(a.point, true);
+    for (const r of requests) if (r.point !== undefined) r.text = pointText(r.point, true);
     const overflowDetails = requests.filter((r) => !annotations.some((a) => a.id === r.id));
     content += annotations
       .map(
         (a) =>
-          `<g class="diagram-annotation ${a.provisional ? 'tentative' : ''} ${step && !priority(a) ? 'unrelated' : ''}" data-detail="${escape(a.id)}"><title>${escape(a.text)}</title><rect x="${a.x}" y="${a.y}" width="${a.width}" height="${a.height}" rx="3"/><text class="diagram-detail-label" x="${a.x + 5}" y="${a.y + (a.fontSize ?? 14) + 2}" ${a.fontSize ? `style="font-size:${a.fontSize}px"` : ''}>${a.lines.map((l, i) => `<tspan x="${a.x + 5}" dy="${i ? (a.fontSize ?? 14) + 4 : 0}">${escape(l)}</tspan>`).join('')}</text></g>`,
+          `<g class="diagram-annotation ${a.provisional ? 'tentative' : ''} ${step && !priority(a) ? 'unrelated' : ''}" data-detail="${escape(a.id)}"${a.point === undefined ? '' : ` data-point="${escape(a.point)}"`}><title>${escape(a.text)}</title><rect x="${a.x}" y="${a.y}" width="${a.width}" height="${a.height}" rx="3"/><text class="diagram-detail-label" x="${a.x + 5}" y="${a.y + (a.fontSize ?? 14) + 2}" ${a.fontSize ? `style="font-size:${a.fontSize}px"` : ''}>${a.lines.map((l, i) => `<tspan x="${a.x + 5}" dy="${i ? (a.fontSize ?? 14) + 4 : 0}">${escape(l)}</tspan>`).join('')}</text></g>`,
       )
       .join('');
     const maskBoxes = [
@@ -1184,7 +1182,7 @@ export function mountAgreement(
   /** 今の図の縮小で、印の注記が画面上 14px 以上になる図の座標での大きさ。 */
   function neededPointFont(): number {
     const scale = svg.getScreenCTM()?.a;
-    return scale ? Math.max(14, Math.ceil(14 / Math.min(1, scale))) : 14;
+    return scale ? Math.max(14, Math.ceil(14 / Math.min(1, scale * camera.scale))) : 14;
   }
   function go(delta: number): void {
     resetPreview();
@@ -1487,6 +1485,8 @@ export function mountAgreement(
     svg
       .querySelector('.world')
       ?.setAttribute('transform', `translate(${camera.x} ${camera.y}) scale(${camera.scale})`);
+    // 縮小の割合が変わったら、印の注記の大きさを合わせて描き直す。
+    if (pointFont && neededPointFont() !== pointFont) draw(true);
   };
   canvas.onpointerdown = (event) => {
     if (!free) return;

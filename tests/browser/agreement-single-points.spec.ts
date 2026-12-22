@@ -31,7 +31,7 @@ const boxes = (page: import('@playwright/test').Page) =>
 
 /** 印の注記の文字を、縮小後の画面上の px で返す。 */
 const renderedNoteSizes = (page: import('@playwright/test').Page) =>
-  page.locator('.diagram-annotation[data-detail^="point:"] text').evaluateAll((items) =>
+  page.locator('.diagram-annotation[data-point] text').evaluateAll((items) =>
     items.map((t) => {
       const text = t as SVGTextElement;
       return parseFloat(getComputedStyle(text).fontSize) * text.getScreenCTM()!.a;
@@ -80,6 +80,70 @@ test('リサイズの直後とフォントの読み込みの後も、印の注�
   for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
   await page.evaluate(() => document.fonts.ready);
   for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
+});
+
+test('自由操作で縮小しても、印の注記は画面上で 14px 以上', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/agreement.html`);
+  await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+  await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
+  await page.getByRole('button', { name: '自由に動かす', exact: true }).click();
+  const world = page.locator('svg .world').first();
+  const original = await world.getAttribute('transform');
+  // キーで最小（0.5 倍）まで縮める。
+  await page.locator('.canvas').focus();
+  for (let i = 0; i < 8; i++) await page.keyboard.press('-');
+  await expect(world).toHaveAttribute('transform', /scale\(0\.5\)/);
+  let sizes = await renderedNoteSizes(page);
+  expect(sizes.length).toBeGreaterThan(0);
+  for (const size of sizes) expect(size).toBeGreaterThanOrEqual(14);
+  // ホイールでも縮める。
+  await page.keyboard.press('0');
+  await expect(world).toHaveAttribute('transform', original!);
+  const box = (await page.locator('.canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, 30);
+  await expect(world).not.toHaveAttribute('transform', original!);
+  sizes = await renderedNoteSizes(page);
+  expect(sizes.length).toBeGreaterThan(0);
+  for (const size of sizes) expect(size).toBeGreaterThanOrEqual(14);
+});
+
+test('手順の ID が point: で始まっても、くわしい表示で手順を選んで描ける', async ({ page }) => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-point-step-'));
+  try {
+    const html = join(folder, 'point-step.html');
+    execFileSync(process.execPath, [
+      'dist/cli.js',
+      'html',
+      'tests/fixtures/agreement-point-step.infra',
+      '--style',
+      'agreement',
+      '--perspective',
+      'network',
+      '--single-points',
+      'true',
+      '--out',
+      html,
+    ]);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(pathToFileURL(html).href);
+    await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+    // point:api の手順（2 番目）まで進めて、その手順の注記と印の注記を描く。
+    await page.locator('.canvas').focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('.diagram-annotation[data-detail="point:api"]')).toHaveCount(1);
+    await expect(page.locator('.diagram-annotation[data-detail="point:api"]')).not.toHaveAttribute(
+      'data-point',
+    );
+    await expect(page.locator('.diagram-annotation[data-point]').first()).toBeVisible();
+    await expect(page.locator('.node.single-point.stop')).toHaveCount(2);
+    expect(errors).toEqual([]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 for (const { input, note, stop, count, label } of [
@@ -151,9 +215,7 @@ for (const { input, note, stop, count, label } of [
       await expect(page.locator(`.node[data-component="${stop}"] > title`)).toContainText(
         label.replace('▲ 止まると全体停止', ''),
       );
-      await expect(page.locator(`.diagram-annotation[data-detail="point:${stop}"]`)).toContainText(
-        label,
-      );
+      await expect(page.locator(`.diagram-annotation[data-point="${stop}"]`)).toContainText(label);
       await expect(page.locator('.node.single-point.partial')).toHaveCount(0);
       // 書き出し
       const svg = join(folder, 'merge.svg');
@@ -202,7 +264,7 @@ for (const [width, height] of [
         // 全体停止は二重枠、一部停止は太枠だけにして、色に頼らず区別する。
         await expect(page.locator('.node.single-point.stop .single-point-inner')).toHaveCount(2);
         await expect(page.locator('.node.single-point.partial .single-point-inner')).toHaveCount(0);
-        const notes = page.locator('.diagram-annotation[data-detail^="point:"]');
+        const notes = page.locator('.diagram-annotation[data-point]');
         expect(await notes.count()).toBeGreaterThan(0);
         // 図の縮小を含めた、画面上の実際の文字の大きさで確かめる。
         for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
@@ -219,7 +281,7 @@ for (const [width, height] of [
             expect(box.top).toBeGreaterThanOrEqual(canvas!.y);
           }
           // 部品のすぐ上に置けた注記は部品名をくり返さず、読み上げ用の title には残す。
-          const entry = page.locator('.diagram-annotation[data-detail="point:entry"]');
+          const entry = page.locator('.diagram-annotation[data-point="entry"]');
           await expect(entry.locator('text')).toHaveText('▲ 止まると全体停止');
           await expect(entry.locator('title')).toHaveText('▲ 止まると全体停止：注文の入口');
         } else await page.locator('.canvas').scrollIntoViewIfNeeded();
