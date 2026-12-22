@@ -82,17 +82,29 @@ test('リサイズの直後とフォントの読み込みの後も、印の注�
   for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
 });
 
-for (const { input, note, stop } of [
+for (const { input, note, stop, count, label } of [
   {
     input: 'tests/fixtures/agreement-merge.infra',
     note: '▲止まると全体停止：注文の入口、注文データ',
     stop: 'database',
+    count: 2,
+    label: '▲ 止まると全体停止',
   },
   {
-    // 戻り線（注文データ→注文の入口）がある形。
+    // 戻り線（注文データ→注文の入口）がある形。手順の順では近道の後に終点へ進む手順がない。
     input: 'tests/fixtures/agreement-merge-return.infra',
-    note: '▲止まると全体停止：注文データ、注文書',
+    note: '▲止まると全体停止：注文の入口、注文 API、注文データ、注文書',
     stop: 'files',
+    count: 4,
+    label: '▲ 止まると全体停止',
+  },
+  {
+    // 往復（利用者→API→データ→API→利用者）と別の流れ。流れごとに判定し、どの流れかを添える。
+    input: 'tests/fixtures/agreement-two-flows.infra',
+    note: '▲止まると全体停止（利用者の流れ）：注文 API、注文データ／▲止まると全体停止（本人確認の流れ）：注文書',
+    stop: 'database',
+    count: 3,
+    label: '▲ 止まると全体停止（利用者の流れ）',
   },
 ])
   test(`近道と長い経路が 1 つの終点へ合流する図では、終点が止まると全体停止（画面・CLI・書き出し）：${input}`, async ({
@@ -102,7 +114,7 @@ for (const { input, note, stop } of [
     const run = (args: string[]) =>
       execFileSync(process.execPath, ['dist/cli.js', ...args], { encoding: 'utf8' });
     try {
-      // CLI：唯一の終点と入口だけが全体停止で、長い経路の途中は印を付けない。
+      // CLI：手順の順でたどった判定と、一部停止がないこと。
       let inspected = '';
       try {
         run(['inspect', input]);
@@ -126,8 +138,14 @@ for (const { input, note, stop } of [
         html,
       ]);
       await page.goto(pathToFileURL(html).href);
-      await expect(page.locator('.node.single-point.stop')).toHaveCount(2);
+      await expect(page.locator('.node.single-point.stop')).toHaveCount(count);
       await expect(page.locator(`.node[data-component="${stop}"]`)).toHaveClass(/stop/);
+      await expect(page.locator(`.node[data-component="${stop}"] > title`)).toContainText(
+        label.replace('▲ 止まると全体停止', ''),
+      );
+      await expect(page.locator(`.diagram-annotation[data-detail="point:${stop}"]`)).toContainText(
+        label,
+      );
       await expect(page.locator('.node.single-point.partial')).toHaveCount(0);
       // 書き出し
       const svg = join(folder, 'merge.svg');

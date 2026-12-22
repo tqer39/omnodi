@@ -1,12 +1,13 @@
 import { boardIssues, boardNodes, type AWSBoard, type BoardRule } from './aws-board.js';
 import { boardSinglePoints } from './aws-board-failure.js';
 import {
-  flowStopImpacts,
+  stepFlowImpacts,
   stopImpactLabels,
-  type FlowGraph,
+  type StepFlows,
   type StopImpact,
 } from './flow-stops.js';
-import type { Agreement, AgreementChapter } from './model.js';
+import { agreementPlayback } from './agreement-playback.js';
+import type { Agreement, AgreementChapter, AgreementStep } from './model.js';
 
 /** 判断できないものを「問題なし」に数えないため、結果は 3 つに分ける。 */
 export type CheckStatus = 'pass' | 'fail' | 'unknown';
@@ -88,16 +89,23 @@ const levelChecks: [BoardRule, string][] = [
   ['security-backup', 'バックアップの経路'],
   ['security-immutable', 'ロック予定の保管先'],
 ];
-const impactNote = (marks: Map<string, StopImpact>, label: (id: string) => string): string =>
-  (['stop', 'partial'] as const)
-    .map((impact) => {
-      const ids = [...marks].filter(([, v]) => v === impact).map(([id]) => label(id));
-      return ids.length
-        ? `${stopImpactLabels[impact].mark}${stopImpactLabels[impact].text}：${ids.join('、')}`
-        : '';
-    })
-    .filter(Boolean)
-    .join('／');
+/** 章に流れが 2 つ以上あるときだけ、どの流れが止まるかを入口の部品名で添える。 */
+export const stopFlowSuffix = (flows: string[] | undefined, label: (id: string) => string) =>
+  flows ? `（${flows.map((id) => `${label(id)}の流れ`).join('、')}）` : '';
+const impactNote = (
+  marks: Map<string, StopImpact>,
+  label: (id: string) => string,
+  flows?: Map<string, string[]>,
+): string => {
+  const groups = new Map<string, string[]>();
+  for (const impact of ['stop', 'partial'] as const)
+    for (const [id, value] of marks)
+      if (value === impact) {
+        const key = `${stopImpactLabels[impact].mark}${stopImpactLabels[impact].text}${stopFlowSuffix(flows?.get(id), label)}`;
+        groups.set(key, [...(groups.get(key) ?? []), label(id)]);
+      }
+  return [...groups].map(([key, ids]) => `${key}：${ids.join('、')}`).join('／');
+};
 
 export function inspectAWSBoard(board: AWSBoard): InspectionReport {
   const placement = board.mode === 'wa';
@@ -159,9 +167,23 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
 }
 
 const agreementUnread = ['冗長化の欄の値', 'IAM の中身', '実際の設定', '通信の成立'];
-/** ネットワーク観点の許可の線だけで、流れの入口から終点までを数える。 */
-export function agreementFlowGraph(chapter: AgreementChapter): FlowGraph {
-  const steps = chapter.steps.filter((s) => s.perspective === 'network' && s.intent === 'allow');
+/** 判定の結果ごとに、再生と同じ順で手順の列を作る。 */
+function playbackRoutes(steps: AgreementStep[]): number[][] {
+  const routes: number[][] = [];
+  const walk = (choices: Record<string, string>) => {
+    const route = agreementPlayback(steps, choices);
+    const last = steps[route.at(-1)! - 1];
+    if (last?.decision && !Object.hasOwn(choices, last.id))
+      for (const outcome of last.outcomes!) walk({ ...choices, [last.id]: outcome });
+    else routes.push(route);
+  };
+  walk({});
+  return routes;
+}
+/** ネットワーク観点の許可の手順だけを、書いた順と分岐に沿って並べる。 */
+export function agreementStepFlows(chapter: AgreementChapter): StepFlows {
+  const network = chapter.steps.filter((s) => s.perspective === 'network');
+  const steps = network.filter((s) => s.intent === 'allow');
   const targets = new Set(steps.map((s) => s.target));
   const entries = [...new Set(steps.map((s) => s.source))].filter((id) => !targets.has(id));
   // 入口のない往復だけの流れも外さず、書いた順で最初の送り手を入口にする。
@@ -171,30 +193,39 @@ export function agreementFlowGraph(chapter: AgreementChapter): FlowGraph {
   for (const s of steps) group.set(find(s.source), find(s.target));
   for (const s of steps)
     if (!entries.some((e) => find(e) === find(s.source))) entries.push(s.source);
+  // 流れは、手順を書いた順に並べる。
+  const first = (id: string) => steps.findIndex((s) => s.source === id);
   return {
-    entries,
-    lines: steps.map((s) => ({ id: s.id, source: s.source, target: s.target })),
+    entries: entries.sort((a, b) => first(a) - first(b)),
+    routes: playbackRoutes(network).map((route) =>
+      route
+        .map((i) => network[i - 1])
+        .filter((s) => s.intent === 'allow')
+        .map((s) => ({ id: s.id, source: s.source, target: s.target })),
+    ),
   };
 }
 export function agreementSinglePoints(chapter: AgreementChapter): {
   marks: Map<string, StopImpact>;
+  /** 章に流れが 2 つ以上あるときの、部品ごとの止まる流れの入口。 */
+  flows?: Map<string, string[]>;
   unknown?: string;
 } {
-  const graph = agreementFlowGraph(chapter);
-  if (!graph.lines.length)
+  const input = agreementStepFlows(chapter);
+  if (!input.routes.some((r) => r.length))
     return {
       marks: new Map(),
       unknown: chapter.steps.some((s) => s.perspective === 'network')
         ? 'ネットワークの手順がすべて「止める」で、通れる経路がないため範囲の外'
         : 'この章にネットワークの手順がないため範囲の外',
     };
-  const analysis = flowStopImpacts(
-    graph,
-    graph.lines.flatMap((l) => [l.source, l.target]),
-  );
-  if (!analysis.paths)
-    return { marks: new Map(), unknown: '入口から終点まで続く線がないため経路が未定' };
-  return { marks: analysis.impacts };
+  const analysis = stepFlowImpacts(input);
+  if (!analysis.flows.length)
+    return { marks: new Map(), unknown: '入口から終点まで続く手順がないため経路が未定' };
+  const marks = new Map([...analysis.impacts].map(([id, v]) => [id, v.impact]));
+  return analysis.flows.length > 1
+    ? { marks, flows: new Map([...analysis.impacts].map(([id, v]) => [id, v.flows])) }
+    : { marks };
 }
 export function inspectAgreement(agreement: Agreement, chapterId?: string): InspectionReport {
   const chapters = agreement.flows
@@ -213,7 +244,7 @@ export function inspectAgreement(agreement: Agreement, chapterId?: string): Insp
         ...(points.unknown
           ? { status: 'unknown' as const, note: points.unknown }
           : points.marks.size
-            ? { status: 'fail' as const, note: impactNote(points.marks, label) }
+            ? { status: 'fail' as const, note: impactNote(points.marks, label, points.flows) }
             : { status: 'pass' as const }),
       };
     }),

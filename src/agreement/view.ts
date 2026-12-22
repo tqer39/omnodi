@@ -29,6 +29,7 @@ import { agreementSequence } from './sequence.js';
 import { agreementBranchLegend } from '../core/agreement-legend.js';
 import {
   agreementSinglePoints,
+  stopFlowSuffix,
   inspectAgreement,
   inspectionScopeLine,
   inspectionSummaryLine,
@@ -361,6 +362,8 @@ export function mountAgreement(
     pointsButton.textContent = `止まる部品の印 ${singlePoints ? 'オン' : 'オフ'}`;
     const inspecting = singlePoints && perspective === 'network' && !!currentChapter();
     const points = inspecting ? agreementSinglePoints(currentChapter()!) : undefined;
+    const componentLabel = (id: string) =>
+      agreement.components.find((c) => c.id === id)?.label ?? id;
     const inspection = inspecting ? inspectAgreement(agreement, currentChapter()!.id) : undefined;
     const scope = el('#inspection-scope');
     scope.hidden = !inspection;
@@ -608,7 +611,7 @@ export function mountAgreement(
     const pointText = (id: string, named: boolean) => {
       const impact = points!.marks.get(id)!;
       const label = layout.nodes.find((n) => n.component.id === id)!.component.label;
-      return `${stopImpactLabels[impact].mark} ${stopImpactLabels[impact].text}${named ? `：${label}` : ''}`;
+      return `${stopImpactLabels[impact].mark} ${stopImpactLabels[impact].text}${stopFlowSuffix(points!.flows?.get(id), componentLabel)}${named ? `：${label}` : ''}`;
     };
     // 図は枠に合わせて縮むため、画面上で 14px を割らないよう図の座標での大きさを上げる。
     const shown = svg.getBoundingClientRect();
@@ -747,7 +750,7 @@ export function mountAgreement(
           labelY + (labelLines.length - 1) * (n.fontSize + 5) + subGap,
         );
         const impact = points?.marks.get(c.id);
-        return `<g class="node ${impact ? `single-point ${impact}` : ''} ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${impact ? `：${stopImpactLabels[impact].detail}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${impact === 'stop' ? `<rect class="single-point-inner" x="${n.x + 4}" y="${n.y + 4}" width="${n.width - 8}" height="${n.height - 8}" rx="4"/>` : ''}${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${provisional ? `<text class="node-badge" x="${n.badgeSide === 'left' ? n.x - 8 : n.x + n.width + (n.badgeSide === 'right' ? 20 : -12)}" y="${n.y - 6}">仮</text>` : ''}</g>`;
+        return `<g class="node ${impact ? `single-point ${impact}` : ''} ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${impact === 'stop' ? `<rect class="single-point-inner" x="${n.x + 4}" y="${n.y + 4}" width="${n.width - 8}" height="${n.height - 8}" rx="4"/>` : ''}${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${provisional ? `<text class="node-badge" x="${n.badgeSide === 'left' ? n.x - 8 : n.x + n.width + (n.badgeSide === 'right' ? 20 : -12)}" y="${n.y - 6}">仮</text>` : ''}</g>`;
       })
       .join('');
     content += '</g>';

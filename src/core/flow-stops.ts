@@ -70,6 +70,101 @@ export function flowStopImpacts(graph: FlowGraph, candidates: Iterable<string>):
   return { paths: targets.length, impacts };
 }
 
+/** 書いた順の手順の列。分岐があれば、結果ごとに 1 本の列にする。 */
+export interface StepFlows {
+  /** 流れが始まる部品。入口ごとに 1 つの流れとして判定する。 */
+  entries: string[];
+  routes: FlowLine[][];
+}
+export interface FlowImpact {
+  impact: StopImpact;
+  /** その影響が出る流れの入口。 */
+  flows: string[];
+}
+/**
+ * 手順 i の次に進める手順。受け手 v から始まる、それより後に書かれた手順のうち、
+ * 間に v へ戻る手順がないものだけにする。v へ戻る手順の後の手順は、戻った後に続ける。
+ */
+function nextSteps(route: FlowLine[], i: number): number[] {
+  const v = route[i].target;
+  const result: number[] = [];
+  for (let m = i + 1; m < route.length; m++) {
+    if (route[m].source === v) result.push(m);
+    if (route[m].target === v) break;
+  }
+  return result;
+}
+/**
+ * 入口から書いた順に進んで着く終点と、終点までの経路にある手順。
+ * 終点は、どの手順の送り手にもならない部品か、往復して戻った入口。
+ */
+function stepPaths(
+  route: FlowLine[],
+  entry: string,
+  removed?: string,
+): { ends: Set<string>; steps: number[] } {
+  const usable = (i: number) => route[i].source !== removed && route[i].target !== removed;
+  const forward = new Set<number>();
+  const queue = route.flatMap((l, i) => (l.source === entry && usable(i) ? [i] : []));
+  for (const i of queue) forward.add(i);
+  while (queue.length)
+    for (const m of nextSteps(route, queue.shift()!))
+      if (usable(m) && !forward.has(m)) {
+        forward.add(m);
+        queue.push(m);
+      }
+  const end = (i: number) =>
+    route[i].target === entry || !route.some((l) => l.source === route[i].target);
+  const onPath = new Set([...forward].filter(end));
+  for (let size = -1; size !== onPath.size;) {
+    size = onPath.size;
+    for (const i of forward)
+      if (!onPath.has(i) && nextSteps(route, i).some((m) => onPath.has(m))) onPath.add(i);
+  }
+  return {
+    ends: new Set([...forward].filter(end).map((i) => route[i].target)),
+    steps: [...onPath].sort((x, y) => x - y),
+  };
+}
+/**
+ * 流れ（入口）ごとに、部品を止めると、その流れのどの終点にも届かなくなれば全体停止、
+ * 届かなくなる終点が一部だけなら一部停止とする。分岐の結果ごとの終点は別に数える。
+ * 部品が複数の流れに出るときは重いほうの影響と、その影響が出る流れを返す。
+ */
+export function stepFlowImpacts(input: StepFlows): {
+  flows: string[];
+  impacts: Map<string, FlowImpact>;
+} {
+  const flows: string[] = [];
+  const impacts = new Map<string, FlowImpact>();
+  const ends = (entry: string, removed?: string) =>
+    input.routes.flatMap((route, r) =>
+      [...stepPaths(route, entry, removed).ends].map((id) => `${r}:${id}`),
+    );
+  for (const entry of input.entries) {
+    const all = ends(entry);
+    if (!all.length) continue;
+    flows.push(entry);
+    const parts = new Set(
+      input.routes.flatMap((route) =>
+        stepPaths(route, entry).steps.flatMap((i) => [route[i].source, route[i].target]),
+      ),
+    );
+    for (const id of parts) {
+      if (input.entries.includes(id)) continue;
+      const left = new Set(ends(entry, id));
+      const lost = all.filter((e) => !left.has(e)).length;
+      if (!lost) continue;
+      const impact: StopImpact = lost === all.length ? 'stop' : 'partial';
+      const known = impacts.get(id);
+      if (!known || (known.impact === 'partial' && impact === 'stop'))
+        impacts.set(id, { impact, flows: [entry] });
+      else if (known.impact === impact) known.flows.push(entry);
+    }
+  }
+  return { flows, impacts };
+}
+
 export interface FlowFailure {
   /** undefined は、入口から終点までの線がなく判断できないことを示す。 */
   outcome?: FlowOutcome;

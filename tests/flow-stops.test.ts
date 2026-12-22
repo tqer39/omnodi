@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flowFailure, flowStopImpacts, type FlowGraph } from '../src/core/flow-stops.js';
+import {
+  flowFailure,
+  flowStopImpacts,
+  stepFlowImpacts,
+  type FlowGraph,
+  type FlowLine,
+} from '../src/core/flow-stops.js';
 import {
   addBoardNode,
   boardIssues,
@@ -72,7 +78,7 @@ test('別の経路が残る部品は一部停止、並列の部品は印を付�
   assert.equal(impacts.has('y'), false);
 });
 
-test('行き止まりのない往復だけの流れは、入口へ戻ることを終点にする', () => {
+test('線から判定する AWS 構成図では、行き止まりのない往復だけの流れは入口へ戻ることを終点にする', () => {
   const g = graph(
     ['u'],
     [
@@ -85,7 +91,7 @@ test('行き止まりのない往復だけの流れは、入口へ戻ること�
   const { impacts, paths } = flowStopImpacts(g, ['api', 'db']);
   assert.equal(paths, 1);
   assert.equal(impacts.get('api'), 'stop');
-  // u→api→u の経路が db を通らずに入口へ戻るので、線だけでは db を止まる部品とみなさない。
+  // 手順の順がない線だけの判定では、u→api→u が db を通らずに入口へ戻る。手順の順で判定する合意用の図とは異なる。
   assert.equal(impacts.has('db'), false);
 });
 
@@ -291,9 +297,10 @@ test('ID に区切り文字を含む区画や部品も、選んだとおりに�
   assert.equal(boardFailure(b, 'node:ecs:api').outcome, 'stop');
 });
 
-test('入口のある流れと別に、往復だけの流れも点検から外さない', () => {
+test('入口のある流れと別に、往復だけの流れも点検から外さず、流れごとに判定する', () => {
   const parsed = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8'));
-  const chapter = structuredClone(parsed.diagram!.agreement!.flows[0].chapters[0]);
+  const agreement = structuredClone(parsed.diagram!.agreement!);
+  const chapter = agreement.flows[0].chapters[0];
   const base = chapter.steps.find((s) => s.perspective === 'network')!;
   const step = (id: string, source: string, target: string) => ({ ...base, id, source, target });
   chapter.steps = [
@@ -301,11 +308,25 @@ test('入口のある流れと別に、往復だけの流れも点検から外�
     step('s2', 'api', 'database'),
     step('s3', 'database', 'api'),
     step('s4', 'api', 'customer'),
-    step('s5', 'entry', 'files'),
+    step('s5', 'identity', 'files'),
   ];
-  const marks = agreementSinglePoints(chapter).marks;
-  assert.equal(marks.get('files'), 'partial');
-  assert.equal(marks.get('api'), 'partial');
+  const points = agreementSinglePoints(chapter);
+  assert.equal(points.marks.get('database'), 'stop');
+  assert.equal(points.marks.get('api'), 'stop');
+  assert.equal(points.marks.get('files'), 'stop');
+  assert.deepEqual(points.flows?.get('database'), ['customer']);
+  assert.deepEqual(points.flows?.get('files'), ['identity']);
+  assert.equal(
+    inspectAgreement(agreement, chapter.id).results[0].note,
+    '▲止まると全体停止（利用者の流れ）：注文 API、注文データ／▲止まると全体停止（本人確認の流れ）：注文書',
+  );
+  // 流れが 1 つの章では、どの流れかを添えない。
+  chapter.steps = chapter.steps.slice(0, 4);
+  assert.equal(agreementSinglePoints(chapter).flows, undefined);
+  assert.equal(
+    inspectAgreement(agreement, chapter.id).results[0].note,
+    '▲止まると全体停止：注文 API、注文データ',
+  );
   chapter.steps = chapter.steps.map((s) => ({ ...s, intent: 'block' as const }));
   assert.match(agreementSinglePoints(chapter).unknown!, /止める/);
 });
@@ -400,14 +421,18 @@ test('戻り線のある近道と長い経路の合流でも、唯一の終点�
     parseDSL(readFileSync('tests/fixtures/agreement-merge-return.infra', 'utf8')).diagram!
       .agreement!,
   );
-  assert.equal(report.results[0].note, '▲止まると全体停止：注文データ、注文書');
+  // 合意用の図は手順の順でたどる。近道 u→c の後に c→z が書かれていないため、長い経路の部品も全体停止。
+  assert.equal(
+    report.results[0].note,
+    '▲止まると全体停止：注文の入口、注文 API、注文データ、注文書',
+  );
   const cli = spawnSync(
     process.execPath,
     ['--import', 'tsx', 'src/cli.ts', 'inspect', 'tests/fixtures/agreement-merge-return.infra'],
     { encoding: 'utf8' },
   );
   assert.equal(cli.status, 2, cli.stderr);
-  assert.match(cli.stdout, /▲止まると全体停止：注文データ、注文書/);
+  assert.match(cli.stdout, /▲止まると全体停止：注文の入口、注文 API、注文データ、注文書/);
   assert.doesNotMatch(cli.stdout, /△/);
 });
 
@@ -450,7 +475,7 @@ function bruteForce(g: FlowGraph, nodes: string[]) {
   return { paths: ends.length, impacts };
 }
 
-test('小さな図をたくさん作り、総当たりの判定と結果が一致する', () => {
+test('線の判定（AWS 構成図）は、小さな図をたくさん作り、総当たりの判定と結果が一致する', () => {
   let seed = 20261222;
   const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   for (let round = 0; round < 3000; round++) {
@@ -475,5 +500,171 @@ test('小さな図をたくさん作り、総当たりの判定と結果が一�
         label,
       );
     }
+  }
+});
+
+const steps = (pairs: [string, string][]): FlowLine[] =>
+  pairs.map(([source, target], i) => ({ id: `s${i}`, source, target }));
+const stepImpacts = (entries: string[], ...routes: [string, string][][]) =>
+  Object.fromEntries(
+    [...stepFlowImpacts({ entries, routes: routes.map(steps) }).impacts].map(([id, v]) => [
+      id,
+      v.impact,
+    ]),
+  );
+
+test('合意用の図は書いた手順の順でたどり、往復の途中を飛ばさない', () => {
+  // u→api→db→api→u：db の答えを待って api が返すので、db が止まると流れは止まる。
+  assert.deepEqual(
+    stepImpacts(
+      ['u'],
+      [
+        ['u', 'api'],
+        ['api', 'db'],
+        ['db', 'api'],
+        ['api', 'u'],
+      ],
+    ),
+    { api: 'stop', db: 'stop' },
+  );
+  // 別の流れ monitor→store は流れごとに判定し、どの流れが止まるかを返す。
+  const two = stepFlowImpacts({
+    entries: ['u', 'monitor'],
+    routes: [
+      steps([
+        ['u', 'api'],
+        ['api', 'db'],
+        ['db', 'api'],
+        ['api', 'u'],
+        ['monitor', 'store'],
+      ]),
+    ],
+  });
+  assert.deepEqual(two.flows, ['u', 'monitor']);
+  assert.deepEqual(two.impacts.get('db'), { impact: 'stop', flows: ['u'] });
+  assert.deepEqual(two.impacts.get('store'), { impact: 'stop', flows: ['monitor'] });
+  // 近道の合流：入口からの近道が残るので、長い経路の途中は止まらない。
+  assert.deepEqual(
+    stepImpacts(
+      ['u'],
+      [
+        ['u', 'a'],
+        ['a', 'b'],
+        ['b', 'z'],
+        ['u', 'z'],
+      ],
+    ),
+    { z: 'stop' },
+  );
+  // 戻り線付きの合流：近道 u→c の後に c→z が書かれていないので、長い経路だけが z に届く。
+  assert.deepEqual(
+    stepImpacts(
+      ['u'],
+      [
+        ['u', 'a'],
+        ['a', 'b'],
+        ['b', 'c'],
+        ['c', 'z'],
+        ['u', 'c'],
+        ['c', 'a'],
+      ],
+    ),
+    { a: 'stop', b: 'stop', c: 'stop', z: 'stop' },
+  );
+  // 同じ送り手から続けて送る手順は、それぞれ別の終点への経路。
+  assert.deepEqual(
+    stepImpacts(
+      ['u'],
+      [
+        ['u', 'api'],
+        ['api', 'db'],
+        ['api', 'files'],
+      ],
+    ),
+    { api: 'stop', db: 'partial', files: 'partial' },
+  );
+  // 分岐の結果ごとの列は別の経路として数える。
+  assert.deepEqual(
+    stepImpacts(
+      ['u'],
+      [
+        ['u', 'api'],
+        ['api', 'db'],
+      ],
+      [
+        ['u', 'api'],
+        ['api', 'u'],
+      ],
+    ),
+    { api: 'stop', db: 'partial' },
+  );
+});
+
+/**
+ * docs/2d-inspection.md の合意用の図の定義をそのまま書いた総当たりの判定。
+ * 手順の番号の増える並びをすべて列挙し、定義どおりの経路かを 1 つずつ確かめる。
+ */
+function stepBruteForce(entries: string[], routes: FlowLine[][]) {
+  const pathEnds = (route: FlowLine[], entry: string, removed?: string) => {
+    const found = new Set<string>();
+    for (let mask = 1; mask < 1 << route.length; mask++) {
+      const seq = route.map((_, i) => i).filter((i) => mask & (1 << i));
+      if (route[seq[0]].source !== entry) continue;
+      if (seq.some((i) => route[i].source === removed || route[i].target === removed)) continue;
+      const ordered = seq.every((m, k) => {
+        if (!k) return true;
+        const i = seq[k - 1];
+        const v = route[i].target;
+        // 次の手順は受け手 v から始まり、間に v へ戻る手順がない。
+        return route[m].source === v && !route.slice(i + 1, m).some((l) => l.target === v);
+      });
+      const last = route[seq.at(-1)!].target;
+      if (ordered && (last === entry || !route.some((l) => l.source === last))) found.add(last);
+    }
+    return found;
+  };
+  const ends = (entry: string, removed?: string) =>
+    routes.flatMap((route, r) => [...pathEnds(route, entry, removed)].map((id) => `${r}:${id}`));
+  const flows = entries.filter((e) => ends(e).length);
+  const impacts = new Map<string, { impact: string; flows: string[] }>();
+  const nodes = [...new Set(routes.flat().flatMap((l) => [l.source, l.target]))];
+  for (const entry of flows)
+    for (const id of nodes) {
+      if (entries.includes(id)) continue;
+      const all = ends(entry);
+      const left = new Set(ends(entry, id));
+      const lost = all.filter((e) => !left.has(e)).length;
+      if (!lost) continue;
+      const impact = lost === all.length ? 'stop' : 'partial';
+      const known = impacts.get(id);
+      if (!known || (known.impact === 'partial' && impact === 'stop'))
+        impacts.set(id, { impact, flows: [entry] });
+      else if (known.impact === impact) known.flows.push(entry);
+    }
+  return { flows, impacts };
+}
+
+test('合意用の図の判定は、小さな手順の列をたくさん作り、総当たりの判定と結果が一致する', () => {
+  let seed = 41;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const sort = (m: Map<string, { impact: string; flows: string[] }>) =>
+    [...m].map(([id, v]) => [id, v.impact, [...v.flows].sort()]).sort();
+  for (let round = 0; round < 3000; round++) {
+    const nodes = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].slice(0, 5 + Math.floor(random() * 2));
+    const pick = () => nodes[Math.floor(random() * nodes.length)];
+    // 輪・近道・自己ループ・複数の入口と終点を含む、分岐の結果ごとに 1〜2 本の列。
+    const routes = Array.from({ length: 1 + Math.floor(random() * 2) }, () =>
+      Array.from({ length: 3 + Math.floor(random() * 6) }, (_, i) => ({
+        id: `s${i}`,
+        source: pick(),
+        target: pick(),
+      })),
+    );
+    const entries = nodes.filter((_, i) => i === 0 || random() < 0.2);
+    const expected = stepBruteForce(entries, routes);
+    const actual = stepFlowImpacts({ entries, routes });
+    const label = JSON.stringify({ entries, routes });
+    assert.deepEqual([...actual.flows].sort(), [...expected.flows].sort(), label);
+    assert.deepEqual(sort(actual.impacts), sort(expected.impacts), label);
   }
 });
