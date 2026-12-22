@@ -1,0 +1,750 @@
+diagram "架空の資料受付" {
+  agreement {
+    component a "受付1" role="資料の受け渡し" {
+      fact zone state=confirmed value="入口"
+      fact zoneReason state=tentative value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+      fact redundancy state=undecided
+      fact trustLevel state=undecided
+      fact flowStatus state=undecided
+fact cidr state=undecided
+fact protocol state=undecided
+fact port state=undecided
+fact product state=undecided
+fact authMethod state=undecided
+fact tokenType state=undecided
+fact permission state=undecided
+fact permissionScope state=undecided
+fact encryption state=undecided
+fact authenticationKind state=undecided
+    }
+component b "受付2" role="資料の受け渡し" {
+      fact zone state=confirmed value="入口"
+      fact zoneReason state=tentative value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+      fact redundancy state=undecided
+      fact trustLevel state=undecided
+      fact flowStatus state=undecided
+fact cidr state=undecided
+fact protocol state=undecided
+fact port state=undecided
+fact product state=undecided
+fact authMethod state=undecided
+fact tokenType state=undecided
+fact permission state=undecided
+fact permissionScope state=undecided
+fact encryption state=undecided
+fact authenticationKind state=undecided
+    }
+component c "受付3" role="資料の受け渡し" {
+      fact zone state=confirmed value="確認場所"
+      fact zoneReason state=tentative value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+      fact redundancy state=undecided
+      fact trustLevel state=undecided
+      fact flowStatus state=undecided
+fact cidr state=undecided
+fact protocol state=undecided
+fact port state=undecided
+fact product state=undecided
+fact authMethod state=undecided
+fact tokenType state=undecided
+fact permission state=undecided
+fact permissionScope state=undecided
+fact encryption state=undecided
+fact authenticationKind state=undecided
+    }
+component d "受付4" role="資料の受け渡し" {
+      fact zone state=confirmed value="確認場所"
+      fact zoneReason state=tentative value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+      fact redundancy state=undecided
+      fact trustLevel state=undecided
+      fact flowStatus state=undecided
+fact cidr state=undecided
+fact protocol state=undecided
+fact port state=undecided
+fact product state=undecided
+fact authMethod state=undecided
+fact tokenType state=undecided
+fact permission state=undecided
+fact permissionScope state=undecided
+fact encryption state=undecided
+fact authenticationKind state=undecided
+    }
+component e "受付5" role="資料の受け渡し" {
+      fact zone state=confirmed value="保管場所"
+      fact zoneReason state=tentative value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+      fact redundancy state=undecided
+      fact trustLevel state=undecided
+      fact flowStatus state=undecided
+fact cidr state=undecided
+fact protocol state=undecided
+fact port state=undecided
+fact product state=undecided
+fact authMethod state=undecided
+fact tokenType state=undecided
+fact permission state=undecided
+fact permissionScope state=undecided
+fact encryption state=undecided
+fact authenticationKind state=undecided
+    }
+component f "受付6" role="資料の受け渡し" {
+      fact zone state=confirmed value="保管場所"
+      fact zoneReason state=tentative value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+      fact redundancy state=undecided
+      fact trustLevel state=undecided
+      fact flowStatus state=undecided
+fact cidr state=undecided
+fact protocol state=undecided
+fact port state=undecided
+fact product state=undecided
+fact authMethod state=undecided
+fact tokenType state=undecided
+fact permission state=undecided
+fact permissionScope state=undecided
+fact encryption state=undecided
+fact authenticationKind state=undecided
+    }
+    flow reception "資料の流れ" {
+      chapter first "資料の受け渡し" components=[a,b,c,d,e,f] {
+        step process0 a -> b perspective=process action="受け渡し1" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process1 b -> c perspective=process action="受け渡し2" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process2 c -> d perspective=process action="受け渡し3" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process3 d -> a perspective=process action="受け渡し4" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process4 a -> b perspective=process action="受け渡し5" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process5 b -> e perspective=process action="受け渡し6" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process6 c -> a perspective=process action="受け渡し7" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process7 b -> c perspective=process action="受け渡し8" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process8 e -> f perspective=process action="受け渡し9" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process9 b -> c perspective=process action="受け渡し10" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process10 c -> a perspective=process action="受け渡し11" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process11 b -> c perspective=process action="受け渡し12" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process12 c -> a perspective=process action="受け渡し13" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process13 f -> b perspective=process action="受け渡し14" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process14 b -> c perspective=process action="受け渡し15" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process15 d -> e perspective=process action="受け渡し16" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process16 a -> b perspective=process action="受け渡し17" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process17 a -> b perspective=process action="受け渡し18" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process18 e -> f perspective=process action="受け渡し19" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process19 b -> c perspective=process action="受け渡し20" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process20 f -> a perspective=process action="受け渡し21" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process21 b -> c perspective=process action="受け渡し22" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process22 e -> f perspective=process action="受け渡し23" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process23 b -> c perspective=process action="受け渡し24" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process24 d -> a perspective=process action="受け渡し25" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process25 a -> b perspective=process action="受け渡し26" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process26 b -> c perspective=process action="受け渡し27" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process27 e -> f perspective=process action="受け渡し28" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process28 b -> c perspective=process action="受け渡し29" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process29 f -> b perspective=process action="受け渡し30" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process30 e -> f perspective=process action="受け渡し31" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step process31 b -> c perspective=process action="受け渡し32" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network0 a -> b perspective=network action="受け渡し1" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network1 b -> c perspective=network action="受け渡し2" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network2 c -> d perspective=network action="受け渡し3" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network3 d -> a perspective=network action="受け渡し4" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network4 a -> b perspective=network action="受け渡し5" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network5 b -> e perspective=network action="受け渡し6" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network6 c -> a perspective=network action="受け渡し7" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network7 b -> c perspective=network action="受け渡し8" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network8 e -> f perspective=network action="受け渡し9" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network9 b -> c perspective=network action="受け渡し10" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network10 c -> a perspective=network action="受け渡し11" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network11 b -> c perspective=network action="受け渡し12" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network12 c -> a perspective=network action="受け渡し13" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network13 f -> b perspective=network action="受け渡し14" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network14 b -> c perspective=network action="受け渡し15" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network15 d -> e perspective=network action="受け渡し16" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network16 a -> b perspective=network action="受け渡し17" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network17 a -> b perspective=network action="受け渡し18" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network18 e -> f perspective=network action="受け渡し19" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network19 b -> c perspective=network action="受け渡し20" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network20 f -> a perspective=network action="受け渡し21" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network21 b -> c perspective=network action="受け渡し22" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network22 e -> f perspective=network action="受け渡し23" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network23 b -> c perspective=network action="受け渡し24" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network24 d -> a perspective=network action="受け渡し25" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network25 a -> b perspective=network action="受け渡し26" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network26 b -> c perspective=network action="受け渡し27" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network27 e -> f perspective=network action="受け渡し28" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network28 b -> c perspective=network action="受け渡し29" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network29 f -> b perspective=network action="受け渡し30" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network30 e -> f perspective=network action="受け渡し31" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step network31 b -> c perspective=network action="受け渡し32" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication0 a -> b perspective=authentication action="受け渡し1" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication1 b -> c perspective=authentication action="受け渡し2" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication2 c -> d perspective=authentication action="受け渡し3" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication3 d -> a perspective=authentication action="受け渡し4" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication4 a -> b perspective=authentication action="受け渡し5" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication5 b -> e perspective=authentication action="受け渡し6" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication6 c -> a perspective=authentication action="受け渡し7" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication7 b -> c perspective=authentication action="受け渡し8" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication8 e -> f perspective=authentication action="受け渡し9" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication9 b -> c perspective=authentication action="受け渡し10" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication10 c -> a perspective=authentication action="受け渡し11" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication11 b -> c perspective=authentication action="受け渡し12" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication12 c -> a perspective=authentication action="受け渡し13" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication13 f -> b perspective=authentication action="受け渡し14" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication14 b -> c perspective=authentication action="受け渡し15" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication15 d -> e perspective=authentication action="受け渡し16" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication16 a -> b perspective=authentication action="受け渡し17" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication17 a -> b perspective=authentication action="受け渡し18" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication18 e -> f perspective=authentication action="受け渡し19" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication19 b -> c perspective=authentication action="受け渡し20" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication20 f -> a perspective=authentication action="受け渡し21" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication21 b -> c perspective=authentication action="受け渡し22" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication22 e -> f perspective=authentication action="受け渡し23" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication23 b -> c perspective=authentication action="受け渡し24" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication24 d -> a perspective=authentication action="受け渡し25" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication25 a -> b perspective=authentication action="受け渡し26" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication26 b -> c perspective=authentication action="受け渡し27" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication27 e -> f perspective=authentication action="受け渡し28" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication28 b -> c perspective=authentication action="受け渡し29" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication29 f -> b perspective=authentication action="受け渡し30" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication30 e -> f perspective=authentication action="受け渡し31" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step authentication31 b -> c perspective=authentication action="受け渡し32" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security0 a -> b perspective=security action="受け渡し1" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security1 b -> c perspective=security action="受け渡し2" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security2 c -> d perspective=security action="受け渡し3" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security3 d -> a perspective=security action="受け渡し4" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security4 a -> b perspective=security action="受け渡し5" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security5 b -> e perspective=security action="受け渡し6" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security6 c -> a perspective=security action="受け渡し7" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security7 b -> c perspective=security action="受け渡し8" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security8 e -> f perspective=security action="受け渡し9" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security9 b -> c perspective=security action="受け渡し10" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security10 c -> a perspective=security action="受け渡し11" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security11 b -> c perspective=security action="受け渡し12" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security12 c -> a perspective=security action="受け渡し13" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security13 f -> b perspective=security action="受け渡し14" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security14 b -> c perspective=security action="受け渡し15" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security15 d -> e perspective=security action="受け渡し16" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security16 a -> b perspective=security action="受け渡し17" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security17 a -> b perspective=security action="受け渡し18" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security18 e -> f perspective=security action="受け渡し19" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security19 b -> c perspective=security action="受け渡し20" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security20 f -> a perspective=security action="受け渡し21" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security21 b -> c perspective=security action="受け渡し22" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security22 e -> f perspective=security action="受け渡し23" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security23 b -> c perspective=security action="受け渡し24" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security24 d -> a perspective=security action="受け渡し25" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security25 a -> b perspective=security action="受け渡し26" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security26 b -> c perspective=security action="受け渡し27" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security27 e -> f perspective=security action="受け渡し28" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security28 b -> c perspective=security action="受け渡し29" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security29 f -> b perspective=security action="受け渡し30" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security30 e -> f perspective=security action="受け渡し31" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+step security31 b -> c perspective=security action="受け渡し32" description="資料を届けます。" intent=allow {
+            fact protocol state=confirmed value="架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法架空の受付で受け取った資料の内容を確かめてから、担当者が読める場所へ届ける方法"
+            fact permissionScope state=tentative value="資料を読む操作だけ"
+            fact encryption state=undecided
+          }
+      }
+    }
+  }
+}

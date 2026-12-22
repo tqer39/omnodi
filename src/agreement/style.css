@@ -10,11 +10,21 @@
   --preview: #006c61;
 }
 @media print {
+  .map-scroll-note,
   .toolbar,
   .chapter-label,
   .step-panel,
   .agreement footer nav {
     display: none !important;
+  }
+  .canvas {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .canvas svg {
+    width: 100% !important;
+    height: auto !important;
   }
   .diagram-layout {
     display: block !important;
@@ -161,10 +171,18 @@ select:focus-visible,
   color: var(--muted);
   font-size: 14px;
 }
+.map-scroll-note {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 8px 0;
+}
+.map-scroll-note button {
+  margin: 4px 0;
+}
 .canvas {
-  height: calc(clamp(310px, 61vh, 500px) * var(--route-height-factor, 1));
-  overflow: hidden;
-  touch-action: none;
+  height: clamp(310px, 61vh, 500px);
+  overflow: auto;
+  touch-action: pan-x pan-y;
 }
 svg {
   display: block;
@@ -365,6 +383,7 @@ nav button {
   color: var(--danger);
 }
 .free .canvas {
+  touch-action: none;
   cursor: grab;
 }
 @media (prefers-color-scheme: dark) {
@@ -398,8 +417,8 @@ nav button {
     padding: 5px 8px;
   }
   .canvas {
-    height: var(--map-height, 420px);
-    touch-action: pan-y;
+    height: clamp(310px, 61vh, 500px);
+    touch-action: pan-x pan-y;
   }
   svg {
     min-width: 0;

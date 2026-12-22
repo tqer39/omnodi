@@ -191,7 +191,7 @@ test('省略した長い注記の全文を SVG の中にも読み切れる形で
     ]);
     await page.goto(pathToFileURL(output).href);
     // 小さい箱に収まらない字体でも、補助情報を HTML と SVG の全文から失わない。
-    await page.addStyleTag({ content: '.node-subtitle { font-size: 80px !important; }' });
+    await page.addStyleTag({ content: '.node-subtitle { font-size: 10000px !important; }' });
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
     await expect(page.locator('.node-subtitle')).toHaveCount(0);
     await expect(page.locator('.component-details')).toContainText('資料の受け渡し');
@@ -251,8 +251,7 @@ for (const surface of ['本体', '共有 HTML'])
           await expect
             .poll(() => page.evaluate(() => innerWidth - document.documentElement.clientWidth))
             .toBe(15);
-          let sawLeader = false,
-            sawShortened = false;
+          let sawOverflow = false;
           for (const detail of ['やさしく', 'くわしく']) {
             await page.getByRole('button', { name: detail, exact: true }).click();
             for (const perspective of ['処理の流れ', 'ネットワーク', '認証', 'セキュリティ']) {
@@ -265,9 +264,7 @@ for (const surface of ['本体', '共有 HTML'])
                   await page.mouse.move(0, 0);
                 }
                 await expectAgreementGeometry(page);
-                sawLeader ||= (await page.locator('.badge-leader').count()) > 0;
-                sawShortened ||=
-                  (await page.locator('.diagram-annotation[data-shortened="true"]').count()) > 0;
+                sawOverflow ||= (await page.locator('[data-detail-full]').count()) > 0;
                 if (mode === '地図のまま') {
                   const labels = await page.locator('.step-badge + text').allTextContents();
                   expect(labels.some((label) => label.includes('ほか'))).toBe(true);
@@ -351,8 +348,7 @@ for (const surface of ['本体', '共有 HTML'])
               }
             }
           }
-          if (width > 700) expect(sawLeader).toBe(true);
-          expect(sawShortened).toBe(true);
+          expect(sawOverflow).toBe(true);
         } finally {
           rmSync(folder, { recursive: true, force: true });
         }

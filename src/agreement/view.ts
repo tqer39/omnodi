@@ -109,6 +109,7 @@ export function mountAgreement(
     chapterIndex = index;
     perspective = view;
     choices = { ...choicesByContext[contextKey()] };
+    canvas.scrollTo(0, 0);
   };
   let loop = initial?.loop ?? false;
   let wideSteps = initial?.wideSteps ?? false;
@@ -135,7 +136,7 @@ export function mountAgreement(
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
       <p class="emphasis-key"><span class="current-key">太線：現在の手順</span><span class="preview-key" id="preview-status">点線：一覧で確認中（手順 —）</span></p>
       <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け。説明が1つなら共通表示。</p>
-      <div class="diagram-layout"><div class="diagram-main"><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動できます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
+      <div class="diagram-layout"><div class="diagram-main"><p class="map-scroll-note"><span>文字を小さくせずに表示します。枠の中を縦・横にスクロールできます（Shift＋矢印キーでも操作できます）。</span> <button id="locate-step" type="button" disabled>いまの手順へ</button></p><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動、Shiftと矢印キーでスクロールできます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
       <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><div class="step-heading"><h3 aria-live="polite" aria-atomic="true">手順の説明</h3><button id="reading-width" aria-controls="agreement-steps">最大幅で読む</button></div><ol id="agreement-steps" class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
       <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button><button id="loop" aria-pressed="false" title="選んだ経路で、この章を繰り返します">ループ オフ</button></nav></footer>
       <section class="branch-panel" aria-label="判定と経路" aria-live="polite"></section></div>
@@ -203,15 +204,23 @@ export function mountAgreement(
         return i;
     return undefined;
   };
+  let canvasViewportKey = '';
   let cachedKey = '';
   let cachedMap: ReturnType<typeof layoutAgreement> | undefined;
+  let mapError = false;
   const map = () => {
     const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}`;
     if (!cachedMap || cachedKey !== key) {
+      mapError = false;
+      try {
+        cachedMap = currentChapter()
+          ? layoutAgreement(agreement, currentChapter()!, perspective, window.innerWidth <= 700)
+          : { width: 1160, height: 420, nodes: [], groups: [], steps: [] };
+      } catch {
+        mapError = true;
+        cachedMap = { width: 1160, height: 420, nodes: [], groups: [], steps: [] };
+      }
       cachedKey = key;
-      cachedMap = currentChapter()
-        ? layoutAgreement(agreement, currentChapter()!, perspective, window.innerWidth <= 700)
-        : { width: 1160, height: 420, nodes: [], groups: [], steps: [] };
     }
     return cachedMap;
   };
@@ -280,21 +289,13 @@ export function mountAgreement(
     const focusValue = focused?.dataset.value;
     const focusGroup = focusValue ? focused?.parentElement?.id : undefined;
     const layout = map();
-    const routingWarning = layout.sharedSegments
-      ? '一部の線が重なっています。手順を選んで、それぞれの線を確認してください。'
-      : '';
     const route = path();
     const routePositions = new Set(route);
     const restrictBuild = build && layout.steps.some((step) => !!step.decision);
-    canvas.style.setProperty(
-      '--route-height-factor',
-      String(layout.height / (layout.routingBaseHeight ?? layout.height)),
-    );
-    canvas.style.setProperty(
-      '--map-height',
-      `${(layout.height * canvas.clientWidth) / layout.width}px`,
-    );
+    svg.style.width = `${layout.width}px`;
+    svg.style.height = `${layout.height}px`;
     const step = layout.steps[displayedPosition - 1];
+    el<HTMLButtonElement>('#locate-step').disabled = !step;
     const crowded =
       layout.nodes.length > 8 && layout.nodes.some((n) => n.height < 50 || n.width < 100);
     segments(
@@ -401,6 +402,7 @@ export function mountAgreement(
       bundles.set(key, bundle);
     });
     try {
+      if (mapError) throw new Error('配置に失敗しました。');
       for (const { s, indexes } of bundles.values()) routeAgreement(layout, s, indexes[0]);
     } catch {
       stop();
@@ -410,7 +412,7 @@ export function mountAgreement(
         '線と番号が重ならない配置を作れませんでした。章または観点を切り替えてください。';
       el('#current-facts').textContent = '';
       el('#progress').textContent = `0 / ${layout.steps.length}`;
-      for (const id of ['previous', 'next', 'play'])
+      for (const id of ['previous', 'next', 'play', 'locate-step'])
         el<HTMLButtonElement>(`#${id}`).disabled = true;
       el('#play').textContent = '再生';
       el('#play').setAttribute('aria-pressed', 'false');
@@ -582,7 +584,7 @@ export function mountAgreement(
               provisional: tentative(facts),
               anchor: { x: g.x + g.width / 2, y: g.y + 54 },
               bounds: { x: g.x + 8, y: g.y + 6, width: g.width - 16, height: g.height - 12 },
-              maxLines: layout.width < 700 ? 1 : 3,
+              maxLines: window.innerWidth <= 700 ? 1 : 3,
             });
         }
       if (perspective === 'network')
@@ -648,7 +650,7 @@ export function mountAgreement(
     content += headings
       .map(
         ({ group: g, heading }) =>
-          `<g ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}>${svgText(heading.text, g.x + (g.headingInset ?? 10), g.y + 22, agreementHeadingColumns(g.width, g.headingInset), 'region-label')}</g>`,
+          `<g ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}>${svgText(heading.text, g.x + (g.headingInset ?? 10), g.y + 22, agreementHeadingColumns(g.headingWidth ?? g.width, g.headingInset), 'region-label')}</g>`,
       )
       .join('');
     const omittedSubtitles: string[] = [];
@@ -675,18 +677,21 @@ export function mountAgreement(
         const subFont = 14;
         const subGap = n.height >= 60 ? 18 : n.fontSize >= 20 ? 17 : 14;
         const showSubtitle = detailed && (!crowded || nodeCurrent);
-        if (detailed && !showSubtitle && visible(c.id))
+        if (detailed && (!showSubtitle || subLines.join('') !== subFull) && visible(c.id))
           omittedSubtitles.push(`${c.label}：${subFull}`);
         const badge = agreementNodeBadge(n);
-        const labelY = showSubtitle
-          ? n.y +
-            Math.max(
-              0,
-              (n.height - (n.fontSize + (labelLines.length - 1) * (n.fontSize + 5) + subGap + 3)) /
-                2,
-            ) +
-            n.fontSize
-          : n.y + (n.height - labelLines.length * (n.fontSize + 5)) / 2 + n.fontSize;
+        const labelY = layout.corridors
+          ? n.y + n.fontSize + 8
+          : showSubtitle
+            ? n.y +
+              Math.max(
+                0,
+                (n.height -
+                  (n.fontSize + (labelLines.length - 1) * (n.fontSize + 5) + subGap + 3)) /
+                  2,
+              ) +
+              n.fontSize
+            : n.y + (n.height - labelLines.length * (n.fontSize + 5)) / 2 + n.fontSize;
         const subtitleY = Math.min(
           n.y + n.height - 3,
           labelY + (labelLines.length - 1) * (n.fontSize + 5) + subGap,
@@ -719,18 +724,21 @@ export function mountAgreement(
         omittedSubtitles.push(`${component.label}：${full}`);
         node.querySelector('title')!.textContent += `：${full}`;
         subtitle.remove();
-        name.setAttribute(
-          'y',
-          String(
-            Number(name.getAttribute('y')) +
-              frame.y +
-              (frame.height - labelBox.height) / 2 -
-              labelBox.y,
-          ),
-        );
+        if (!layout.corridors)
+          name.setAttribute(
+            'y',
+            String(
+              Number(name.getAttribute('y')) +
+                frame.y +
+                (frame.height - labelBox.height) / 2 -
+                labelBox.y,
+            ),
+          );
         continue;
       }
-      const top = frame.y + (frame.height - labelBox.height - subBox.height - 2) / 2;
+      const top = layout.corridors
+        ? labelBox.y
+        : frame.y + (frame.height - labelBox.height - subBox.height - 2) / 2;
       name.setAttribute('y', String(Number(name.getAttribute('y')) + top - labelBox.y));
       subtitle.setAttribute(
         'y',
@@ -738,10 +746,11 @@ export function mountAgreement(
       );
     }
     const fullNotes = [
-      ...(routingWarning ? ['一部の線が重なっています。'] : []),
-      ...fullHeadings.map(({ group }) => group.label),
-      ...overflowDetails.map((r) => r.fullText ?? r.text),
-      ...omittedSubtitles,
+      ...new Set([
+        ...fullHeadings.map(({ group }) => group.label),
+        ...overflowDetails.map((r) => r.fullText ?? r.text),
+        ...omittedSubtitles,
+      ]),
     ];
     if (fullNotes.length) svg.dataset.annotationLegend = JSON.stringify(fullNotes);
     else delete svg.dataset.annotationLegend;
@@ -796,6 +805,8 @@ export function mountAgreement(
     if (document.hidden) svg.pauseAnimations();
     else if (!reduced.matches) svg.unpauseAnimations();
     svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
+    el<HTMLElement>('.map-scroll-note span').hidden =
+      canvas.scrollWidth <= canvas.clientWidth && canvas.scrollHeight <= canvas.clientHeight;
     if (previewPosition !== undefined) {
       const previewStep = layout.steps[previewPosition - 1];
       if (previewStep) {
@@ -892,8 +903,8 @@ export function mountAgreement(
       : !layout.steps.length
         ? 'この章には、この観点のステップがありません。'
         : perspective === 'process'
-          ? layout.width < 700
-            ? '上から下へ、番号の順に読みます。'
+          ? layout.corridors || window.innerWidth <= 700
+            ? '番号の順に読みます。番号札から線をたどってください。'
             : '番号は処理の順番です。隣の列へ進み、分岐先は縦に並びます。'
           : detailed
             ? '番号の順に説明します。線は設計上の意図で、通信成立や実効権限を示しません。'
@@ -1025,9 +1036,26 @@ export function mountAgreement(
           : perspective === 'security'
             ? ['trustLevel']
             : [];
+    const viewportKey = `${cachedKey}:${window.innerWidth}:${window.innerHeight}`;
+    if (!printing && canvas.offsetParent !== null && canvasViewportKey !== viewportKey) {
+      canvasViewportKey = viewportKey;
+      canvas.style.maxHeight = '';
+      for (let pass = 0; pass < 2; pass++) {
+        const available =
+          window.innerHeight -
+          Math.max(0, canvas.getBoundingClientRect().top) -
+          (getComputedStyle(el('.playback-panel')).position === 'fixed'
+            ? el('.playback-panel').getBoundingClientRect().height
+            : 0) -
+          8;
+        canvas.style.maxHeight = `${Math.max(180, available)}px`;
+        el<HTMLElement>('.map-scroll-note span').hidden =
+          canvas.scrollWidth <= canvas.clientWidth && canvas.scrollHeight <= canvas.clientHeight;
+      }
+    }
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
     el('.details').innerHTML =
-      `<p class="design-note">図に書かれた情報を表示しています。${routingWarning}${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
+      `<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
     const newListKey = `${cachedKey}:${detailed}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;
@@ -1085,7 +1113,10 @@ export function mountAgreement(
         const row = el('.step-list').querySelector<HTMLElement>('[aria-current="step"]');
         if (row) {
           revealRow(row);
-        } else if (position === 0) el('.step-panel').scrollTop = 0;
+        } else if (position === 0) {
+          el('.step-panel').style.maxHeight = '';
+          el('.step-panel').scrollTop = 0;
+        }
       }
       followedKey = key;
     }
@@ -1308,14 +1339,19 @@ export function mountAgreement(
     }
     const panel = el<HTMLElement>('.step-panel');
     let top = panel.getBoundingClientRect().top;
-    const bottom =
+    let bottom =
       Math.min(window.innerHeight, el('.playback-panel').getBoundingClientRect().top) - 8;
-    if (top >= bottom - 40) {
+    const minimum =
+      el('.step-heading').getBoundingClientRect().height +
+      Math.min(row.getBoundingClientRect().height, 160) +
+      16;
+    if (top >= bottom - minimum) {
       window.scrollBy(0, top - 8);
       top = panel.getBoundingClientRect().top;
+      bottom = Math.min(window.innerHeight, el('.playback-panel').getBoundingClientRect().top) - 8;
     }
     // 固定操作部に覆われる部分を一覧のスクロール領域に含めない。
-    panel.style.maxHeight = `${Math.max(40, bottom - top)}px`;
+    panel.style.maxHeight = `${Math.max(minimum, bottom - top)}px`;
     const a = row.getBoundingClientRect(),
       b = panel.getBoundingClientRect();
     const visibleTop = Math.max(b.top, el('.step-heading').getBoundingClientRect().bottom) + 8;
@@ -1437,10 +1473,45 @@ export function mountAgreement(
     }
   };
   document.addEventListener('visibilitychange', visibilityChange);
+  el<HTMLButtonElement>('#locate-step').onclick = () => {
+    const badge = svg.querySelector<SVGGraphicsElement>('.edge.active .step-badge');
+    if (!badge) return;
+    canvas.scrollIntoView({ block: 'start', behavior: 'instant' });
+    const bounds = badge.getBoundingClientRect(),
+      frame = canvas.getBoundingClientRect();
+    canvas.scrollBy({
+      left: bounds.x + bounds.width / 2 - frame.x - canvas.clientWidth / 2,
+      top: bounds.y + bounds.height / 2 - frame.y - canvas.clientHeight / 3,
+      behavior: 'instant',
+    });
+  };
   const keydown = (event: KeyboardEvent): void => {
     if (event.target instanceof Element && event.target.closest('.sequence-scroll')) return;
     if (event.target instanceof HTMLSelectElement || event.altKey || event.ctrlKey || event.metaKey)
       return;
+    if (
+      event.target === canvas &&
+      event.shiftKey &&
+      ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
+    ) {
+      event.preventDefault();
+      canvas.scrollBy({
+        left:
+          event.key === 'ArrowLeft'
+            ? -canvas.clientWidth * 0.8
+            : event.key === 'ArrowRight'
+              ? canvas.clientWidth * 0.8
+              : 0,
+        top:
+          event.key === 'ArrowUp'
+            ? -canvas.clientHeight * 0.8
+            : event.key === 'ArrowDown'
+              ? canvas.clientHeight * 0.8
+              : 0,
+        behavior: 'instant',
+      });
+      return;
+    }
     if (free && event.target === canvas && ['+', '-', '0'].includes(event.key)) {
       event.preventDefault();
       if (event.key === '0') resetCamera();

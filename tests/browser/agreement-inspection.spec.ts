@@ -30,7 +30,9 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   );
   for (const b of frames) {
     expect(b.top).toBeGreaterThan(0);
-    expect(b.bottom).toBeLessThanOrEqual(720);
+    expect(b.bottom).toBeLessThanOrEqual(
+      await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+    );
   }
   await page.screenshot({ path: `${shots}/inspect-hover.png` });
   await page.locator('h1').hover();
@@ -522,7 +524,10 @@ test('一区画の12部品は必要時だけ折り返し、12文字名と線と�
     const positions = await page
       .locator('.node rect')
       .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
-    expect(new Set(positions.map((p) => p[0])).size).toBe(2);
+    expect(new Set(positions.map((p) => p[0])).size).toBe(1);
+    expect(await page.locator('.canvas').evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(
+      true,
+    );
     if (longCount === 0) {
       await expect(page.locator('.region')).toHaveCount(2);
       expect(new Set(positions.slice(0, 6).map((p) => p[0])).size).toBe(1);

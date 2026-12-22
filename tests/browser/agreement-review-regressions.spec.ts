@@ -75,13 +75,16 @@ test('14px の長いシーケンス文を両端のライフライン内に折り
   );
 });
 
-test('混雑のため最初から描かなかった補助行も SVG の全文に残す', async ({ page }) => {
+test('大きな図で補助行を省略しても SVG の全文に残す', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await shared(
     page,
     Array.from({ length: 12 }, (_, i) => component(`n${i}`)).join('\n'),
     Array.from({ length: 11 }, (_, i) => step(`s${i}`, 'n0', `n${i + 1}`)).join('\n'),
     async () => {
+      await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+      await page.addStyleTag({ content: '.node-subtitle { font-size: 10000px !important; }' });
+      await page.getByRole('button', { name: 'やさしく', exact: true }).click();
       await page.getByRole('button', { name: 'くわしく', exact: true }).click();
       await expect(page.locator('.node-subtitle')).toHaveCount(0);
       const svg = await page.evaluate(() =>

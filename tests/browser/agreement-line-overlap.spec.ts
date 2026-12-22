@@ -1,3 +1,4 @@
+import { parseDSL } from '../../src/core/parser.js';
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -11,6 +12,9 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 for (const surface of ['本体', '共有 HTML'])
   for (const width of [375, 1280])
     for (const fixture of [
+      'spacing-dense',
+      'spacing-roadmap',
+      'spacing-signin',
       'network-12-chain',
       'self-column',
       'network-9-return',
@@ -45,7 +49,7 @@ for (const surface of ['本体', '共有 HTML'])
             await page.goto(pathToFileURL(output).href);
           }
           await expect(page.locator('.node')).toHaveCount(
-            (readFileSync(input, 'utf8').match(/^component /gm) ?? []).length,
+            parseDSL(readFileSync(input, 'utf8')).diagram!.agreement!.components.length,
           );
           if (fixture === 'boundary-long-stops' && surface === '共有 HTML') {
             const legend = await page.evaluate(() => {
@@ -60,6 +64,20 @@ for (const surface of ['本体', '共有 HTML'])
           const positions = await page
             .locator('.node rect')
             .evaluateAll((nodes) => nodes.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
+          const scroll = await page.locator('.canvas').evaluate((element) => {
+            element.scrollLeft = 120;
+            element.scrollTop = 120;
+            return {
+              left: element.scrollLeft,
+              top: element.scrollTop,
+              width: element.scrollWidth,
+              clientWidth: element.clientWidth,
+              height: element.scrollHeight,
+              clientHeight: element.clientHeight,
+            };
+          });
+          if (scroll.width > scroll.clientWidth) expect(scroll.left).toBeGreaterThan(0);
+          if (scroll.height > scroll.clientHeight) expect(scroll.top).toBeGreaterThan(0);
           for (const detail of ['やさしく', 'くわしく']) {
             await page.getByRole('button', { name: detail, exact: true }).click();
             await expectAgreementGeometry(page);
@@ -74,6 +92,11 @@ for (const surface of ['本体', '共有 HTML'])
                   nodes.map((n) => [n.getAttribute('x'), n.getAttribute('y')]),
                 ),
             ).toEqual(positions);
+            expect(
+              await page
+                .locator('.canvas')
+                .evaluate((element) => ({ left: element.scrollLeft, top: element.scrollTop })),
+            ).toEqual({ left: scroll.left, top: scroll.top });
           }
         } finally {
           rmSync(folder, { recursive: true, force: true });
