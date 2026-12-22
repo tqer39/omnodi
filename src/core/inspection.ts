@@ -2,6 +2,7 @@ import { boardIssues, boardNodes, type AWSBoard, type BoardRule } from './aws-bo
 import { boardSinglePoints } from './aws-board-failure.js';
 import {
   stepFlowImpacts,
+  stepReached,
   stopImpactLabels,
   type StepFlows,
   type StopImpact,
@@ -169,45 +170,51 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
 }
 
 const agreementUnread = ['冗長化の欄の値', 'IAM の中身', '実際の設定', '通信の成立'];
-/** 判定の結果ごとに、再生と同じ順で手順の列を作る。 */
-function playbackRoutes(steps: AgreementStep[]): number[][] {
+/** 分岐の結果の組み合わせの上限。超える図は、一部の列だけで判定せず「判断できない」とする。 */
+export const agreementRouteLimit = 512;
+/** 判定の結果ごとに、再生と同じ順で手順の列を作る。上限を超えたら undefined を返す。 */
+function playbackRoutes(steps: AgreementStep[]): number[][] | undefined {
   const routes: number[][] = [];
-  const walk = (choices: Record<string, string>) => {
+  const walk = (choices: Record<string, string>): boolean => {
     const route = agreementPlayback(steps, choices);
     const last = steps[route.at(-1)! - 1];
     if (last?.decision && !Object.hasOwn(choices, last.id))
-      for (const outcome of last.outcomes!) walk({ ...choices, [last.id]: outcome });
-    else routes.push(route);
+      return last.outcomes!.every((outcome) => walk({ ...choices, [last.id]: outcome }));
+    routes.push(route);
+    return routes.length <= agreementRouteLimit;
   };
-  walk({});
-  return routes;
+  return walk({}) ? routes : undefined;
 }
-/** ネットワーク観点の許可の手順だけを、書いた順と分岐に沿って並べる。 */
-export function agreementStepFlows(chapter: AgreementChapter): StepFlows {
+/**
+ * ネットワーク観点の許可の手順だけを、書いた順と分岐に沿って並べる。
+ * 入口は、自分への手順を除き、どの手順の受け手にもならない送り手。
+ * そこから書いた順にたどって着かない送り手が残れば、書いた順で最初のものを入口に足し、なくなるまで続ける。
+ */
+export function agreementStepFlows(chapter: AgreementChapter): StepFlows & { tooMany?: true } {
   const network = chapter.steps.filter((s) => s.perspective === 'network');
-  const allowed = network.filter((s) => s.intent === 'allow');
-  // 自分への手順だけでは流れの入口にしない。
-  const steps = allowed.filter((s) => s.source !== s.target);
-  const targets = new Set(steps.map((s) => s.target));
-  const entries = [...new Set(steps.map((s) => s.source))].filter((id) => !targets.has(id));
-  // 入口のない往復だけの流れも外さず、書いた順で最初の送り手を入口にする。
-  const group = new Map<string, string>();
-  const find = (id: string): string =>
-    group.get(id) === undefined || group.get(id) === id ? id : find(group.get(id)!);
-  for (const s of steps) group.set(find(s.source), find(s.target));
-  for (const s of steps)
-    if (!entries.some((e) => find(e) === find(s.source))) entries.push(s.source);
-  // 流れは、手順を書いた順に並べる。
-  const first = (id: string) => steps.findIndex((s) => s.source === id);
-  return {
-    entries: entries.sort((a, b) => first(a) - first(b)),
-    routes: playbackRoutes(network).map((route) =>
-      route
-        .map((i) => network[i - 1])
-        .filter((s) => s.intent === 'allow')
-        .map((s) => ({ id: s.id, source: s.source, target: s.target })),
-    ),
+  const order = playbackRoutes(network);
+  if (!order) return { entries: [], routes: [], tooMany: true };
+  const routes = order.map((route) =>
+    route
+      .map((i) => network[i - 1])
+      .filter((s) => s.intent === 'allow')
+      .map((s) => ({ id: s.id, source: s.source, target: s.target })),
+  );
+  const steps = network.filter((s) => s.intent === 'allow' && s.source !== s.target);
+  const senders = [...new Set(steps.map((s) => s.source))];
+  const entries = senders.filter((id) => !steps.some((s) => s.target === id));
+  const reached = new Set<string>();
+  const add = (entry: string) => {
+    reached.add(entry);
+    for (const route of routes) for (const id of stepReached(route, entry)) reached.add(id);
   };
+  entries.forEach(add);
+  for (const id of senders)
+    if (!reached.has(id)) {
+      entries.push(id);
+      add(id);
+    }
+  return { entries: senders.filter((id) => entries.includes(id)), routes };
 }
 export interface AgreementPoints {
   marks: Map<string, StopImpact>;
@@ -227,6 +234,19 @@ export function agreementSinglePoints(
   label: (id: string) => string = (id) => id,
 ): AgreementPoints {
   const input = agreementStepFlows(chapter);
+  if (input.tooMany)
+    return {
+      marks: new Map(),
+      checked: 0,
+      unreached: [],
+      unknown: `分岐の結果の組み合わせが ${agreementRouteLimit} 通りを超えるため判断できない（分岐が多すぎる）`,
+    };
+  // 自分への手順だけの章には入口がなく、点検する流れはない。
+  if (
+    input.routes.some((r) => r.length) &&
+    input.routes.every((r) => r.every((l) => l.source === l.target))
+  )
+    return { marks: new Map(), checked: 0, unreached: [] };
   if (!input.routes.some((r) => r.length))
     return {
       marks: new Map(),

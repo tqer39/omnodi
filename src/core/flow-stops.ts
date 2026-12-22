@@ -84,23 +84,25 @@ export interface FlowImpact {
 /**
  * その流れでたどれる手順と、手順ごとの次の手順。手順 i（受け手 v）の次に進めるのは、
  * v から始まる、より後に書かれた手順のうち、間にこの流れでたどれる手順が v へ着いていないものだけ。
- * v へ着く手順の後は、着いた後に続ける。別の流れの手順が v へ着いても区切りにしない。
+ * つまり、各手順は、その送り手へ最後に着いた、この流れでたどれる手順から続く。
+ * 別の流れの手順が v へ着いても区切りにしない。手順の数に比例する時間で決まる。
  */
 function stepTransitions(route: FlowLine[], entry: string): Map<number, number[]> {
   const next = new Map<number, number[]>();
-  for (let m = 0; m < route.length; m++) {
-    const from = [...next.keys()].filter((i) => {
-      const v = route[i].target;
-      return (
-        v === route[m].source &&
-        ![...next.keys()].some((k) => k > i && k < m && route[k].target === v)
-      );
-    });
-    if (route[m].source !== entry && !from.length) continue;
-    for (const i of from) next.get(i)!.push(m);
+  const lastArrival = new Map<string, number>();
+  route.forEach((step, m) => {
+    const from = lastArrival.get(step.source);
+    if (step.source !== entry && from === undefined) return;
+    if (from !== undefined) next.get(from)!.push(m);
     next.set(m, []);
-  }
+    lastArrival.set(step.target, m);
+  });
   return next;
+}
+/** 入口から書いた順にたどって着く部品。入口の補いに使う。自分への手順は数えない。 */
+export function stepReached(route: FlowLine[], entry: string): Set<string> {
+  const moving = route.filter((l) => l.source !== l.target);
+  return new Set([...stepTransitions(moving, entry).keys()].map((i) => moving[i].target));
 }
 /**
  * 入口から書いた順に進んで着く終点と、終点までの経路にある手順。
@@ -125,12 +127,10 @@ function stepPaths(
       }
   const end = (i: number) =>
     route[i].target === entry || !route.some((l) => l.source === route[i].target);
-  const onPath = new Set([...forward].filter(end));
-  for (let size = -1; size !== onPath.size;) {
-    size = onPath.size;
-    for (const i of forward)
-      if (!onPath.has(i) && next.get(i)!.some((m) => onPath.has(m))) onPath.add(i);
-  }
+  // 次の手順はいつも後に書かれているので、後ろから 1 度たどれば終点へ続く手順が決まる。
+  const onPath = new Set<number>();
+  for (const i of [...forward].sort((x, y) => y - x))
+    if (end(i) || next.get(i)!.some((m) => onPath.has(m))) onPath.add(i);
   return {
     ends: new Set([...forward].filter(end).map((i) => route[i].target)),
     steps: [...onPath].sort((x, y) => x - y),
@@ -150,8 +150,10 @@ export function stepFlowImpacts(input: StepFlows): {
   const flows: string[] = [];
   const unreached: string[] = [];
   const impacts = new Map<string, FlowImpact>();
+  // 自分への手順はどこへも進まず、入口への帰着にもしない。
+  const routes = input.routes.map((route) => route.filter((l) => l.source !== l.target));
   const ends = (entry: string, removed?: string) =>
-    input.routes.flatMap((route, r) =>
+    routes.flatMap((route, r) =>
       [...stepPaths(route, entry, removed).ends].map((id) => `${r}:${id}`),
     );
   for (const entry of input.entries) {
@@ -162,7 +164,7 @@ export function stepFlowImpacts(input: StepFlows): {
     }
     flows.push(entry);
     const parts = new Set(
-      input.routes.flatMap((route) =>
+      routes.flatMap((route) =>
         stepPaths(route, entry).steps.flatMap((i) => [route[i].source, route[i].target]),
       ),
     );

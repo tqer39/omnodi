@@ -605,34 +605,37 @@ test('合意用の図は書いた手順の順でたどり、往復の途中を�
  * docs/2d-inspection.md の合意用の図の定義をそのまま書いた総当たりの判定。
  * 手順の番号の増える並びをすべて列挙し、定義どおりの経路かを 1 つずつ確かめる。
  * 手順がその流れでたどれるかは、それより前の手順だけで決まるので、番号の順に決める。
+ * 自分への手順は経路に数えないので、先に除く。
  */
-function stepBruteForce(entries: string[], routes: FlowLine[][]) {
-  const sequences = (route: FlowLine[], entry: string) => {
-    const inFlow = new Set<number>();
-    const valid: number[][] = [];
-    for (let k = 0; k < route.length; k++)
-      for (let mask = 0; mask < 1 << k; mask++) {
-        const seq = [...route.keys()].filter((i) => i < k && mask & (1 << i)).concat(k);
-        if (route[seq[0]].source !== entry) continue;
-        const ordered = seq.every((m, n) => {
-          if (!n) return true;
-          const i = seq[n - 1];
-          const v = route[i].target;
-          // 次の手順は受け手 v から始まり、間にこの流れでたどれる手順が v へ着いていない。
-          return (
-            route[m].source === v &&
-            ![...inFlow].some((j) => j > i && j < m && route[j].target === v)
-          );
-        });
-        if (!ordered) continue;
-        valid.push(seq);
-        inFlow.add(k);
-      }
-    return valid;
-  };
+function bruteSequences(route: FlowLine[], entry: string): number[][] {
+  const inFlow = new Set<number>();
+  const valid: number[][] = [];
+  for (let k = 0; k < route.length; k++)
+    for (let mask = 0; mask < 1 << k; mask++) {
+      const seq = [...route.keys()].filter((i) => i < k && mask & (1 << i)).concat(k);
+      if (route[seq[0]].source !== entry) continue;
+      const ordered = seq.every((m, n) => {
+        if (!n) return true;
+        const i = seq[n - 1];
+        const v = route[i].target;
+        // 次の手順は受け手 v から始まり、間にこの流れでたどれる手順が v へ着いていない。
+        return (
+          route[m].source === v && ![...inFlow].some((j) => j > i && j < m && route[j].target === v)
+        );
+      });
+      if (!ordered) continue;
+      valid.push(seq);
+      inFlow.add(k);
+    }
+  return valid;
+}
+const withoutSelf = (routes: FlowLine[][]) =>
+  routes.map((route) => route.filter((l) => l.source !== l.target));
+function stepBruteForce(entries: string[], input: FlowLine[][]) {
+  const routes = withoutSelf(input);
   const pathEnds = (route: FlowLine[], entry: string, removed?: string) => {
     const found = new Set<string>();
-    for (const seq of sequences(route, entry)) {
+    for (const seq of bruteSequences(route, entry)) {
       if (seq.some((i) => route[i].source === removed || route[i].target === removed)) continue;
       const last = route[seq.at(-1)!].target;
       // 終点は、どの手順の送り手にもならない部品か、この流れの入口へ戻った所。
@@ -661,29 +664,102 @@ function stepBruteForce(entries: string[], routes: FlowLine[][]) {
     }
   return { flows, unreached, impacts };
 }
+type BruteStep = FlowLine & {
+  allow: boolean;
+  decision?: boolean;
+  branch?: string;
+  outcome?: string;
+  terminal?: boolean;
+};
+/**
+ * 分岐の定義をそのまま書いた列の作り方。すべての判定の結果の組み合わせを試し、
+ * 分岐の手順は、その判定を通り、その結果を選んだときだけ入れる。終了の手順を入れたら止める。
+ */
+function bruteRoutes(chapter: BruteStep[]): FlowLine[][] {
+  const decisions = chapter.filter((s) => s.decision);
+  const routes: FlowLine[][] = [];
+  for (let combo = 0; combo < 1 << decisions.length; combo++) {
+    const choice = new Map(decisions.map((d, i) => [d.id, combo & (1 << i) ? 'b' : 'a']));
+    const taken = new Set<string>();
+    const route: BruteStep[] = [];
+    for (const step of chapter) {
+      if (step.branch && (!taken.has(step.branch) || choice.get(step.branch) !== step.outcome))
+        continue;
+      taken.add(step.id);
+      route.push(step);
+      if (step.terminal) break;
+    }
+    routes.push(route.filter((s) => s.allow));
+  }
+  return routes;
+}
 /**
  * 入口の定義をそのまま書いた判定。自分への手順を除き、どの手順の受け手にもならない送り手が入口。
- * そのような送り手のない、つながった部品の組では、書いた順で最初の送り手を入口にする。
+ * 入口から書いた順にたどって着かない送り手が残れば、書いた順で最初のものを入口に足し、なくなるまで続ける。
  * 入口は、送り手として最初に書いた順に並べる。
  */
-function bruteEntries(route: FlowLine[]): string[] {
-  const moving = route.filter((l) => l.source !== l.target);
+function bruteEntries(chapter: BruteStep[], routes: FlowLine[][]): string[] {
+  const moving = chapter.filter((l) => l.allow && l.source !== l.target);
   const senders = [...new Set(moving.map((l) => l.source))];
-  const linked = (id: string) => {
-    const seen = new Set([id]);
-    for (let size = 0; size !== seen.size;) {
-      size = seen.size;
-      for (const l of moving)
-        if (seen.has(l.source) || seen.has(l.target)) seen.add(l.source).add(l.target);
-    }
-    return seen;
-  };
   const result = senders.filter((id) => !moving.some((l) => l.target === id));
-  for (const id of senders) if (!result.some((e) => linked(e).has(id))) result.push(id);
+  const covered = () =>
+    new Set([
+      ...result,
+      ...result.flatMap((entry) =>
+        withoutSelf(routes).flatMap((route) =>
+          bruteSequences(route, entry).map((seq) => route[seq.at(-1)!].target),
+        ),
+      ),
+    ]);
+  for (;;) {
+    const missing = senders.find((id) => !covered().has(id));
+    if (missing === undefined) break;
+    result.push(missing);
+  }
   return senders.filter((id) => result.includes(id));
 }
 const sortImpacts = (m: Map<string, { impact: string; flows: string[] }>) =>
   [...m].map(([id, v]) => [id, v.impact, [...v.flows].sort()]).sort();
+const networkBase = parseDSL(
+  readFileSync('examples/agreement-order.infra', 'utf8'),
+).diagram!.agreement!.flows[0].chapters[0].steps.find((s) => s.perspective === 'network')!;
+/** 架空の手順から合意用の章を作る。 */
+const chapterOf = (list: BruteStep[]) => ({
+  id: 'c',
+  label: '架空の章',
+  components: [],
+  steps: list.map((s) => ({
+    ...networkBase,
+    id: s.id,
+    source: s.source,
+    target: s.target,
+    intent: s.allow ? ('allow' as const) : ('block' as const),
+    facts: [],
+    decision: undefined,
+    outcomes: undefined,
+    branch: undefined,
+    outcome: undefined,
+    terminal: undefined,
+    ...(s.decision ? { decision: '架空の判定', outcomes: ['a', 'b'] } : {}),
+    ...(s.branch ? { branch: s.branch, outcome: s.outcome } : {}),
+    ...(s.terminal ? { terminal: true } : {}),
+  })),
+});
+/** 実装と、定義をそのまま書いた判定を、入口の一覧も含めて比べる。 */
+function compareWithBrute(list: BruteStep[], label = JSON.stringify(list)) {
+  const routes = bruteRoutes(list);
+  const entries = bruteEntries(list, routes);
+  const input = agreementStepFlows(chapterOf(list));
+  assert.deepEqual(input.entries, entries, label);
+  const expected = stepBruteForce(entries, routes);
+  const actual = stepFlowImpacts(input);
+  assert.deepEqual(actual.flows, expected.flows, label);
+  assert.deepEqual(actual.unreached, expected.unreached, label);
+  assert.deepEqual(sortImpacts(actual.impacts), sortImpacts(expected.impacts), label);
+  return { entries, actual };
+}
+const plain = (pairs: [string, string][]): BruteStep[] =>
+  pairs.map(([source, target], i) => ({ id: `s${i}`, source, target, allow: true }));
 
 test('合意用の図の判定は、小さな手順の列をたくさん作り、総当たりの判定と結果が一致する', () => {
   let seed = 41;
@@ -709,51 +785,110 @@ test('合意用の図の判定は、小さな手順の列をたくさん作り�
   }
 });
 
-test('合意用の章から入口も含めて判定し、入口の決め方とも独立の総当たりの判定と一致する', () => {
+test('合意用の章から入口と分岐も含めて判定し、独立の総当たりの判定と一致する', () => {
   let seed = 7;
   const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
-  const base = parseDSL(
-    readFileSync('examples/agreement-order.infra', 'utf8'),
-  ).diagram!.agreement!.flows[0].chapters[0].steps.find((s) => s.perspective === 'network')!;
   let multi = 0;
   let merged = 0;
+  let branched = 0;
   for (let round = 0; round < 3000; round++) {
     const nodes = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].slice(0, 5 + Math.floor(random() * 2));
     const pick = () => nodes[Math.floor(random() * nodes.length)];
-    // 複数の入口が同じ部品（n1）へ合流する形を多めに作る。自己ループ・輪・近道も含む。
-    const pairs = Array.from({ length: 3 + Math.floor(random() * 6) }, () => {
-      const source = pick();
-      return [source, random() < 0.3 ? 'n1' : pick()] as const;
-    });
-    const chapter = {
-      id: 'c',
-      label: '架空の章',
-      components: nodes,
-      steps: pairs.map(([source, target], i) => ({
-        ...base,
+    // 複数の入口が同じ部品（n1）へ合流する形、自己ループ・輪・近道・止める手順・分岐・終了を含む。
+    const list: BruteStep[] = [];
+    const count = 3 + Math.floor(random() * 6);
+    for (let i = 0; i < count; i++) {
+      const decisions = list.filter((s) => s.decision);
+      const step: BruteStep = {
         id: `s${i}`,
-        source,
-        target,
-        facts: [],
-      })),
-    };
-    const route = steps(pairs.map(([a, b]) => [a, b]));
-    const entries = bruteEntries(route);
-    const input = agreementStepFlows(chapter);
-    const label = JSON.stringify(pairs);
-    assert.deepEqual(input.entries, entries, label);
-    const expected = stepBruteForce(entries, [route]);
-    const actual = stepFlowImpacts(input);
-    assert.deepEqual(actual.flows, expected.flows, label);
-    assert.deepEqual(actual.unreached, expected.unreached, label);
-    assert.deepEqual(sortImpacts(actual.impacts), sortImpacts(expected.impacts), label);
+        source: pick(),
+        target: random() < 0.3 ? 'n1' : pick(),
+        allow: random() > 0.1,
+      };
+      if (decisions.length && random() < 0.4) {
+        step.branch = decisions[Math.floor(random() * decisions.length)].id;
+        step.outcome = random() < 0.5 ? 'a' : 'b';
+      }
+      if (decisions.length < 3 && random() < 0.2) step.decision = true;
+      else if (random() < 0.08) step.terminal = true;
+      list.push(step);
+    }
+    const { entries } = compareWithBrute(list);
     if (entries.length > 1) multi++;
-    if (entries.filter((e) => route.some((l) => l.source === e && l.target === 'n1')).length > 1)
+    if (entries.filter((e) => list.some((l) => l.source === e && l.target === 'n1')).length > 1)
       merged++;
+    if (list.some((s) => s.branch)) branched++;
   }
-  // 生成した図に、入口が複数の図と、入口が同じ部品へ合流する図が十分に含まれている。
+  // 生成した図に、入口が複数の図、入口が同じ部品へ合流する図、分岐のある図が十分に含まれている。
   assert.ok(multi > 300, String(multi));
   assert.ok(merged > 100, String(merged));
+  assert.ok(branched > 500, String(branched));
+});
+
+test('入口は向きのある手順で補い、自分への手順は帰着にしない（総当たりとも一致）', () => {
+  // u→api、api→u、api→store、monitor→store：monitor から着かない u も入口として残す。
+  const two = compareWithBrute(
+    plain([
+      ['u', 'api'],
+      ['api', 'u'],
+      ['api', 'store'],
+      ['monitor', 'store'],
+    ]),
+  );
+  assert.deepEqual(two.entries, ['u', 'monitor']);
+  assert.deepEqual(two.actual.impacts.get('api'), { impact: 'stop', flows: ['u'] });
+  assert.deepEqual(two.actual.impacts.get('store'), { impact: 'stop', flows: ['monitor'] });
+  // u→u、u→a、a→z：自分への手順で入口へ戻ったとはみなさず、a と z は全体停止。
+  const self = compareWithBrute(
+    plain([
+      ['u', 'u'],
+      ['u', 'a'],
+      ['a', 'z'],
+    ]),
+  );
+  assert.deepEqual(self.entries, ['u']);
+  assert.deepEqual(sortImpacts(self.actual.impacts), [
+    ['a', 'stop', ['u']],
+    ['z', 'stop', ['u']],
+  ]);
+  // 分岐が 5 つ続く図（32 通り）も、総当たりと一致する。
+  const many: BruteStep[] = [{ id: 'start', source: 'u', target: 'api', allow: true }];
+  for (let k = 0; k < 5; k++)
+    many.push(
+      { id: `d${k}`, source: 'api', target: 'db', allow: true, decision: true },
+      { id: `a${k}`, source: 'db', target: 'api', allow: true, branch: `d${k}`, outcome: 'a' },
+      { id: `b${k}`, source: 'db', target: 'cache', allow: true, branch: `d${k}`, outcome: 'b' },
+    );
+  many.push({ id: 'end', source: 'api', target: 'u', allow: true });
+  compareWithBrute(many, '分岐が 5 つ続く図');
+});
+
+test('分岐が多すぎる図は、一部の列だけで判定せず、時間をかけずに判断できないとする', () => {
+  const report = (decisions: number) => {
+    const list: BruteStep[] = [{ id: 'start', source: 'u', target: 'api', allow: true }];
+    for (let k = 0; k < decisions; k++)
+      list.push(
+        { id: `d${k}`, source: 'api', target: 'db', allow: true, decision: true },
+        { id: `a${k}`, source: 'db', target: 'api', allow: true, branch: `d${k}`, outcome: 'a' },
+        { id: `b${k}`, source: 'db', target: 'api', allow: true, branch: `d${k}`, outcome: 'b' },
+      );
+    list.push({ id: 'end', source: 'api', target: 'u', allow: true });
+    const started = performance.now();
+    const points = agreementSinglePoints(chapterOf(list));
+    return { points, time: performance.now() - started };
+  };
+  // 30 の判定（2^30 通り）は上限で止め、判断できないとする。
+  const many = report(30);
+  assert.match(many.points.unknown ?? '', /分岐が多すぎる/);
+  assert.equal(many.points.marks.size, 0);
+  assert.ok(many.time < 2000, `${many.time}ms`);
+  // 上限以内（2^9 = 512 通り）は、すべての列で判定する。
+  const within = report(9);
+  assert.equal(within.points.unknown, undefined);
+  assert.equal(within.points.marks.get('db'), 'stop');
+  assert.ok(within.time < 2000, `${within.time}ms`);
+  const over = report(10);
+  assert.match(over.points.unknown ?? '', /512 通りを超える/);
 });
 
 test('別の入口から同じ部品へ着く手順は、帰着とみなさず、どちらの流れも判定する', () => {
