@@ -81,6 +81,7 @@ export function standaloneSVG(svg: SVGSVGElement): string {
     ...(svg.dataset.annotationLegend
       ? ['注記の全文', ...JSON.parse(svg.dataset.annotationLegend)]
       : []),
+    ...(svg.dataset.sourceLegend ? ['アプリの処理', ...JSON.parse(svg.dataset.sourceLegend)] : []),
   ];
   if (rows.length) {
     const lines = rows.flatMap((row) =>
@@ -98,7 +99,7 @@ export function standaloneSVG(svg: SVGSVGElement): string {
       text.setAttribute('y', String(viewBox.height + 30 + index * 22));
       text.setAttribute(
         'style',
-        `fill:${color};stroke:none;font-size:14px;text-anchor:start;font-weight:${['分岐と終了の凡例', '注記の全文'].includes(line) ? 600 : 400}`,
+        `fill:${color};stroke:none;font-size:14px;text-anchor:start;font-weight:${['分岐と終了の凡例', '注記の全文', 'アプリの処理'].includes(line) ? 600 : 400}`,
       );
       text.textContent = line;
       group.append(text);

@@ -4,7 +4,12 @@ import {
   agreementFactDetail,
 } from '../core/agreement-details.js';
 import { agreementPerspectives } from '../core/model.js';
-import type { Agreement, AgreementPerspective, AgreementFact } from '../core/model.js';
+import type {
+  Agreement,
+  AgreementPerspective,
+  AgreementFact,
+  AgreementStep,
+} from '../core/model.js';
 import {
   layoutAgreement,
   routeAgreement,
@@ -29,6 +34,12 @@ import {
   rewindAgreementChoices,
 } from '../core/agreement-playback.js';
 import { agreementSequence } from './sequence.js';
+import { hasAgreementTrace } from '../core/agreement-source.js';
+import {
+  agreementSourceBadge,
+  agreementSourceLegend,
+  agreementSourcePanel,
+} from './source-panel.js';
 import { agreementBranchLegend } from '../core/agreement-legend.js';
 
 const escape = (text: string): string =>
@@ -57,6 +68,8 @@ export interface AgreementViewState {
   perspective: AgreementPerspective;
   preferredPerspective?: AgreementPerspective;
   detailed: boolean;
+  /** コードとの対応がない章では「くわしく」で表示し、対応がある章へ戻ると復元する。 */
+  sourceView?: boolean;
   loop?: boolean;
   wideSteps?: boolean;
   build: boolean;
@@ -72,7 +85,7 @@ export function mountAgreement(
   agreement: Agreement,
   title = '合意用の設計',
   initial?: AgreementViewState,
-  options: { allowFree?: boolean } = {},
+  options: { allowFree?: boolean; printPrivateSource?: () => boolean } = {},
 ): (() => void) & { getState: () => AgreementViewState } {
   const chapters = agreement.flows.flatMap((flow) =>
     flow.chapters.map((chapter) => ({ flow, chapter })),
@@ -85,7 +98,10 @@ export function mountAgreement(
     preferredPerspective,
     initial?.perspective,
   );
-  let detailed = initial?.detailed ?? false;
+  const traceable = hasAgreementTrace(chapters.flatMap(({ chapter }) => chapter.steps));
+  let sourceView = traceable && (initial?.sourceView ?? false);
+  let detailed = sourceView || (initial?.detailed ?? false);
+  const sourceShown = () => sourceView && hasAgreementTrace(currentChapter()?.steps ?? []);
   const factLabel = (key: string): string => {
     const labels = detailed ? factLabels : simpleFactLabels;
     return Object.hasOwn(labels, key) ? labels[key] : key;
@@ -117,6 +133,7 @@ export function mountAgreement(
     due = 0;
   let listKey = '';
   let branchKey = '';
+  let sourceKey = '';
   let rebuildingList = false;
   let followedKey = '';
   let followedSequenceKey = '';
@@ -141,6 +158,53 @@ export function mountAgreement(
     </section><section class="details" aria-label="図の説明"></section>`;
   const el = <T extends Element = HTMLElement>(selector: string): T =>
     root.querySelector<T>(selector)!;
+  // 対応がない既存の図では、要素も文も増やさない。
+  if (traceable) {
+    el('.reader-help').append(
+      '「アプリの処理」は、手順に対応する API・関数・分岐。対応がない章では選べません。',
+    );
+    el('.reader-help').id = 'source-help';
+    el('.caption').insertAdjacentHTML(
+      'beforeend',
+      '<button id="source-jump" hidden>対応するコードを読む</button>',
+    );
+    el('.diagram-layout').insertAdjacentHTML(
+      'afterend',
+      '<section class="source-panel" id="source-panel" tabindex="-1" aria-label="アプリの処理" hidden></section>',
+    );
+    el<HTMLButtonElement>('#source-jump').onclick = () => {
+      const panel = el<HTMLElement>('.source-panel');
+      panel.scrollIntoView({ block: 'start', behavior: 'instant' });
+      panel.focus({ preventScroll: true });
+    };
+  }
+  function renderSource(steps: AgreementStep[], step?: AgreementStep): void {
+    if (!traceable) return;
+    const panel = el<HTMLElement>('.source-panel');
+    const shown = sourceShown();
+    panel.hidden = !shown;
+    el('#source-jump').hidden = !shown || !step;
+    const hidePrivate = printing && !options.printPrivateSource?.();
+    const key = shown
+      ? JSON.stringify([cachedKey, step?.id, step && choices[step.id], hidePrivate])
+      : '';
+    // 一覧の確認表示でも、押下中のリンクを置き換えない。
+    if (key === sourceKey) return;
+    sourceKey = key;
+    const focused = panel.contains(document.activeElement);
+    panel.innerHTML = shown
+      ? agreementSourcePanel({
+          agreement,
+          steps,
+          step,
+          position,
+          choice: step && choices[step.id],
+          hidePrivate,
+        })
+      : '';
+    // 読んでいたリンクが置き換わっても、キーボードで次の手順へ進める。
+    if (focused && shown) panel.focus({ preventScroll: true });
+  }
   const select = el<HTMLSelectElement>('select');
   select.innerHTML = chapters
     .map(
@@ -323,12 +387,18 @@ export function mountAgreement(
       'detail',
       [
         ['simple', 'やさしく', !detailed],
-        ['full', 'くわしく', detailed],
+        ['full', 'くわしく', detailed && !sourceShown()],
+        ...(traceable
+          ? [['source', 'アプリの処理', sourceShown()] as [string, string, boolean]]
+          : []),
       ],
       (value) => {
-        detailed = value === 'full';
+        sourceView = value === 'source';
+        detailed = value !== 'simple';
       },
+      (value) => value === 'source' && !hasAgreementTrace(currentChapter()?.steps ?? []),
     );
+    if (traceable) el('#detail').setAttribute('aria-describedby', 'source-help');
     segments(
       'presentation',
       [
@@ -425,6 +495,8 @@ export function mountAgreement(
       el('.branch-panel').setAttribute('aria-live', 'off');
       el('.sequence-scroll').replaceChildren();
       delete svg.dataset.branchLegend;
+      delete svg.dataset.sourceLegend;
+      renderSource(layout.steps);
       branchKey = '';
       position = 0;
       resetPreview();
@@ -760,6 +832,9 @@ export function mountAgreement(
     ];
     if (fullNotes.length) svg.dataset.annotationLegend = JSON.stringify(fullNotes);
     else delete svg.dataset.annotationLegend;
+    const sourceLegend = sourceShown() ? agreementSourceLegend(agreement, layout.steps) : [];
+    if (sourceLegend.length) svg.dataset.sourceLegend = JSON.stringify(sourceLegend);
+    else delete svg.dataset.sourceLegend;
     // 字体ごとの基準線の差を吸収し、札の枠と経路を動かさず文字を中央へ置く。
     for (const badge of svg.querySelectorAll<SVGRectElement>('.step-badge')) {
       const text = badge.nextElementSibling as SVGTextElement;
@@ -1071,9 +1146,12 @@ export function mountAgreement(
       }
     }
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
+    if (sourceShown() && step)
+      el('#current-facts').insertAdjacentHTML('afterbegin', agreementSourceBadge(step));
+    renderSource(layout.steps, step);
     el('.details').innerHTML =
       `<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
-    const newListKey = `${cachedKey}:${detailed}:${route.join(',')}`;
+    const newListKey = `${cachedKey}:${detailed}:${sourceShown()}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;
       rebuildingList = true;
@@ -1081,7 +1159,7 @@ export function mountAgreement(
         .filter((_s, i) => route.includes(i + 1))
         .map(
           (s) =>
-            `<li role="option" tabindex="-1" data-position="${layout.steps.indexOf(s) + 1}" value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><span class="step-indicator" aria-hidden="true">▶</span><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(agreementDescription(s, detailed))} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${
+            `<li role="option" tabindex="-1" data-position="${layout.steps.indexOf(s) + 1}" value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><span class="step-indicator" aria-hidden="true">▶</span><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(agreementDescription(s, detailed))} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${sourceShown() ? agreementSourceBadge(s) : ''}${
               detailed
                 ? factList(s.facts, keys)
                 : factList(
@@ -1697,6 +1775,7 @@ export function mountAgreement(
         perspective,
         preferredPerspective,
         detailed,
+        ...(sourceView ? { sourceView } : {}),
         loop,
         wideSteps,
         build,

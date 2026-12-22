@@ -156,6 +156,58 @@ step save desk -> archive perspective=process action="資料を保管する" des
 ステップには `protocol`、`port`、`authMethod`、`tokenType`、`permission`、`permissionScope`、`encryption` を使用します。
 これらの値から許可を自動判定しません。合意用画面の配置は、次の明示された情報だけを使います。
 
+### 手順とアプリの処理の対応
+
+手順が、アプリのどの API・関数・判定に当たるかを任意で書けます。`agreement` 直下の `source` に読んだリポジトリとコミットを、`step` のブロックの `trace` に対応を書きます。完全な架空例は [agreement-source.infra](../examples/agreement-source.infra) です。
+
+```text
+source site repository="https://git.example.com/sample/member-site" commit="0123456789abcdef0123456789abcdef01234567" visibility=public
+
+step verify visitor -> web perspective=process action="戻り先で確かめる" description="会員サイトが確認用の値と期限を確かめます。" intent=allow decision="確認用の値と期限が正しいか" outcomes=["正しい", "正しくない"] {
+  trace source=site state=confirmed endpoint="GET /callback" {
+    call callback file="src/auth/callback.ts" lines=[8, 40] description="Cookie の値と期限を順に確かめる"
+    check state file="src/auth/callback.ts" lines=[14, 17] description="確認用の値が一致しない" outcome="正しくない" response="400 invalid state"
+    result description="両方を通ると会員の取得へ進む" outcome="正しい"
+  }
+}
+```
+
+これは各宣言の抜粋です。`source` は `component` と同じ場所に書きます。
+
+| 宣言         | 必須                               | 任意                                                                       |
+| ------------ | ---------------------------------- | -------------------------------------------------------------------------- |
+| `source ID`  | `repository`、`commit`             | `visibility=public` または `private`                                       |
+| `trace`      | `state`。コードなし以外は `source` | `endpoint`。推測・コードなしでは `reason` が必須                           |
+| `call 名前`  | `file`、`lines`、`description`     | `function`、`state`、`reason`                                              |
+| `check 名前` | `file`、`lines`、`description`     | `outcome`（判定の結果）、`response`（応答）、`function`、`state`、`reason` |
+| `result`     | `description`                      | `outcome`、`state`、`reason`                                               |
+
+- `repository` は `https` の URL だけです。利用者名・パスワード・`?` 以降・`#` 以降を含む URL は拒否します。`commit` は省略しない 40 桁または 64 桁で、二重引用符で囲みます。
+- `file` はリポジトリのルートからの相対パス、`lines` は `[開始行, 終了行]` です。絶対パス・`..`・`\` は拒否します。
+- `source` の ID は合意用データ全体で、`call` と `check` の名前は同じ `trace` の中で一意です。同じ関数を 2 度呼ぶ場合や、名前に使えない記号を含む関数は、別の名前を付けて `function="Cart.total?"` のように本来の名前を書きます。
+- `call` は書いた順が処理の順番です。`outcome` は同じ `step` の `outcomes` のいずれかと一致させます。条件式の評価やコードの実行はしません。
+- 1 つの `step` に書ける `trace` は 1 つです。
+
+| `state`       | 画面の表示   | 使うとき                                                                          |
+| ------------- | ------------ | --------------------------------------------------------------------------------- |
+| `confirmed`   | コードで確認 | 固定したコミットで該当箇所を読んだ。`call` または `check` が 1 つ以上必要         |
+| `tentative`   | 推測         | 設定や動的な呼び出しなどで言い切れない。`reason` が必要                           |
+| `unavailable` | コードなし   | 外部サービスの内部など、読めるコードがない。`reason` が必要で、関数や行は書けない |
+
+「コードで確認」は、そのコミットを読んだ対応という意味です。実行結果・到達・全分岐の網羅は示しません。1 つの手順に確認と推測が混じる場合は、`call`・`check`・`result` のすべてに `state` を書きます。手順全体は弱い側の「推測」で表示します。`trace` を書かない手順は「対応の記載なし」で、コードなしとは区別します。
+
+画面では `trace` がある章だけ「アプリの処理」を選べます。初期表示は「やさしく」のままです。地図・説明・シーケンス図・分岐・ループと同じ手順を表示し、説明には「くわしく」の文を使います。対応がない章では「くわしく」に切り替え、対応がある章へ戻ると復元します。ファイル名のリンクは固定したコミットの該当行を GitHub の URL 形式で開きます。押すまで外部には接続しません。
+
+診断は `agreement.source.*` と `agreement.trace.*` です。対象の手順の ID と、宣言の行・列を示します。構文と参照の検証であり、ファイルの実在や説明の正しさは確かめません。
+
+#### 非公開リポジトリと共有
+
+`visibility=public` と書かない `source` は、省略した場合も非公開として扱います。`html` と `svg`、画面のダウンロードと印刷では、その対応・リポジトリ・コミットを書き出すデータから取り除きます。そのときは部品の `code` も取り除きます。`source` を省いたコードなしの `trace` は、宣言した `source` がすべて公開のときだけ残します。
+
+含める場合だけ、CLI では `--include-private-source true`、画面のメニューでは「非公開のコードとの対応も含める」を指定します。書き出す前に、含まれるリポジトリ・API・関数・ファイル・文を一覧にします。CLI の一覧は標準エラー出力です。設計を変えると画面の指定は解除されます。
+
+題名や手順の文に手で書いた名前は自動で消せません。取り除いた値と同じ語が残る場合は注意を表示しますが、言い換えた内容までは検出しません。`.infra`・JSON・設計ファイルの保存と `preview` は再編集用で、すべての対応を含みます。共有には使わないでください。
+
 ### 合意用画面の配置と詳しさ
 
 開発用の別入口は `agreement.html` です。`mise run agreement:preview` で、サンプルを含む
@@ -213,7 +265,7 @@ step connect api -> db perspective=network action="接続する" description="AP
 第 1 段階はデータの保存と検証までです。現在の画面・指定なしの `svg` は従来のリソースと接続を描画します。
 合意用の図は既存チャットの編集対象外です。未反映・不正な下書きでも合意用宣言を検出すると、LLM 送信とリポジトリ取得を始めず、DSL の編集を案内します。
 コメント・表示名・文字列・既存の ID に `agreement` があるだけのファイルは対象外にしません。LLM から返った合意用宣言も拒否します。
-HTML・プレビューには表示対象外の合意用データも保存されるため、共有前にはコード参照・説明・仮情報を含むデータ全体を確認してください。
+HTML・プレビューには表示対象外の合意用データも保存されるため、共有前にはコード参照・説明・仮情報を含むデータ全体を確認してください。非公開のコードとの対応は、HTML では[既定で取り除きます](#非公開リポジトリと共有)。
 合意用データだけのファイルは、現在の CLI の要素数・接続数では 0 と表示されます。
 合意用の表示・再生は開発用の別入口で確認できます。用途別の入口・新しい書き出し指定は後続段階で実装します。
 新しい構文を使うファイルは v0.2.0 では開けないため、外部利用側は利用版を固定してください。

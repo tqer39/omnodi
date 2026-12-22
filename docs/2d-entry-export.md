@@ -36,12 +36,15 @@ mise run cli -- html examples/agreement-order.infra --style agreement --out arti
 mise run cli -- svg examples/agreement-order.infra --style agreement --perspective network --detail full --out artifacts/agreement/network.svg
 ```
 
-| 指定            | 値                                                    | 省略時    |
-| --------------- | ----------------------------------------------------- | --------- |
-| `--perspective` | `process` / `network` / `authentication` / `security` | `process` |
-| `--chapter`     | DSL の章の ID（流れをまたいで一意）                   | 最初の章  |
-| `--detail`      | `simple` / `full`                                     | `simple`  |
-| `--allow-free`  | `true` / `false`（HTML の自由操作を表示するか）       | `false`   |
+| 指定                       | 値                                                    | 省略時    |
+| -------------------------- | ----------------------------------------------------- | --------- |
+| `--perspective`            | `process` / `network` / `authentication` / `security` | `process` |
+| `--chapter`                | DSL の章の ID（流れをまたいで一意）                   | 最初の章  |
+| `--detail`                 | `simple` / `full` / `source`（アプリの処理）          | `simple`  |
+| `--allow-free`             | `true` / `false`（HTML の自由操作を表示するか）       | `false`   |
+| `--include-private-source` | `true` / `false`（非公開のコードとの対応を含めるか）  | `false`   |
+
+`--include-private-source` は `--style` を指定しない `html` でも使えます。対応を書いた図では、書き出す前に含まれる情報を標準エラー出力に示します。`--detail source` の SVG には、その章・観点の対応を文字の一覧で付けます。詳細は [DSL 仕様](dsl.md#手順とアプリの処理の対応) にあります。
 
 新しい見た目の CLI SVG（`svg --style agreement`）には Playwright と Chromium が必要です。通常の配布、`--omit=dev` でのインストール、現在の Docker 実行イメージでは使えません。
 代わりに画面のメニューから SVG を書き出してください。開発環境では開発依存を導入し、`mise run browser:install` で Chromium を用意できます。共有 HTML 自体の閲覧には不要です。

@@ -1,0 +1,377 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import {
+  agreementDiagnostics,
+  agreementSourceLink,
+  agreementTraceState,
+  isPublicTrace,
+  parseDSL,
+  prepareAgreementShare,
+  serializeDSL,
+  shareableAgreement,
+  validateDiagram,
+} from '../src/core/index.js';
+import type { Agreement, AgreementTrace, Diagram } from '../src/core/model.js';
+import { readAgreementDraft, writeAgreementDraft } from '../src/core/agreement-editor.js';
+import { agreementSourceLegend, agreementSourcePanel } from '../src/agreement/source-panel.js';
+
+const source = readFileSync('examples/agreement-source.infra', 'utf8');
+const sample = (text = source): Diagram => {
+  const parsed = parseDSL(text);
+  assert.deepEqual(parsed.diagnostics, []);
+  return validateDiagram(parsed.diagram);
+};
+const semantic = (value: unknown): unknown =>
+  JSON.parse(JSON.stringify(value, (key, item) => (key === 'location' ? undefined : item)));
+const steps = (agreement: Agreement) =>
+  agreement.flows.flatMap((f) => f.chapters.flatMap((c) => c.steps));
+const trace = (agreement: Agreement, id: string): AgreementTrace =>
+  steps(agreement).find((s) => s.id === id)!.trace!;
+const codes = (text: string) => parseDSL(text).diagnostics.map((d) => d.code);
+
+test('source と trace は DSL・JSON・設計ファイルを往復しても変わらない', () => {
+  const diagram = sample();
+  assert.deepEqual(trace(diagram.agreement!, 'verify').items[0].lines, [8, 40]);
+  assert.deepEqual(semantic(sample(serializeDSL(diagram))), semantic(diagram));
+  assert.deepEqual(validateDiagram(JSON.parse(JSON.stringify(diagram))), diagram);
+  assert.deepEqual(
+    readAgreementDraft(writeAgreementDraft(diagram.agreement!)),
+    JSON.parse(JSON.stringify(diagram.agreement)),
+  );
+});
+
+test('書かれていない図には source と trace を補わず、共有でも同じデータを使う', () => {
+  for (const file of ['order', 'branch', 'audience']) {
+    const agreement = sample(readFileSync(`examples/agreement-${file}.infra`, 'utf8')).agreement!;
+    assert(!('sources' in agreement));
+    assert(steps(agreement).every((step) => !('trace' in step)));
+    assert.equal(shareableAgreement(agreement), agreement);
+    assert.deepEqual(prepareAgreementShare(agreement), { agreement, notice: [] });
+  }
+});
+
+test('参照・確度・理由・分岐・行とパスの誤りを、位置の分かる診断にする', () => {
+  const replace = (from: string, to: string) => {
+    assert(source.includes(from), from);
+    return source.replace(from, () => to);
+  };
+  for (const [from, to, code] of [
+    ['trace source=site state=confirmed', 'trace source=other state=confirmed', 'trace.source'],
+    ['trace source=site state=confirmed', 'trace state=confirmed', 'trace.source'],
+    ['trace source=site state=confirmed', 'trace source=site state=maybe', 'trace.state'],
+    ['trace source=site state=confirmed', 'trace source=site', 'trace.state'],
+    ['trace source=site state=confirmed', 'trace source=site state=tentative', 'trace.reason'],
+    [
+      ' reason="外部の本人確認サービスの内部処理で、読めるコードがない"',
+      ' reason=" "',
+      'trace.reason',
+    ],
+    ['endpoint="GET /login"', 'endpoint=""', 'trace.endpoint'],
+    ['endpoint="GET /login"', 'reason="不要な理由"', 'trace.reason'],
+    ['call redirect', 'call startLogin', 'trace.id'],
+    ['lines=[12, 28]', 'lines=[28, 12]', 'trace.lines'],
+    ['lines=[12, 28]', 'lines=[0, 12]', 'trace.lines'],
+    ['lines=[12, 28]', 'lines=[12]', 'trace.lines'],
+    ['lines=[12, 28]', 'lines=[x, y]', 'trace.lines'],
+    ['lines=[12, 28]', '', 'trace.lines'],
+    ['file="src/auth/login.ts" lines=[12, 28]', 'lines=[12, 28]', 'trace.file'],
+    ['file="src/auth/login.ts"', 'file="/src/auth/login.ts"', 'trace.file'],
+    ['file="src/auth/login.ts"', 'file="src/../../login.ts"', 'trace.file'],
+    ['file="src/auth/login.ts"', 'file="C:/login.ts"', 'trace.file'],
+    ['file="src/auth/login.ts"', 'file="src\\\\login.ts"', 'trace.file'],
+    ['file="src/auth/login.ts"', 'file="https://git.example.com/login.ts"', 'trace.file'],
+    ['file="src/auth/login.ts"', 'file="~/login.ts"', 'trace.file'],
+    [
+      'outcome="正しくない" response="400 invalid state"',
+      'outcome="別の結果" response="400 invalid state"',
+      'trace.outcome',
+    ],
+    [
+      'description="確かめた箇所ごとに理由を返す"',
+      'description="返す" outcome="正しくない"',
+      'trace.outcome',
+    ],
+    ['description="識別子で会員を 1 件探す" state=confirmed', 'description="探す"', 'trace.mixed'],
+    [
+      ' reason="呼び出しが設定で切り替わり、どちらを使うかコードだけでは決まらない"',
+      '',
+      'trace.reason',
+    ],
+    ['description="確認用の値を作り、Cookie に保存する"', 'description=""', 'trace.item'],
+    [
+      'description="確認用の値を作り、Cookie に保存する"',
+      'description="作る" response="200"',
+      'trace.item',
+    ],
+    [
+      'result description="両方を通ると会員の取得へ進む"',
+      'result description="進む" file="src/a.ts"',
+      'trace.item',
+    ],
+    ['source site ', 'source store ', 'id'],
+    ['commit="0123456789abcdef0123456789abcdef01234567"', 'commit="main"', 'source.commit'],
+    ['visibility=public', 'visibility=internal', 'source.visibility'],
+  ] as const) {
+    const parsed = parseDSL(replace(from, to));
+    const found = parsed.diagnostics.find((d) => d.code === `agreement.${code}`);
+    assert(found, `${to}: ${parsed.diagnostics.map((d) => d.code).join(', ')}`);
+    assert(found.line > 1, code);
+  }
+  // 読み取れない値は、直す場所が分かるよう宣言そのものの行を示す。
+  const bad = parseDSL(replace('lines=[14, 17]', 'lines=[17, 14]'));
+  const line = source.split('\n').findIndex((row) => row.includes('check state')) + 1;
+  assert.deepEqual(
+    bad.diagnostics.map((d) => [d.code, d.line]),
+    [['agreement.trace.lines', line]],
+  );
+  assert.match(bad.diagnostics[0].message, /check state.*対象: verify/);
+});
+
+test('認証情報などを含み得るリポジトリ URL を拒否し、値を診断に出さない', () => {
+  for (const repository of [
+    'http://git.example.com/sample/site',
+    'https://user:hidden@git.example.com/sample/site',
+    'https://@git.example.com/sample/site',
+    'https://git.example.com/sample/site?token=hidden',
+    'https://git.example.com/sample/site#hidden',
+    'https://git.example.com/',
+    'https://git.example.com/sample/../site',
+    'https://git.example.com\\sample',
+    'git@git.example.com:sample/site.git',
+    'javascript:alert(1)',
+    'ssh://git.example.com/sample/site',
+  ]) {
+    const result = parseDSL(
+      source.replace('"https://git.example.com/sample/member-site"', JSON.stringify(repository)),
+    );
+    const errors = result.diagnostics;
+    assert(
+      errors.some((d) => d.code === 'agreement.source.repository'),
+      repository,
+    );
+    assert(!JSON.stringify(errors).includes('hidden'));
+  }
+});
+
+test('コードなしの手順に、関数・ファイル・行や確認の印を書かせない', () => {
+  const unavailable = 'reason="外部の本人確認サービスの内部処理で、読めるコードがない"';
+  for (const item of [
+    'call guess file="src/guess.ts" lines=[1, 2] description="推測の関数"',
+    'check guess description="推測の判定"',
+    'result description="進む" file="src/guess.ts"',
+    'result description="進む" state=confirmed',
+  ])
+    assert(
+      codes(source.replace(unavailable, `${unavailable} { ${item} }`)).some((code) =>
+        ['agreement.trace.unavailable', 'agreement.trace.item'].includes(code),
+      ),
+      item,
+    );
+  assert(
+    codes(
+      source.replace(/(trace source=site state=confirmed endpoint="GET \/login") \{[^}]*\}/, '$1'),
+    ).includes('agreement.trace.evidence'),
+  );
+  const duplicate = source.replace(
+    unavailable,
+    `${unavailable}\n trace state=unavailable reason="二つ目"`,
+  );
+  assert.deepEqual(codes(duplicate), ['agreement.trace.duplicate']);
+});
+
+test('外部 JSON の壊れた trace も例外ではなく診断にする', () => {
+  for (const value of [
+    null,
+    [],
+    'x',
+    {},
+    { state: 'confirmed' },
+    { state: 'tentative', items: [null] },
+  ]) {
+    const agreement = structuredClone(sample().agreement!) as Agreement;
+    Object.assign(steps(agreement)[0], { trace: value });
+    assert(agreementDiagnostics(agreement).length > 0, JSON.stringify(value));
+  }
+  for (const value of [null, {}, [null], [{ id: 1 }]]) {
+    const agreement = { ...sample().agreement!, sources: value } as unknown as Agreement;
+    assert(agreementDiagnostics(agreement).length > 0, JSON.stringify(value));
+  }
+});
+
+test('確認と推測が混じる手順は推測として示し、個別の印と理由を残す', () => {
+  const agreement = sample().agreement!;
+  const mixed = trace(agreement, 'load');
+  assert.equal(mixed.state, 'confirmed');
+  assert.equal(agreementTraceState(mixed), 'tentative');
+  const step = steps(agreement).find((s) => s.id === 'load')!;
+  const html = agreementSourcePanel({ agreement, steps: steps(agreement), step, position: 5 });
+  assert.match(html, /<h3>アプリの処理<\/h3><span class="source-status tentative"/);
+  assert.match(html, /findMember[\s\S]*コードで確認[\s\S]*MemberCache\.get[\s\S]*推測の理由/);
+});
+
+test('対応の表示は固定コミットの行へつなぎ、DSL の文字を HTML として扱わない', () => {
+  const agreement = structuredClone(sample().agreement!);
+  const item = trace(agreement, 'verify').items[1];
+  item.file = 'src/a b/[id]#?.ts';
+  assert.equal(
+    agreementSourceLink(agreement.sources![0], item),
+    'https://git.example.com/sample/member-site/blob/0123456789abcdef0123456789abcdef01234567/src/a%20b/%5Bid%5D%23%3F.ts#L14-L17',
+  );
+  assert.match(
+    agreementSourceLink(
+      { ...agreement.sources![0], repository: 'https://git.example.com/sample/member-site.git/' },
+      item,
+    )!,
+    /member-site\/blob\//,
+  );
+  const attack = '"><img src=x onerror=alert(1)>';
+  const verify = steps(agreement).find((s) => s.id === 'verify')!;
+  Object.assign(verify, { action: attack, decision: attack, outcomes: [attack, '正しい'] });
+  Object.assign(verify.trace!, { endpoint: attack });
+  for (const entry of verify.trace!.items)
+    Object.assign(entry, {
+      description: attack,
+      ...(entry.kind === 'result'
+        ? { outcome: attack }
+        : {
+            function: attack,
+            file: attack,
+            ...(entry.kind === 'check' ? { response: attack } : {}),
+          }),
+    });
+  agreement.sources![0].repository = `https://git.example.com/${attack.replaceAll(' ', '')}`;
+  const html = agreementSourcePanel({
+    agreement,
+    steps: steps(agreement),
+    step: verify,
+    position: 3,
+    choice: attack,
+  });
+  assert(!html.includes('<img'));
+  assert(!/href="[^"]*"[^ >]/.test(html));
+  assert.match(html, /実行して動作を確かめたものではありません/);
+});
+
+const secrets = [
+  'git.example.com',
+  'member-site',
+  '0123456789abcdef',
+  'src/auth',
+  'src/members',
+  'startLogin',
+  'findMember',
+  'MemberCache',
+  '/login"',
+  '400 expired',
+  '期限を過ぎている',
+  '両方を通ると',
+  '読めるコードがない',
+  'private/module.tf',
+];
+const privateSource = (visibility: string) =>
+  source
+    .replace(' visibility=public', visibility)
+    .replace('role="受付と確認"', 'role="受付と確認" code=["private/module.tf"]');
+
+test('公開と書かれていない対応を、共有するデータから取り除く', () => {
+  for (const visibility of ['', ' visibility=private']) {
+    const agreement = sample(privateSource(visibility)).agreement!;
+    const before = structuredClone(agreement);
+    const share = prepareAgreementShare(agreement);
+    const text = JSON.stringify(share.agreement);
+    for (const secret of secrets) assert(!text.includes(secret), secret);
+    assert(!text.includes('"trace"') && !text.includes('"location"'));
+    assert.match(share.notice.join('\n'), /取り除きます（5 手順/);
+    assert.deepEqual(agreement, before);
+    assert.deepEqual(agreementDiagnostics(share.agreement), []);
+    assert.equal(shareableAgreement(agreement, true), agreement);
+    const full = prepareAgreementShare(agreement, true).notice.join('\n');
+    for (const value of ['member-site', '0123456789abcdef', 'GET /login', 'startLogin', 'src/auth'])
+      assert(full.includes(value), value);
+  }
+  const shared = sample().agreement!;
+  assert.equal(shareableAgreement(shared), shared);
+});
+
+test('手で書いた文に残る関数名や API を、書き出す前に知らせる', () => {
+  const text = privateSource('').replace(
+    'description="会員サイトが会員記録から、',
+    'description="findMember が GET /callback の後で、',
+  );
+  const { agreement, notice } = prepareAgreementShare(sample(text).agreement!);
+  assert(JSON.stringify(agreement).includes('findMember'));
+  assert.match(notice.join('\n'), /注意：.*GET \/callback.*findMember/);
+  assert(
+    !prepareAgreementShare(sample(privateSource('')).agreement!)
+      .notice.join('\n')
+      .includes('注意'),
+  );
+});
+
+test('公開と非公開が混じる設計は、公開の対応だけを残す', () => {
+  const text = source
+    .replace(
+      '    component visitor',
+      '    source hidden repository="https://code.example.net/private/app" commit="fedcba9876543210fedcba9876543210fedcba98"\n    component visitor',
+    )
+    .replace(
+      'trace source=site state=confirmed endpoint="GET /login"',
+      'trace source=hidden state=confirmed endpoint="GET /login"',
+    );
+  const agreement = sample(text).agreement!;
+  assert.equal(isPublicTrace(agreement, trace(agreement, 'prove')), false);
+  const shared = shareableAgreement(agreement);
+  assert.deepEqual(
+    steps(shared)
+      .filter((s) => s.trace)
+      .map((s) => s.id),
+    ['verify', 'reject', 'load'],
+  );
+  assert.deepEqual(
+    shared.sources!.map((s) => s.id),
+    ['site'],
+  );
+  for (const secret of ['code.example.net', 'fedcba', 'startLogin', '読めるコードがない'])
+    assert(!JSON.stringify(shared).includes(secret), secret);
+});
+
+test('静止画の一覧も確認・推測・コードなしと固定コミットを文字で示す', () => {
+  const agreement = sample().agreement!;
+  const rows = agreementSourceLegend(agreement, agreement.flows[0].chapters[0].steps).join('\n');
+  for (const value of ['0123456789abcdef', 'コードで確認', '推測', 'コードなし', '対応の記載なし'])
+    assert(rows.includes(value), value);
+  assert.deepEqual(agreementSourceLegend(agreement, agreement.flows[0].chapters[1].steps), []);
+});
+
+// 書き出しが成功する場合は共有用テンプレートのビルドが要るため、ブラウザー検査で確かめる。
+test('CLI は誤った共有の指定を拒否し、出力を書き換えない', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-source-'));
+  try {
+    const input = join(folder, 'fictional.infra');
+    const output = join(folder, 'shared.html');
+    writeFileSync(input, privateSource(''));
+    const run = (...args: string[]) =>
+      spawnSync(
+        process.execPath,
+        ['--import', 'tsx', 'src/cli.ts', args[0], input, ...args.slice(1), '--out', output],
+        { encoding: 'utf8' },
+      );
+    writeFileSync(output, '元の出力');
+    for (const args of [
+      ['html', '--style', 'agreement', '--include-private-source', 'yes'],
+      ['html', '--style', 'agreement', '--detail', 'source'],
+      ['pdf', '--include-private-source', 'true'],
+      ['svg', '--include-private-source', 'true'],
+    ]) {
+      const result = run(...args);
+      assert.equal(result.status, 1, args.join(' '));
+      assert.equal(readFileSync(output, 'utf8'), '元の出力');
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

@@ -83,6 +83,18 @@
 #flow-editor .file-menu input[type='checkbox'] {
   width: auto;
 }
+#source-sharing p {
+  margin: 4px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#source-sharing-summary {
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
 #dsl-source {
   width: 100%;
   max-width: 100%;

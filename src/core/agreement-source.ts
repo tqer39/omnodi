@@ -1,0 +1,460 @@
+import type {
+  Agreement,
+  AgreementSource,
+  AgreementStep,
+  AgreementTrace,
+  AgreementTraceItem,
+  AgreementTraceState,
+  Attribute,
+} from './model.js';
+
+type Row = Record<string, unknown>;
+/** 呼び出し元の検証器を受け取り、位置・未知の属性の扱いを agreement 全体とそろえる。 */
+export interface SourceValidator {
+  report: (owner: unknown, code: string, message: string) => void;
+  shape: (owner: unknown, keys: string[]) => owner is Row;
+  register: (owner: Row) => void;
+}
+
+const text = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
+const name = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(value);
+// oxlint-disable-next-line no-control-regex -- 見えない制御文字を含む参照先を拒否する。
+const control = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/** 認証情報が入り得る部分を URL の解釈前に拒否し、診断にも値を出さない。 */
+export function isSourceRepository(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^https:\/\/[^/\\\s?#@]+\/[^\\\s?#]+$/.test(value))
+    return false;
+  if (control.test(value) || /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+/** リポジトリの外を指す表記を、OS の違いによらず拒否する。 */
+export function isSourcePath(value: unknown): value is string {
+  return (
+    text(value) &&
+    value === value.trim() &&
+    !control.test(value) &&
+    !value.includes('\\') &&
+    !/^(?:[A-Za-z][A-Za-z0-9+.-]*:|~)/.test(value) &&
+    value.split('/').every((part) => part !== '' && part !== '.' && part !== '..')
+  );
+}
+
+const traceStates = ['confirmed', 'tentative', 'unavailable'];
+const strength: Record<AgreementTraceState, number> = {
+  confirmed: 2,
+  tentative: 1,
+  unavailable: 0,
+};
+
+export function agreementSourceIds(sources: unknown, validator: SourceValidator): Set<unknown> {
+  const { report, shape, register } = validator;
+  const ids = new Set<unknown>();
+  if (sources === undefined) return ids;
+  if (!Array.isArray(sources)) {
+    report(undefined, 'shape', 'sources は source 宣言の配列で指定してください。');
+    return ids;
+  }
+  for (const source of sources) {
+    if (!shape(source, ['id', 'repository', 'commit', 'visibility'])) continue;
+    register(source);
+    if (name(source.id)) ids.add(source.id);
+    if (!isSourceRepository(source.repository))
+      report(
+        source,
+        'source.repository',
+        'repository は認証情報・? 以降・# 以降を含まない https のリポジトリ URL にしてください。',
+      );
+    if (typeof source.commit !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(source.commit))
+      report(
+        source,
+        'source.commit',
+        'commit は省略していない小文字の 16 進数（40 桁または 64 桁）を二重引用符で指定してください。ブランチ名や短いコミットは使えません。',
+      );
+    if (
+      source.visibility !== undefined &&
+      source.visibility !== 'public' &&
+      source.visibility !== 'private'
+    )
+      report(
+        source,
+        'source.visibility',
+        'visibility は public または private にしてください。分からなければ省略します。省略時は非公開として扱います。',
+      );
+  }
+  return ids;
+}
+
+/** 読んだ根拠と分岐の対応を確かめる。対応の正しさや実際の動作までは判定しない。 */
+export function validateAgreementTrace(
+  step: Row,
+  sourceIds: Set<unknown>,
+  { report, shape }: SourceValidator,
+): void {
+  const trace = step.trace;
+  if (trace === undefined) return;
+  if (!shape(trace, ['source', 'state', 'endpoint', 'reason', 'items'])) return;
+  const fail = (owner: Row, code: string, message: string): void => {
+    const kind = typeof owner.kind === 'string' ? owner.kind : undefined;
+    const label = name(owner.id) ? ` ${owner.id.slice(0, 128)}` : '';
+    report(
+      { location: owner.location ?? trace.location, id: step.id },
+      code,
+      kind ? `${kind}${label}：${message}` : message,
+    );
+  };
+  if (typeof trace.state !== 'string' || !traceStates.includes(trace.state)) {
+    fail(
+      trace,
+      'trace.state',
+      'trace の state は confirmed（コードで確認）・tentative（推測）・unavailable（コードなし）から選んでください。',
+    );
+    return;
+  }
+  const unavailable = trace.state === 'unavailable';
+  if (trace.source === undefined ? !unavailable : !sourceIds.has(trace.source))
+    fail(
+      trace,
+      'trace.source',
+      'trace の source には、agreement 直下で宣言した source の ID を指定してください。',
+    );
+  const reason = (owner: Row): void => {
+    const required = owner.state === 'tentative' || owner.state === 'unavailable';
+    if (required ? !text(owner.reason) : owner.reason !== undefined)
+      fail(
+        owner,
+        'trace.reason',
+        required
+          ? '推測とコードなしには、そう判断した理由を reason に書いてください。'
+          : 'reason は state=tentative または state=unavailable と一緒に指定してください。',
+      );
+  };
+  reason(trace);
+  if (trace.endpoint !== undefined && !text(trace.endpoint))
+    fail(trace, 'trace.endpoint', 'endpoint は空でない文字列で指定してください。');
+  if (!Array.isArray(trace.items)) {
+    fail(trace, 'shape', 'trace の対応は items 配列で指定してください。');
+    return;
+  }
+  const ids = new Set<unknown>();
+  let evidence = 0;
+  let stated = 0;
+  for (const item of trace.items) {
+    if (
+      !shape(item, [
+        'kind',
+        'id',
+        'function',
+        'file',
+        'lines',
+        'description',
+        'outcome',
+        'response',
+        'state',
+        'reason',
+      ])
+    )
+      continue;
+    if (item.kind !== 'call' && item.kind !== 'check' && item.kind !== 'result') {
+      fail(
+        { location: item.location },
+        'trace.item',
+        'trace には call・check・result を指定してください。',
+      );
+      continue;
+    }
+    const located = item.kind !== 'result';
+    if (!text(item.description))
+      fail(item, 'trace.item', 'description に何をする処理かを書いてください。');
+    if (located && unavailable) {
+      fail(
+        item,
+        'trace.unavailable',
+        'コードなしの手順には、関数・ファイル・行を書けません。理由だけを残してください。',
+      );
+      continue;
+    }
+    if (located) {
+      evidence++;
+      if (!name(item.id) || ids.has(item.id))
+        fail(
+          item,
+          'trace.id',
+          '名前は英字または _ で始め、同じ trace 内で重複させないでください。同じ関数を 2 度呼ぶ場合や記号を含む関数名は、別の名前と function を指定します。',
+        );
+      else ids.add(item.id);
+      if (item.function !== undefined && !text(item.function))
+        fail(item, 'trace.item', 'function は空でない関数名にしてください。');
+      if (!isSourcePath(item.file))
+        fail(
+          item,
+          'trace.file',
+          'file はリポジトリのルートからの相対パスにしてください。絶対パス・..・\\ は使えません。',
+        );
+      const lines = item.lines;
+      if (
+        !Array.isArray(lines) ||
+        lines.length !== 2 ||
+        !lines.every((line) => Number.isSafeInteger(line) && line > 0) ||
+        lines[0] > lines[1]
+      )
+        fail(
+          item,
+          'trace.lines',
+          'lines は [開始行, 終了行] の 1 以上の整数で、開始行を終了行以下にしてください。',
+        );
+    } else if (
+      ['id', 'function', 'file', 'lines', 'response'].some((key) => item[key] !== undefined)
+    )
+      fail(item, 'trace.item', 'result には description と outcome だけを対応として書けます。');
+    if (item.kind === 'call' && (item.outcome !== undefined || item.response !== undefined))
+      fail(item, 'trace.item', 'outcome と response は check に書いてください。');
+    if (item.response !== undefined && !text(item.response))
+      fail(item, 'trace.item', 'response は空でない文字列で指定してください。');
+    if (
+      item.outcome !== undefined &&
+      (!text(step.decision) ||
+        !Array.isArray(step.outcomes) ||
+        !step.outcomes.includes(item.outcome))
+    )
+      fail(
+        item,
+        'trace.outcome',
+        'outcome は、同じ step の decision にある outcomes のいずれかと同じ文字にしてください。',
+      );
+    if (item.state !== undefined) {
+      stated++;
+      if (item.state !== 'confirmed' && item.state !== 'tentative')
+        fail(item, 'trace.state', '個別の state は confirmed または tentative にしてください。');
+    }
+    if (unavailable && item.state !== undefined)
+      fail(item, 'trace.unavailable', 'コードなしの手順では、個別の state を省略してください。');
+    else reason(item);
+  }
+  if (trace.state === 'confirmed' && !evidence)
+    fail(
+      trace,
+      'trace.evidence',
+      'コードで確認した手順には、読んだ箇所を call または check で 1 つ以上書いてください。',
+    );
+  if (stated && stated !== trace.items.length)
+    fail(
+      trace,
+      'trace.mixed',
+      '確認と推測を分けて書く場合は、call・check・result のすべてに state を指定してください。',
+    );
+}
+
+/** 混在した手順を確認済みに見せないため、最も弱い根拠を全体の状態とする。 */
+export function agreementTraceState(trace: AgreementTrace): AgreementTraceState {
+  return [trace.state, ...trace.items.map((item) => item.state ?? trace.state)].reduce((a, b) =>
+    strength[b] < strength[a] ? b : a,
+  );
+}
+export const agreementTraceItemState = (
+  trace: AgreementTrace,
+  item: AgreementTraceItem,
+): AgreementTraceState => item.state ?? trace.state;
+
+export const agreementTraceLabels: Record<AgreementTraceState, string> = {
+  confirmed: 'コードで確認',
+  tentative: '推測',
+  unavailable: 'コードなし',
+};
+
+const agreementSteps = (agreement: Agreement): AgreementStep[] =>
+  agreement.flows.flatMap((flow) => flow.chapters.flatMap((chapter) => chapter.steps));
+export const hasAgreementTrace = (steps: AgreementStep[]): boolean =>
+  steps.some((step) => step.trace !== undefined);
+export const hasAgreementSource = (agreement: Agreement): boolean =>
+  agreement.sources !== undefined || hasAgreementTrace(agreementSteps(agreement));
+const isPublic = (source: AgreementSource | undefined): boolean => source?.visibility === 'public';
+
+/** 外部サービスなど source のない対応は、宣言がすべて公開の場合だけ公開とみなす。 */
+export function isPublicTrace(agreement: Agreement, trace: AgreementTrace): boolean {
+  const sources = agreement.sources ?? [];
+  return trace.source === undefined
+    ? sources.length > 0 && sources.every(isPublic)
+    : isPublic(sources.find((source) => source.id === trace.source));
+}
+
+/** GitHub 形式で、固定したコミットの該当行だけを指す。 */
+export function agreementSourceLink(
+  source: AgreementSource,
+  item: AgreementTraceItem,
+): string | undefined {
+  if (!isSourceRepository(source.repository) || !item.file || !item.lines) return undefined;
+  const repository = source.repository.replace(/\/+$/, '').replace(/\.git$/, '');
+  const file = item.file.split('/').map(encodeURIComponent).join('/');
+  return `${repository}/blob/${source.commit}/${file}#L${item.lines[0]}-L${item.lines[1]}`;
+}
+
+/** 非公開と未指定の対応を、渡すデータそのものから取り除く。元の設計は変更しない。 */
+export function shareableAgreement(agreement: Agreement, includePrivate = false): Agreement {
+  if (includePrivate || !hasAgreementSource(agreement)) return agreement;
+  const steps = agreementSteps(agreement);
+  if (
+    (agreement.sources ?? []).every(isPublic) &&
+    steps.every((step) => !step.trace || isPublicTrace(agreement, step.trace))
+  )
+    return agreement;
+  const sources = (agreement.sources ?? []).filter(isPublic);
+  const shared: Agreement = {
+    ...agreement,
+    // 部品の code も参照先を持つため、どちらのリポジトリのものか分からなければ残さない。
+    components: agreement.components.map(({ code: _code, ...component }) => component),
+    flows: agreement.flows.map((flow) => ({
+      ...flow,
+      chapters: flow.chapters.map((chapter) => ({
+        ...chapter,
+        steps: chapter.steps.map((step) => {
+          if (!step.trace || isPublicTrace(agreement, step.trace)) return step;
+          const { trace: _trace, ...rest } = step;
+          return rest;
+        }),
+      })),
+    })),
+  };
+  if (sources.length) shared.sources = sources;
+  else delete shared.sources;
+  // location.file には手元のパスが入り得る。診断用の位置は共有先で使わない。
+  return JSON.parse(
+    JSON.stringify(shared, (key, value: unknown) => (key === 'location' ? undefined : value)),
+  ) as Agreement;
+}
+
+/** 書き出す前に読み手が確かめられるよう、実際に含まれる値を列挙する。 */
+export function agreementSourceSummary(agreement: Agreement): string[] {
+  const traces = agreementSteps(agreement).flatMap((step) => (step.trace ? [step.trace] : []));
+  const items = traces.flatMap((trace) => trace.items);
+  const unique = (values: (string | undefined)[]): string[] => [
+    ...new Set(values.filter((value): value is string => !!value)),
+  ];
+  const row = (label: string, values: string[]): string[] =>
+    values.length ? [`${label}（${values.length} 件）：${values.join('、')}`] : [];
+  return [
+    ...row(
+      'リポジトリとコミット',
+      (agreement.sources ?? []).map(
+        (source) =>
+          `${source.repository} @ ${source.commit}（${isPublic(source) ? '公開' : source.visibility === 'private' ? '非公開' : '公開範囲の指定なし・非公開として扱う'}）`,
+      ),
+    ),
+    ...row('API', unique(traces.map((trace) => trace.endpoint))),
+    ...row('関数・判定の名前', unique(items.map((item) => item.function ?? item.id))),
+    ...row(
+      'ファイルと行',
+      unique(items.map((item) => item.file && `${item.file}:${item.lines?.join('-')}`)),
+    ),
+    ...row(
+      '処理・判定・応答・理由の文',
+      unique([
+        ...traces.map((trace) => trace.reason),
+        ...items.flatMap((item) => [item.description, item.response, item.reason]),
+      ]),
+    ),
+    ...row('部品の参照先', unique(agreement.components.flatMap((c) => c.code ?? []))),
+  ];
+}
+
+/** 手順の文に手で書いた名前は自動で消せないため、残る値を書き出す前に知らせる。 */
+function remainingSourceTerms(original: Agreement, shared: Agreement, title: string): string[] {
+  const steps = new Map(agreementSteps(shared).map((step) => [step.id, step]));
+  const removed = agreementSteps(original).flatMap((step) =>
+    step.trace && !steps.get(step.id)?.trace ? [step.trace] : [],
+  );
+  const items = removed.flatMap((trace) => trace.items);
+  const terms = [
+    ...(original.sources ?? [])
+      .filter((source) => !isPublic(source))
+      .flatMap((source) => [
+        source.commit,
+        source.repository
+          .replace(/\/+$/, '')
+          .replace(/\.git$/, '')
+          .split('/')
+          .at(-1)!,
+      ]),
+    ...removed.flatMap((trace) =>
+      trace.endpoint ? [trace.endpoint, trace.endpoint.replace(/^[A-Z]+\s+/, '')] : [],
+    ),
+    ...items.flatMap((item) => [item.file, item.function ?? item.id, item.response]),
+  ];
+  const texts: string[] = [title];
+  JSON.stringify(shared, (key, value: unknown) => {
+    // 公開と明示した対応と、画面に出ない ID は対象にしない。
+    if (['sources', 'trace', 'id', 'branch', 'source', 'target'].includes(key)) return undefined;
+    if (typeof value === 'string') texts.push(value);
+    return value;
+  });
+  // 短い語は普通の文にも現れるため、知らせる対象を 4 文字以上に絞る。
+  return [...new Set(terms)].filter(
+    (term): term is string =>
+      term !== undefined && term.length >= 4 && texts.some((value) => value.includes(term)),
+  );
+}
+
+/** 共有先へ渡すデータと、その前に示す説明を同じ判定から作る。 */
+export function prepareAgreementShare(
+  agreement: Agreement,
+  includePrivate = false,
+  title = '',
+): { agreement: Agreement; notice: string[] } {
+  if (!hasAgreementSource(agreement)) return { agreement, notice: [] };
+  const shared = shareableAgreement(agreement, includePrivate);
+  const count = (value: Agreement) =>
+    agreementSteps(value).filter((step) => step.trace !== undefined).length;
+  const removed = count(agreement) - count(shared);
+  const included = agreementSourceSummary(shared);
+  const remaining = shared === agreement ? [] : remainingSourceTerms(agreement, shared, title);
+  return {
+    agreement: shared,
+    notice: [
+      ...(shared !== agreement
+        ? [
+            `非公開または公開範囲の指定がないコードとの対応を取り除きます（${removed} 手順、部品の参照先を含む）。`,
+          ]
+        : []),
+      ...(remaining.length
+        ? [
+            `注意：取り除いた対応と同じ語が、図の題名・部品・手順の文に残ります。共有してよいか確かめてください：${remaining.join('、')}`,
+          ]
+        : []),
+      ...(included.length
+        ? ['書き出しに含まれるコードの情報：', ...included.map((line) => `- ${line}`)]
+        : ['書き出しにコードの情報は含まれません。']),
+    ],
+  };
+}
+
+const quote = (value: Attribute): string => JSON.stringify(value);
+export const serializeAgreementSource = (source: AgreementSource): string =>
+  `source ${source.id} repository=${quote(source.repository)} commit=${quote(source.commit)}${source.visibility === undefined ? '' : ` visibility=${source.visibility}`}`;
+
+export function serializeAgreementTrace(trace: AgreementTrace): string[] {
+  const attributes = (owner: object, keys: string[]): string =>
+    keys
+      .filter((key) => (owner as Row)[key] !== undefined)
+      .map((key) => {
+        const value = (owner as Row)[key];
+        return ` ${key}=${key === 'state' || key === 'source' ? String(value) : key === 'lines' ? `[${(value as number[]).join(', ')}]` : quote(value as string)}`;
+      })
+      .join('');
+  const header = `trace${attributes(trace, ['source', 'state', 'endpoint', 'reason'])}`;
+  if (!trace.items.length) return [header];
+  return [
+    `${header} {`,
+    ...trace.items.map(
+      (item) =>
+        `  ${item.kind}${item.id === undefined ? '' : ` ${item.id}`}${attributes(item, ['function', 'file', 'lines', 'description', 'outcome', 'response', 'state', 'reason'])}`,
+    ),
+    '}',
+  ];
+}

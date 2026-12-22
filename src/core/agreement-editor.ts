@@ -23,6 +23,7 @@ export function addAgreementStep(agreement: Agreement, input: FlowInput): Agreem
   if (!sourceName || !targetName || !action)
     throw new Error('誰が・誰に・何をするを入力してください。');
   const ids = new Set([
+    ...(next.sources ?? []).map((s) => s.id),
     ...next.components.map((c) => c.id),
     ...next.flows.flatMap((f) => [
       f.id,
@@ -240,6 +241,7 @@ export function placeAgreementComponent(
     throw new Error('同じ名前の部品はすでにあります。');
   const next = structuredClone(agreement);
   const ids = new Set([
+    ...(next.sources ?? []).map((s) => s.id),
     ...next.components.map((c) => c.id),
     ...next.flows.flatMap((f) => [
       f.id,
