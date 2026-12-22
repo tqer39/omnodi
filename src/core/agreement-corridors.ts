@@ -1,164 +1,786 @@
-import type { AgreementMap, AgreementLine, AgreementPoint } from './agreement-view.js';
+import { assignedAgreement } from './agreement-assigned.js';
+import type {
+  AgreementMap,
+  AgreementLine,
+  AgreementPoint,
+  AgreementBox,
+} from './agreement-view.js';
 import {
   agreementLineKey,
   agreementReachableBadgeWidth,
   agreementTextLines,
+  agreementTextWidth,
+  agreementNodeBadge,
+  agreementSegmentIntersects,
+  agreementSpacingViolations,
   tentative,
 } from './agreement-view.js';
 
-/** 線の太さを含む空きを16px以上にする。平行線の中心は24px離す。 */
 export const agreementClearance = 16;
 export const agreementLanePitch = 24;
+const unit = 12;
+const overlap = (a: AgreementBox, b: AgreementBox, gap = 0) =>
+  a.x < b.x + b.width + gap &&
+  a.x + a.width > b.x - gap &&
+  a.y < b.y + b.height + gap &&
+  a.y + a.height > b.y - gap;
+const hits = (a: AgreementPoint, b: AgreementPoint, box: AgreementBox, gap = 20) =>
+  agreementSegmentIntersects(a, b, box, gap);
+function parallel(
+  a: AgreementPoint,
+  b: AgreementPoint,
+  c: AgreementPoint,
+  d: AgreementPoint,
+): boolean {
+  const dx = b.x - a.x,
+    dy = b.y - a.y,
+    length2 = dx * dx + dy * dy;
+  if (!length2 || Math.abs(dx * (d.y - c.y) - dy * (d.x - c.x)) > 1e-6) return false;
+  const first = (c.x - a.x) * dx + (c.y - a.y) * dy,
+    last = (d.x - a.x) * dx + (d.y - a.y) * dy;
+  if (Math.min(length2, Math.max(first, last)) - Math.max(0, Math.min(first, last)) <= 1e-6)
+    return false;
+  const cross = dx * (c.y - a.y) - dy * (c.x - a.x);
+  return cross * cross < (agreementLanePitch - 1e-6) ** 2 * length2;
+}
 
-/** 各接続点の行と各線束の縦通路を先に予約し、経路の探索をしない。 */
-export function corridorAgreement(base: AgreementMap): AgreementMap {
-  const bundles = [...new Map(base.steps.map((s) => [agreementLineKey(s), s])).entries()];
-  const indexes = new Map<string, number[]>();
-  base.steps.forEach((s, i) => {
-    const key = agreementLineKey(s);
-    const list = indexes.get(key) ?? [];
-    list.push(i);
-    indexes.set(key, list);
-  });
-  const widths = new Map(
-    bundles.map(([key]) => [key, agreementReachableBadgeWidth(base.steps, indexes.get(key)!)]),
-  );
-  const statuses = new Map(
-    bundles.map(([key]) => [key, indexes.get(key)!.some((i) => tentative(base.steps[i].facts))]),
-  );
-  const badgeWidth = Math.max(22, ...widths.values());
-  const contacts = new Map(base.nodes.map((n) => [n.component.id, [] as string[]]));
-  for (const [key, step] of bundles) {
-    contacts.get(step.source)!.push(`${key}:source`);
-    if (step.intent !== 'block') contacts.get(step.target)!.push(`${key}:target`);
+function compact(points: AgreementPoint[]): AgreementPoint[] {
+  const result: AgreementPoint[] = [];
+  for (const p of points) {
+    if (result.at(-1)?.x === p.x && result.at(-1)?.y === p.y) continue;
+    while (result.length > 1) {
+      const a = result.at(-2)!,
+        b = result.at(-1)!;
+      if (
+        (b.x - a.x) * (p.y - b.y) !== (b.y - a.y) * (p.x - b.x) ||
+        (b.x - a.x) * (p.x - b.x) + (b.y - a.y) * (p.y - b.y) < 0
+      )
+        break;
+      result.pop();
+    }
+    result.push(p);
   }
-  const port = new Map<string, number>();
-  const nodes: AgreementMap['nodes'] = [];
-  const groups: AgreementMap['groups'] = [];
-  const nodeX = 40,
-    nodeWidth = 320;
-  const badgeX = nodeX + nodeWidth + 24 + badgeWidth / 2;
-  const stopStart = nodeX + nodeWidth + 24 + badgeWidth + 32;
-  const laneStart = stopStart + bundles.filter(([, s]) => s.intent === 'block').length * 40 + 48;
-  let stopIndex = 0;
-  let top = 16;
-  const layoutGroups = base.groups.length
+  return result;
+}
+function grid(base: AgreementMap, width: number, expansion = 0): AgreementMap {
+  const grouped = base.groups.length
     ? base.groups
     : [{ id: '', label: '', x: 0, y: 0, width: 0, height: 0, tentative: false, undecided: true }];
-  for (const group of layoutGroups) {
-    const groupTop = top;
-    top += base.groups.length ? 144 : 32;
-    for (const node of base.nodes.filter((n) => n.group === group.id)) {
-      const entries = contacts.get(node.component.id)!;
-      const rows = entries.map((key) => ({
-        key,
-        below: key.endsWith(':source') && statuses.get(key.slice(0, -7)) ? 48 : 16,
-      }));
-      const requiredHeight = rows.reduce((sum, row) => sum + 16 + row.below + 24, 48);
-      const height = Math.max(
-        96,
-        requiredHeight,
-        agreementTextLines(node.component.label, (nodeWidth - 16) / 24).length * 29 + 40,
-      );
-      const n = {
-        ...node,
-        x: nodeX,
-        y: top,
-        width: nodeWidth,
-        height,
-        fontSize: 24,
-        badgeSide: 'top' as const,
-      };
-      let cursor = top + 24;
-      for (const row of rows) {
-        port.set(row.key, cursor + 16);
-        cursor += 16 + row.below + 24;
-      }
-      nodes.push(n);
-      top += height + 96;
+  const entries = grouped.map((g) => ({ g, nodes: base.nodes.filter((n) => n.group === g.id) }));
+  const slots = entries.map((e) => Math.ceil(e.nodes.length / (e.nodes.length > 10 ? 3 : 2)));
+  const columns = Math.min(
+    6,
+    Math.max(
+      2,
+      slots.reduce((a, b) => a + b, 0),
+    ),
+  );
+  const nodeWidth = Math.max(
+    84,
+    Math.min(
+      columns >= 6 ? 84 : columns === 5 ? 108 : columns === 4 ? 144 : 180,
+      Math.floor((width - 96 - (columns - 1) * 60) / columns / unit) * unit,
+    ),
+  );
+  const maxGap = Math.max(
+    48,
+    Math.floor(
+      (width - 96 - columns * nodeWidth - Math.max(0, entries.length - 1) * 24) /
+        Math.max(1, columns - 1) /
+        unit,
+    ) * unit,
+  );
+  const cell = nodeWidth + Math.min(60 + expansion * 24, maxGap);
+  const bands: number[][] = [[]];
+  let occupied = 0;
+  entries.forEach((_, i) => {
+    if (occupied && occupied + slots[i] > columns) {
+      bands.push([]);
+      occupied = 0;
     }
-    groups.push({
-      ...group,
-      x: 16,
-      y: groupTop,
-      width: laneStart - 40,
-      height: top - groupTop,
-      headingInset: undefined,
-      headingWidth: stopStart - 40,
-    });
-    top += 32;
-  }
-  const corridors = new Map<string, AgreementLine>();
-  bundles.forEach(([key, step], i) => {
-    const source = nodes.find((n) => n.component.id === step.source)!;
-    const target = nodes.find((n) => n.component.id === step.target)!;
-    const group = groups.find((g) => g.id === source.group)!;
-    const sourceY = port.get(`${key}:source`)!;
-    const targetY = port.get(`${key}:target`)!;
-    const lane = laneStart + i * agreementLanePitch;
-    const kind =
-      step.perspective === 'network'
-        ? 'zone'
-        : step.perspective === 'security'
-          ? 'trustLevel'
-          : undefined;
-    const other = groups.find((g) => g.id === target.group)!;
-    const boundary =
-      step.intent === 'block' &&
-      !!kind &&
-      source.group !== target.group &&
-      !group.undecided &&
-      !other.undecided &&
-      source.component.facts.find((f) => f.key === kind)?.value !==
-        target.component.facts.find((f) => f.key === kind)?.value;
-    const stopLane = stopStart + (step.intent === 'block' ? stopIndex++ : 0) * 40;
-    const upward = target.y < source.y;
-    const end =
-      step.intent === 'block'
-        ? {
-            x: stopLane,
-            y: boundary
-              ? upward
-                ? group.y
-                : group.y + group.height
-              : upward
-                ? source.y - 40
-                : source.y + source.height + 40,
-          }
-        : { x: target.x + target.width, y: targetY };
-    const points: AgreementPoint[] =
-      step.intent === 'block'
-        ? [{ x: source.x + source.width, y: sourceY }, { x: stopLane, y: sourceY }, end]
-        : [
-            { x: source.x + source.width, y: sourceY },
-            { x: lane, y: sourceY },
-            { x: lane, y: targetY },
-            end,
-          ];
-    const width = widths.get(key)!;
-    corridors.set(key, {
-      points,
-      d: points.map((p, j) => `${j ? 'L' : 'M'} ${p.x} ${p.y}`).join(' '),
-      x: badgeX,
-      y: sourceY,
-      badge: {
-        x: badgeX - width / 2 - 2,
-        y: sourceY - 13,
-        width: width + 4,
-        height: statuses.get(key) ? 58 : 26,
-      },
-      endX: end.x,
-      endY: end.y,
-      boundary,
-      boundarySide: boundary ? (upward ? 'top' : 'bottom') : undefined,
-    });
+    bands.at(-1)!.push(i);
+    occupied += slots[i];
   });
+  const gap =
+    72 + Math.ceil(new Set(base.steps.map(agreementLineKey)).size / 3) * 12 + expansion * 24;
+  const nodes: AgreementMap['nodes'] = [],
+    groups: AgreementMap['groups'] = [];
+  let top = 24;
+  for (const band of bands) {
+    let left = 48;
+    let bottom = top;
+    for (const index of band) {
+      const { g, nodes: members } = entries[index];
+      const count = slots[index],
+        header =
+          (base.groups.length
+            ? members.some((n) => n.component.facts.some((f) => f.key === 'zoneReason'))
+              ? 144
+              : 84
+            : 48) +
+          expansion * 24;
+      const fonts = members.map((n) =>
+        Math.min(
+          24,
+          Math.max(14, (nodeWidth - 16) / Math.min(7, agreementTextWidth(n.component.label))),
+        ),
+      );
+      const sizes = members.map((n, i) =>
+        Math.max(
+          48,
+          Math.ceil(
+            (agreementTextLines(n.component.label, (nodeWidth - 16) / fonts[i]).length *
+              (fonts[i] + 5) +
+              24) /
+              unit,
+          ) * unit,
+        ),
+      );
+      const rowHeight = Math.max(36, ...sizes);
+      const incoming = members.map(
+        (n) =>
+          new Set(base.steps.filter((s) => s.target === n.component.id).map(agreementLineKey)).size,
+      );
+      const hub = incoming.findIndex((n) => n >= 8),
+        positions = members.map((_, i) => i);
+      if (hub >= 0) {
+        const center =
+          Math.floor((Math.ceil(members.length / count) - 1) / 2) * count +
+          Math.floor((count - 1) / 2);
+        [positions[hub], positions[center]] = [positions[center], positions[hub]];
+      }
+      members.forEach((n, i) =>
+        nodes.push({
+          ...n,
+          x: left + (positions[i] % count) * cell,
+          y: top + header + Math.floor(positions[i] / count) * (rowHeight + gap),
+          width: nodeWidth,
+          height: sizes[i],
+          fontSize: fonts[i],
+          badgeSide: 'top',
+        }),
+      );
+      const rowCount = Math.ceil(members.length / count);
+      const height = header + rowCount * rowHeight + (rowCount - 1) * gap + 36;
+      groups.push({
+        ...g,
+        x: left - 12,
+        y: top - 12,
+        width: count * cell - 12,
+        height: height + 12,
+        headingWidth: count * cell - 72,
+        headingInset: undefined,
+      });
+      bottom = Math.max(bottom, top + height);
+      left += count * cell + 24;
+    }
+    top = bottom + 72;
+  }
   return {
     nodes,
     groups: base.groups.length ? groups : [],
     steps: base.steps,
-    width: laneStart + bundles.length * agreementLanePitch + 24,
-    height: Math.max(420, top),
-    corridors,
+    width: Math.max(width, ...nodes.map((n) => n.x + n.width + 48)),
+    height: Math.max(312, top - 48),
   };
+}
+
+/** 内容に合う箱を二次元に置き、有限の格子で空いている行・列の通路を使う。 */
+export function corridorAgreement(base: AgreementMap): AgreementMap {
+  const bundleCount = new Set(base.steps.map(agreementLineKey)).size;
+  // 束が多いと格子の候補検査が増えるため、初めから本数で決まる通路へ割り当てる。
+  if (bundleCount > 32) return assignedAgreement(grid(base, 960, 0));
+  const budget = { remaining: 120_000 };
+  for (
+    let expansion = Math.max(
+      bundleCount > 16 ? 4 : 0,
+      new Set(base.steps.filter((s) => tentative(s.facts)).map(agreementLineKey)).size > 2
+        ? Math.ceil(
+            new Set(base.steps.filter((s) => tentative(s.facts)).map(agreementLineKey)).size / 3,
+          )
+        : 0,
+    );
+    expansion < 12 && budget.remaining > 0;
+    expansion++
+  ) {
+    const crowded = bundleCount > 16;
+    const original = grid(base, crowded ? 960 + expansion * 96 : 960, expansion);
+    const map = {
+      ...original,
+      width: original.width,
+      height: original.height + Math.max(120, base.steps.length * 4) + expansion * 48,
+    };
+    const routes = routeGrid(map, budget);
+    if (routes) {
+      const height = Math.max(
+        312,
+        ...map.nodes.map((n) => n.y + n.height + 24),
+        ...map.groups.map((g) => g.y + g.height + 24),
+        ...[...routes.values()].flatMap((r) => [
+          r.badge.y + r.badge.height + 24,
+          ...r.points.map((p) => p.y + 24),
+          ...(r.leader?.map((p) => p.y + 24) ?? []),
+        ]),
+      );
+      const ready = { ...map, height, corridors: routes };
+      const violations = agreementSpacingViolations(ready);
+      if (!violations.length) return ready;
+    }
+  }
+  return assignedAgreement(grid(base, 960, 0));
+}
+
+function routeGrid(
+  map: AgreementMap,
+  budget: { remaining: number },
+): Map<string, AgreementLine> | undefined {
+  const nx = Math.floor(map.width / unit) + 1,
+    ny = Math.floor(map.height / unit) + 1;
+  const point = (id: number) => ({ x: (id % nx) * unit, y: Math.floor(id / nx) * unit });
+  const id = (p: AgreementPoint) => Math.round(p.y / unit) * nx + Math.round(p.x / unit);
+  const inside = (p: AgreementPoint) =>
+    p.x >= 12 && p.y >= 12 && p.x <= map.width - 12 && p.y <= map.height - 12;
+  const headings = map.groups.map((g) => ({
+    x: g.x + 8,
+    y: g.y + 6,
+    width: g.headingWidth! - 16,
+    height: 38,
+  }));
+  const nodeMarks = map.nodes.filter((n) => tentative(n.component.facts)).map(agreementNodeBadge);
+  const fixed = [...map.nodes, ...headings, ...nodeMarks];
+  const result = new Map<string, AgreementLine>();
+  const segments: { a: AgreementPoint; b: AgreementPoint }[] = [];
+  const labels: AgreementBox[] = [];
+  const leaderBoxes: AgreementBox[] = [];
+
+  const bundles = new Map<string, { step: (typeof map.steps)[number]; indexes: number[] }>();
+  map.steps.forEach((step, i) => {
+    const key = agreementLineKey(step);
+    const bundle = bundles.get(key) ?? { step, indexes: [] };
+    bundle.indexes.push(i);
+    bundles.set(key, bundle);
+  });
+  const ordered = [...bundles].sort(
+    (a, b) =>
+      agreementReachableBadgeWidth(map.steps, b[1].indexes) -
+        agreementReachableBadgeWidth(map.steps, a[1].indexes) ||
+      (Math.max(
+        ...[a[1].step.target, b[1].step.target].map(
+          (id) => [...bundles.values()].filter((x) => x.step.target === id).length,
+        ),
+      ) >= 8
+        ? [...bundles.values()].filter((x) => x.step.target === b[1].step.target).length -
+          [...bundles.values()].filter((x) => x.step.target === a[1].step.target).length
+        : 0),
+  );
+  const cache = new Map<number, boolean>(),
+    fixedCache = new Map<number, boolean>();
+  let activeBoundary: AgreementBox | undefined;
+  const within = (p: AgreementPoint) =>
+    !activeBoundary ||
+    (p.x >= activeBoundary.x &&
+      p.x <= activeBoundary.x + activeBoundary.width &&
+      p.y >= activeBoundary.y &&
+      p.y <= activeBoundary.y + activeBoundary.height);
+  const allowed = (a: AgreementPoint, b: AgreementPoint, extra: AgreementBox[] = []) => {
+    const key = id(a) * (nx * ny) + id(b);
+    let free = cache.get(key);
+    if (free === undefined) {
+      let basic = fixedCache.get(key);
+      if (basic === undefined) {
+        basic = inside(a) && inside(b) && !fixed.some((r) => hits(a, b, r));
+        fixedCache.set(key, basic);
+      }
+      free =
+        basic &&
+        !labels.some((r) => hits(a, b, r)) &&
+        !leaderBoxes.some((r) => hits(a, b, r, 1)) &&
+        !segments.some((s) => parallel(a, b, s.a, s.b));
+      cache.set(key, free);
+    }
+    return free && within(a) && within(b) && !extra.some((r) => hits(a, b, r));
+  };
+  type Port = { end: AgreementPoint; out: AgreementPoint };
+  const ports = (n: AgreementMap['nodes'][number]): Port[] => {
+    const list: Port[] = [];
+    for (let x = n.x + 12; x < n.x + n.width; x += 24) {
+      list.push(
+        { end: { x, y: n.y }, out: { x, y: n.y - 24 } },
+        { end: { x, y: n.y + n.height }, out: { x, y: n.y + n.height + 24 } },
+      );
+    }
+    for (let y = n.y + 12; y < n.y + n.height; y += 24) {
+      list.push(
+        { end: { x: n.x, y }, out: { x: n.x - 24, y } },
+        { end: { x: n.x + n.width, y }, out: { x: n.x + n.width + 48, y } },
+      );
+    }
+    for (const p of [...list]) {
+      if (p.end.y === p.out.y) {
+        list.push(
+          { end: p.end, out: { x: p.out.x, y: p.out.y - 24 } },
+          { end: p.end, out: { x: p.out.x, y: p.out.y + 24 } },
+        );
+      } else
+        list.push(
+          { end: p.end, out: { x: p.out.x - 24, y: p.out.y } },
+          { end: p.end, out: { x: p.out.x + 24, y: p.out.y } },
+        );
+    }
+    if (n.height >= 36) {
+      const y = n.y + 24;
+      list.push(
+        { end: { x: n.x, y }, out: { x: n.x - 24, y: y + 24 } },
+        { end: { x: n.x + n.width, y }, out: { x: n.x + n.width + 48, y: y + 24 } },
+      );
+    }
+    return list.filter(
+      (p) =>
+        inside(p.out) &&
+        ![...fixed.filter((b) => b !== n), ...labels].some((r) => hits(p.end, p.out, r)) &&
+        !segments.some((s) => parallel(p.end, p.out, s.a, s.b)),
+    );
+  };
+  const search = (
+    starts: Port[],
+    targets: Port[],
+    extra: AgreementBox[],
+  ): AgreementPoint[] | undefined => {
+    const goal = new Map(targets.map((p) => [id(p.out), p]));
+    if (!starts.length || !targets.length) return;
+    const cost = new Float64Array(nx * ny);
+    cost.fill(Infinity);
+    const prev = new Int32Array(nx * ny);
+    prev.fill(-1);
+    const source = new Map<number, Port>();
+    const root = new Int32Array(nx * ny);
+    const queue: { id: number; cost: number; score: number }[] = [];
+    const push = (item: (typeof queue)[number]) => {
+      queue.push(item);
+      let i = queue.length - 1;
+      while (i) {
+        const p = (i - 1) >> 1;
+        if (queue[p].score <= item.score) break;
+        queue[i] = queue[p];
+        i = p;
+      }
+      queue[i] = item;
+    };
+    const pop = () => {
+      const first = queue[0],
+        last = queue.pop()!;
+      if (queue.length) {
+        let i = 0;
+        while (i * 2 + 1 < queue.length) {
+          let c = i * 2 + 1;
+          if (c + 1 < queue.length && queue[c + 1].score < queue[c].score) c++;
+          if (queue[c].score >= last.score) break;
+          queue[i] = queue[c];
+          i = c;
+        }
+        queue[i] = last;
+      }
+      return first;
+    };
+    const bounds = {
+      left: Math.min(...targets.map((t) => t.out.x)),
+      right: Math.max(...targets.map((t) => t.out.x)),
+      top: Math.min(...targets.map((t) => t.out.y)),
+      bottom: Math.max(...targets.map((t) => t.out.y)),
+    };
+    const heuristic = (p: AgreementPoint) =>
+      1.2 *
+      Math.hypot(
+        Math.max(0, bounds.left - p.x, p.x - bounds.right),
+        Math.max(0, bounds.top - p.y, p.y - bounds.bottom),
+      );
+    for (const port of starts) {
+      const at = id(port.out);
+      if (!within(port.end) || !within(port.out) || extra.some((b) => hits(port.end, port.out, b)))
+        continue;
+      cost[at] = 0;
+      source.set(at, port);
+      root[at] = at;
+      push({ id: at, cost: 0, score: heuristic(port.out) });
+    }
+    let visits = 0;
+    while (queue.length && visits++ < 6000 && budget.remaining-- > 0) {
+      const current = pop();
+      if (current.cost !== cost[current.id]) continue;
+      const p = point(current.id);
+      const chain: AgreementPoint[] = [];
+      const append = (x: number, y: number) => {
+        const last = chain.at(-1),
+          before = chain.at(-2);
+        if (
+          last &&
+          before &&
+          (last.x - before.x) * (y - last.y) === (last.y - before.y) * (x - last.x) &&
+          (last.x - before.x) * (x - last.x) + (last.y - before.y) * (y - last.y) >= 0
+        ) {
+          last.x = x;
+          last.y = y;
+        } else chain.push({ x, y });
+      };
+      let at = current.id,
+        hops = 0;
+      while (at >= 0 && hops++ < 10000) {
+        append((at % nx) * unit, Math.floor(at / nx) * unit);
+        if (prev[at] < 0) {
+          const end = source.get(at)!.end;
+          append(end.x, end.y);
+          break;
+        }
+        at = prev[at];
+      }
+      const own = chain.reverse();
+      const selfHits = (a: AgreementPoint, b: AgreementPoint) => {
+        for (let i = 1; i < own.length; i++) if (parallel(a, b, own[i - 1], own[i])) return true;
+        return false;
+      };
+      const target = goal.get(current.id);
+      if (
+        target &&
+        (source.get(root[current.id])!.end.x !== target.end.x ||
+          source.get(root[current.id])!.end.y !== target.end.y) &&
+        !extra.some((b) => hits(target.end, target.out, b)) &&
+        !segments.some((s) => parallel(target.end, target.out, s.a, s.b)) &&
+        !selfHits(target.out, target.end)
+      ) {
+        const points = [target.end];
+        let at = current.id;
+        while (at >= 0) {
+          points.push(point(at));
+          if (prev[at] < 0) {
+            points.push(source.get(at)!.end);
+            break;
+          }
+          at = prev[at];
+        }
+        return points.reverse();
+      }
+      for (const next of [
+        current.id - 1,
+        current.id + 1,
+        current.id - nx,
+        current.id + nx,
+        current.id - nx - 1,
+        current.id - nx + 1,
+        current.id + nx - 1,
+        current.id + nx + 1,
+      ]) {
+        if (next < 0 || next >= cost.length) continue;
+        const q = point(next);
+        if (
+          Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) !== unit ||
+          !allowed(p, q, extra) ||
+          selfHits(p, q)
+        )
+          continue;
+        const before =
+          prev[current.id] >= 0 ? point(prev[current.id]) : source.get(root[current.id])!.end;
+        const bend = (p.x - before.x) * (q.y - p.y) !== (p.y - before.y) * (q.x - p.x);
+        const value = current.cost + Math.hypot(p.x - q.x, p.y - q.y) + (bend ? 24 : 0);
+        if (value >= cost[next]) continue;
+        cost[next] = value;
+        prev[next] = current.id;
+        root[next] = root[current.id];
+        push({ id: next, cost: value, score: value + heuristic(q) });
+      }
+    }
+  };
+  for (const [key, { step, indexes }] of ordered) {
+    activeBoundary = undefined;
+    cache.clear();
+    const source = map.nodes.find((n) => n.component.id === step.source)!,
+      target = map.nodes.find((n) => n.component.id === step.target)!;
+    let from = ports(source).filter(
+        (p) =>
+          ![...result.values()].some(
+            (r) => Math.hypot(r.points[0].x - p.end.x, r.points[0].y - p.end.y) < 10,
+          ),
+      ),
+      to = ports(target).filter(
+        (p) =>
+          ![...result.values()].some((r) => Math.hypot(r.endX - p.end.x, r.endY - p.end.y) < 10),
+      );
+    if (source === target) {
+      from = from.filter((p) => p.end.x === source.x + source.width || p.end.y === source.y);
+      to = to.filter((p) => p.end.x === target.x || p.end.y === target.y + target.height);
+    }
+    let boundary = false;
+    const sides = new Map<string, 'top' | 'bottom' | 'left' | 'right'>();
+    if (step.intent === 'block') {
+      const group = map.groups.find((g) => g.id === source.group),
+        other = map.groups.find((g) => g.id === target.group);
+      boundary =
+        !!group &&
+        !!other &&
+        group.id !== other.id &&
+        !group.undecided &&
+        !other.undecided &&
+        ['network', 'security'].includes(step.perspective) &&
+        source.component.facts.find(
+          (f) => f.key === (step.perspective === 'network' ? 'zone' : 'trustLevel'),
+        )?.value !==
+          target.component.facts.find(
+            (f) => f.key === (step.perspective === 'network' ? 'zone' : 'trustLevel'),
+          )?.value;
+      activeBoundary = boundary ? group : undefined;
+      const candidates: Port[] = [];
+      const dx = target.x + target.width / 2 - source.x - source.width / 2,
+        dy = target.y + target.height / 2 - source.y - source.height / 2;
+      if (boundary) {
+        const side =
+          Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'top' : 'bottom';
+        const box = group!;
+        if (side === 'top' || side === 'bottom')
+          for (let x = box.x + 12; x < box.x + box.width; x += 12) {
+            const y = side === 'top' ? box.y : box.y + box.height;
+            candidates.push({ end: { x, y }, out: { x, y: y + (side === 'top' ? 24 : -24) } });
+            sides.set(`${x},${y}`, side);
+          }
+        else
+          for (let y = box.y + 12; y < box.y + box.height; y += 12) {
+            const x = side === 'left' ? box.x : box.x + box.width;
+            candidates.push({ end: { x, y }, out: { x: x + (side === 'left' ? 24 : -24), y } });
+            sides.set(`${x},${y}`, side);
+          }
+      } else {
+        for (let y = 24; y < map.height - 24; y += 24)
+          for (let x = 24; x < map.width - 24; x += 24) {
+            const sx = x - source.x - source.width / 2,
+              sy = y - source.y - source.height / 2;
+            if (
+              Math.hypot(sx, sy) < 200 &&
+              (source === target
+                ? sy > source.height / 2 + 60 || sx < -source.width / 2 - 60
+                : sx * dx + sy * dy > 0)
+            )
+              candidates.push({ end: { x, y }, out: { x, y } });
+          }
+      }
+      to = candidates.filter((p) => {
+        const box = { x: p.end.x - 9, y: p.end.y - 9, width: 18, height: 18 };
+        return (
+          inside(p.end) &&
+          ![...fixed, ...labels].some((r) => overlap(box, r, 16)) &&
+          !segments.some((s) => hits(s.a, s.b, box)) &&
+          !fixed.some((r) => hits(p.end, p.out, r))
+        );
+      });
+    }
+    if (!from.length || !to.length) {
+      return;
+    }
+    const width = agreementReachableBadgeWidth(map.steps, indexes),
+      status = indexes.some((i) => tentative(map.steps[i].facts));
+    const path = search(from, to, []);
+    if (!path) {
+      return;
+    }
+    let points = compact(path);
+    const ownStops =
+      step.intent === 'block'
+        ? [{ x: points.at(-1)!.x - 9, y: points.at(-1)!.y - 9, width: 18, height: 18 }]
+        : [];
+    let found: { badge: AgreementBox; x: number; y: number; leader?: AgreementPoint[] } | undefined;
+    for (let i = 1; i < points.length && !found; i++) {
+      const a = points[i - 1],
+        b = points[i];
+      for (const t of [0.5, 0.25, 0.75]) {
+        const x = a.x + (b.x - a.x) * t,
+          y = a.y + (b.y - a.y) * t;
+        const badge = {
+          x: x - width / 2 - 2,
+          y: y - 13,
+          width: width + 4,
+          height: status ? 58 : 26,
+        };
+        if (
+          badge.x < 4 ||
+          badge.y < 4 ||
+          badge.x + badge.width > map.width - 4 ||
+          badge.y + badge.height > map.height - 4
+        )
+          continue;
+        if (
+          [...fixed, ...labels, ...leaderBoxes].some((r) => overlap(badge, r, 16)) ||
+          ownStops.some((r) => overlap(badge, r, 16)) ||
+          segments.some((s) => hits(s.a, s.b, badge)) ||
+          (status &&
+            points
+              .slice(1)
+              .some((p, j) =>
+                hits(points[j], p, { x: x - 15, y: y + 15, width: 30, height: 28 }, 4),
+              )) ||
+          points.slice(1).some((p, j) => j !== i - 1 && hits(points[j], p, badge, 4))
+        )
+          continue;
+        found = { badge, x, y };
+        break;
+      }
+    }
+    if (!found) {
+      const options: { badge: AgreementBox; x: number; y: number; leader: AgreementPoint[] }[] = [];
+      for (let i = 1; i < points.length; i++)
+        for (const t of [0.5, 0.25, 0.75]) {
+          const a = points[i - 1],
+            b = points[i],
+            anchor = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+          for (const offset of [28, -28, 44, -44, 60, -60, 84, -84, 108, -108])
+            for (const axis of ['x', 'y'] as const) {
+              const center = { ...anchor, [axis]: anchor[axis] + offset };
+              const { x, y } = center;
+              const badge = {
+                x: x - width / 2 - 2,
+                y: y - 13,
+                width: width + 4,
+                height: status ? 58 : 26,
+              };
+              if (
+                badge.x < 4 ||
+                badge.y < 4 ||
+                badge.x + badge.width > map.width - 4 ||
+                badge.y + badge.height > map.height - 4
+              )
+                continue;
+              const corridor = {
+                x: Math.min(x, anchor.x) - 0.1,
+                y: Math.min(y, anchor.y) - 0.1,
+                width: Math.abs(x - anchor.x) + 0.2,
+                height: Math.abs(y - anchor.y) + 0.2,
+              };
+              if (
+                [...fixed, ...labels].some(
+                  (r) => overlap(badge, r, 16) || hits(anchor, center, r),
+                ) ||
+                ownStops.some((r) => overlap(badge, r, 16)) ||
+                segments.some(
+                  (s) =>
+                    hits(s.a, s.b, badge) ||
+                    hits(s.a, s.b, corridor, 0) ||
+                    parallel(anchor, center, s.a, s.b),
+                )
+              )
+                continue;
+              if (
+                status &&
+                hits(anchor, center, { x: x - 15, y: y + 15, width: 30, height: 28 }, 4)
+              )
+                continue;
+              if (
+                points
+                  .slice(1)
+                  .some(
+                    (p, j) =>
+                      hits(points[j], p, badge, 4) ||
+                      parallel(anchor, center, points[j], p) ||
+                      (j !== i - 1 && hits(points[j], p, corridor, 0)),
+                  )
+              )
+                continue;
+              const tip = points.at(-1)!;
+              if (hits(anchor, center, { x: tip.x - 10, y: tip.y - 10, width: 20, height: 20 }, 1))
+                continue;
+              options.push({ badge, x, y, leader: [anchor, center] });
+            }
+        }
+      found = options.sort(
+        (a, b) =>
+          Math.hypot(a.leader[1].x - a.leader[0].x, a.leader[1].y - a.leader[0].y) -
+          Math.hypot(b.leader[1].x - b.leader[0].x, b.leader[1].y - b.leader[0].y),
+      )[0];
+    }
+    if (!found) {
+      const anchor = {
+        x: (source.x + target.x + source.width) / 2,
+        y: (source.y + target.y + source.height) / 2,
+      };
+      const candidates: { badge: AgreementBox; x: number; y: number }[] = [];
+      for (let y = 24; y < map.height - 24; y += unit)
+        for (let x = 24; x < map.width - 24; x += unit) {
+          const badge = {
+            x: x - width / 2 - 2,
+            y: y - 13,
+            width: width + 4,
+            height: status ? 58 : 26,
+          };
+          if (
+            badge.x < 4 ||
+            badge.y < 4 ||
+            badge.x + badge.width > map.width - 4 ||
+            badge.y + badge.height > map.height - 4
+          )
+            continue;
+          if (
+            [...fixed, ...labels, ...leaderBoxes].some((r) => overlap(badge, r, 16)) ||
+            ownStops.some((r) => overlap(badge, r, 16)) ||
+            segments.some((s) => hits(s.a, s.b, badge))
+          )
+            continue;
+          candidates.push({ badge, x, y });
+        }
+      candidates.sort(
+        (a, b) =>
+          Math.abs(a.x - anchor.x) +
+          Math.abs(a.y - anchor.y) -
+          Math.abs(b.x - anchor.x) -
+          Math.abs(b.y - anchor.y),
+      );
+      for (const candidate of candidates.slice(0, 24)) {
+        const { x, y, badge } = candidate,
+          half = Math.ceil((width / 2 + 24) / unit) * unit;
+        let left = { x: x - half, y },
+          right = { x: x + half, y };
+        if (target.x < source.x) [left, right] = [right, left];
+        if (!allowed(left, right)) continue;
+        const first = search(from, [{ end: left, out: left }], [badge]);
+        if (!first) continue;
+        const size = segments.length;
+        compact(first)
+          .slice(1)
+          .forEach((p, i) => segments.push({ a: compact(first)[i], b: p }));
+        segments.push({ a: left, b: right });
+        cache.clear();
+        const second = search([{ end: right, out: right }], to, [badge]);
+        segments.length = size;
+        cache.clear();
+        if (!second) continue;
+        points = compact([...first, right, ...second]);
+        found = candidate;
+        break;
+      }
+    }
+    if (!found) {
+      return;
+    }
+    result.set(key, {
+      points,
+      d: points.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' '),
+      ...found,
+      endX: points.at(-1)!.x,
+      endY: points.at(-1)!.y,
+      boundary,
+      boundarySide: sides.get(`${points.at(-1)!.x},${points.at(-1)!.y}`),
+    });
+    if (step.intent === 'block')
+      labels.push({ x: points.at(-1)!.x - 9, y: points.at(-1)!.y - 9, width: 18, height: 18 });
+    labels.push(found.badge);
+    if (found.leader) {
+      const [a, b] = found.leader;
+      segments.push({ a, b });
+      leaderBoxes.push({
+        x: Math.min(a.x, b.x) - 0.1,
+        y: Math.min(a.y, b.y) - 0.1,
+        width: Math.abs(b.x - a.x) + 0.2,
+        height: Math.abs(b.y - a.y) + 0.2,
+      });
+    }
+    cache.clear();
+    points.slice(1).forEach((p, i) => segments.push({ a: points[i], b: p }));
+    cache.clear();
+  }
+
+  return result;
 }

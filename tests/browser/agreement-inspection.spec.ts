@@ -524,14 +524,14 @@ test('一区画の12部品は必要時だけ折り返し、12文字名と線と�
     const positions = await page
       .locator('.node rect')
       .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
-    expect(new Set(positions.map((p) => p[0])).size).toBe(1);
-    expect(await page.locator('.canvas').evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(
+    expect(new Set(positions.map((p) => p[0])).size).toBeGreaterThanOrEqual(2);
+    expect(await page.locator('.canvas').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
       true,
     );
     if (longCount === 0) {
       await expect(page.locator('.region')).toHaveCount(2);
-      expect(new Set(positions.slice(0, 6).map((p) => p[0])).size).toBe(1);
-      expect(new Set(positions.slice(6).map((p) => p[0])).size).toBe(1);
+      expect(new Set(positions.slice(0, 6).map((p) => p[0])).size).toBeGreaterThanOrEqual(2);
+      expect(new Set(positions.slice(6).map((p) => p[0])).size).toBeGreaterThanOrEqual(2);
     } else await expect(page.locator('.region')).toHaveCount(1);
     for (const color of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: color });

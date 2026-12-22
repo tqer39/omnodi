@@ -136,7 +136,7 @@ export function mountAgreement(
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
       <p class="emphasis-key"><span class="current-key">太線：現在の手順</span><span class="preview-key" id="preview-status">点線：一覧で確認中（手順 —）</span></p>
       <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け。説明が1つなら共通表示。</p>
-      <div class="diagram-layout"><div class="diagram-main"><p class="map-scroll-note"><span>文字を小さくせずに表示します。枠の中を縦・横にスクロールできます（Shift＋矢印キーでも操作できます）。</span> <button id="locate-step" type="button" disabled>いまの手順へ</button></p><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動、Shiftと矢印キーでスクロールできます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
+      <div class="diagram-layout"><div class="diagram-main"><p class="map-scroll-note"><span></span> <button id="locate-step" type="button" disabled>いまの手順へ</button></p><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動、Shiftと矢印キーでスクロールできます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
       <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><div class="step-heading"><h3 aria-live="polite" aria-atomic="true">手順の説明</h3><button id="reading-width" aria-controls="agreement-steps">最大幅で読む</button></div><ol id="agreement-steps" class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
       <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button><button id="loop" aria-pressed="false" title="選んだ経路で、この章を繰り返します">ループ オフ</button></nav></footer>
       <section class="branch-panel" aria-label="判定と経路" aria-live="polite"></section></div>
@@ -215,10 +215,10 @@ export function mountAgreement(
       try {
         cachedMap = currentChapter()
           ? layoutAgreement(agreement, currentChapter()!, perspective, window.innerWidth <= 700)
-          : { width: 1160, height: 420, nodes: [], groups: [], steps: [] };
+          : { width: 960, height: 420, nodes: [], groups: [], steps: [] };
       } catch {
         mapError = true;
-        cachedMap = { width: 1160, height: 420, nodes: [], groups: [], steps: [] };
+        cachedMap = { width: 960, height: 420, nodes: [], groups: [], steps: [] };
       }
       cachedKey = key;
     }
@@ -289,6 +289,12 @@ export function mountAgreement(
     const focusValue = focused?.dataset.value;
     const focusGroup = focusValue ? focused?.parentElement?.id : undefined;
     const layout = map();
+    const mapWidth = el<HTMLElement>('.diagram-layout').clientWidth;
+    root.classList.toggle(
+      'wide-map',
+      window.innerWidth >= 1240 &&
+        layout.width > mapWidth - (window.innerWidth >= 1280 ? 300 : 260),
+    );
     const route = path();
     const routePositions = new Set(route);
     const restrictBuild = build && layout.steps.some((step) => !!step.decision);
@@ -805,8 +811,14 @@ export function mountAgreement(
     if (document.hidden) svg.pauseAnimations();
     else if (!reduced.matches) svg.unpauseAnimations();
     svg.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`);
+    el<HTMLElement>('.map-scroll-note span').textContent =
+      window.innerWidth > 700
+        ? '文字を小さくせずに表示します。縦にページを送って読めます。横幅が足りないときは図の枠を横に送れます（Shift＋矢印キーでも操作できます）。'
+        : '文字を小さくせずに表示します。図がはみ出すときは、枠の中を縦横に送って読めます（Shift＋矢印キーでも操作できます）。';
     el<HTMLElement>('.map-scroll-note span').hidden =
-      canvas.scrollWidth <= canvas.clientWidth && canvas.scrollHeight <= canvas.clientHeight;
+      canvas.scrollWidth <= canvas.clientWidth &&
+      canvas.scrollHeight <= canvas.clientHeight &&
+      window.innerWidth <= 700;
     if (previewPosition !== undefined) {
       const previewStep = layout.steps[previewPosition - 1];
       if (previewStep) {
@@ -1037,7 +1049,10 @@ export function mountAgreement(
             ? ['trustLevel']
             : [];
     const viewportKey = `${cachedKey}:${window.innerWidth}:${window.innerHeight}`;
-    if (!printing && canvas.offsetParent !== null && canvasViewportKey !== viewportKey) {
+    if (window.innerWidth > 700) {
+      canvas.style.maxHeight = '';
+      canvasViewportKey = '';
+    } else if (!printing && canvas.offsetParent !== null && canvasViewportKey !== viewportKey) {
       canvasViewportKey = viewportKey;
       canvas.style.maxHeight = '';
       for (let pass = 0; pass < 2; pass++) {
@@ -1050,7 +1065,9 @@ export function mountAgreement(
           8;
         canvas.style.maxHeight = `${Math.max(180, available)}px`;
         el<HTMLElement>('.map-scroll-note span').hidden =
-          canvas.scrollWidth <= canvas.clientWidth && canvas.scrollHeight <= canvas.clientHeight;
+          canvas.scrollWidth <= canvas.clientWidth &&
+          canvas.scrollHeight <= canvas.clientHeight &&
+          window.innerWidth <= 700;
       }
     }
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
@@ -1112,7 +1129,13 @@ export function mountAgreement(
       if (key !== followedKey && window.innerWidth >= 1240 && !wideSteps) {
         const row = el('.step-list').querySelector<HTMLElement>('[aria-current="step"]');
         if (row) {
-          revealRow(row);
+          if (
+            !root.classList.contains('wide-map') ||
+            (el('.step-panel').getBoundingClientRect().top <
+              el('.playback-panel').getBoundingClientRect().top - 80 &&
+              el('.step-panel').getBoundingClientRect().bottom > 0)
+          )
+            revealRow(row, false, false);
         } else if (position === 0) {
           el('.step-panel').style.maxHeight = '';
           el('.step-panel').scrollTop = 0;
@@ -1322,7 +1345,7 @@ export function mountAgreement(
     draw();
   };
   const list = el<HTMLOListElement>('.step-list');
-  function revealRow(row: HTMLElement, inPage = false): void {
+  function revealRow(row: HTMLElement, inPage = false, allowPage = true): void {
     if (window.innerWidth < 1240 || wideSteps || inPage) {
       const bounds = row.getBoundingClientRect();
       const bottom =
@@ -1343,9 +1366,11 @@ export function mountAgreement(
       Math.min(window.innerHeight, el('.playback-panel').getBoundingClientRect().top) - 8;
     const minimum =
       el('.step-heading').getBoundingClientRect().height +
-      Math.min(row.getBoundingClientRect().height, 160) +
+      Math.max(
+        ...[...list.children].map((child) => Math.min(child.getBoundingClientRect().height, 160)),
+      ) +
       16;
-    if (top >= bottom - minimum) {
+    if (top >= bottom - minimum && allowPage) {
       window.scrollBy(0, top - 8);
       top = panel.getBoundingClientRect().top;
       bottom = Math.min(window.innerHeight, el('.playback-panel').getBoundingClientRect().top) - 8;
@@ -1476,6 +1501,10 @@ export function mountAgreement(
   el<HTMLButtonElement>('#locate-step').onclick = () => {
     const badge = svg.querySelector<SVGGraphicsElement>('.edge.active .step-badge');
     if (!badge) return;
+    if (window.innerWidth > 700) {
+      badge.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      return;
+    }
     canvas.scrollIntoView({ block: 'start', behavior: 'instant' });
     const bounds = badge.getBoundingClientRect(),
       frame = canvas.getBoundingClientRect();
@@ -1495,6 +1524,16 @@ export function mountAgreement(
       ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
     ) {
       event.preventDefault();
+      const vertical =
+        event.key === 'ArrowUp'
+          ? -window.innerHeight * 0.8
+          : event.key === 'ArrowDown'
+            ? window.innerHeight * 0.8
+            : 0;
+      if (window.innerWidth > 700 && !free && vertical) {
+        window.scrollBy({ top: vertical, behavior: 'instant' });
+        return;
+      }
       canvas.scrollBy({
         left:
           event.key === 'ArrowLeft'
@@ -1596,6 +1635,32 @@ export function mountAgreement(
     if (focused instanceof HTMLElement && focused.matches('.step-list li:focus-visible'))
       revealRow(focused);
   };
+  let listScrollFrame = 0,
+    listVisibleKey = '';
+  const followList = (): void => {
+    if (listScrollFrame) return;
+    listScrollFrame = requestAnimationFrame(() => {
+      listScrollFrame = 0;
+      if (
+        window.innerWidth < 1240 ||
+        wideSteps ||
+        !root.classList.contains('wide-map') ||
+        preview() !== undefined
+      )
+        return;
+      const key = `${cachedKey}:${position}:${detailed}:${window.innerHeight}`;
+      if (key === listVisibleKey) return;
+      const bounds = el('.step-panel').getBoundingClientRect();
+      if (bounds.top < 0 || bounds.top > el('.playback-panel').getBoundingClientRect().top - 240)
+        return;
+      const row = list.querySelector<HTMLElement>('[aria-current="step"]');
+      if (row) {
+        revealRow(row, false, false);
+        listVisibleKey = key;
+      }
+    });
+  };
+  window.addEventListener('scroll', followList, { passive: true });
   window.addEventListener('resize', resize);
   const beforePrint = () => {
     printing = true;
@@ -1618,6 +1683,8 @@ export function mountAgreement(
     canvas.removeEventListener('wheel', wheel);
     reduced.removeEventListener('change', motionChange);
     window.removeEventListener('resize', resize);
+    window.removeEventListener('scroll', followList);
+    cancelAnimationFrame(listScrollFrame);
     window.removeEventListener('beforeprint', beforePrint);
     window.removeEventListener('afterprint', afterPrint);
     root.replaceChildren();

@@ -63,8 +63,20 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         };
       });
     const segments = paths.flatMap((line, owner) =>
-      line.points.slice(1).map((b, i) => ({ a: line.points[i], b, owner })),
+      line.points.slice(1).map((b, i) => ({ a: line.points[i], b, owner, margin: line.margin })),
     );
+    for (const element of [...world.querySelectorAll<SVGPathElement>('.badge-leader')].filter(
+      visible,
+    )) {
+      const a = element.getPointAtLength(0),
+        b = element.getPointAtLength(element.getTotalLength());
+      segments.push({
+        a: { x: a.x, y: a.y },
+        b: { x: b.x, y: b.y },
+        owner: paths.findIndex((p) => p.edge === element.closest('.edge')),
+        margin: parseFloat(getComputedStyle(element).strokeWidth) / 2,
+      });
+    }
     const overlapping: string[] = [];
     for (const [i, a] of segments.entries())
       for (const b of segments.slice(i + 1)) {
@@ -80,7 +92,7 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         const shared =
           Math.min(length, Math.max(project(b.a), project(b.b))) -
           Math.max(0, Math.min(project(b.a), project(b.b)));
-        const required = 16 + paths[a.owner].margin + paths[b.owner].margin;
+        const required = 16 + a.margin + b.margin;
         if (shared > 1e-6 && distance < required - 1e-6)
           overlapping.push(`主線 ${a.owner}/${b.owner} の空きが16px未満: ${distance}`);
       }
@@ -229,9 +241,9 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         )
           failures.push('引き出し線と札・注記の交差');
       for (const node of nodes)
-        if (segmentHits(start, end, box(node), 1)) failures.push('引き出し線と部品の交差');
+        if (segmentHits(start, end, box(node), 16.5)) failures.push('引き出し線と部品の交差');
       for (const heading of headings)
-        if (segmentHits(start, end, box(heading), 1)) failures.push('引き出し線と区画名の交差');
+        if (segmentHits(start, end, box(heading), 16.5)) failures.push('引き出し線と区画名の交差');
       const corridor = {
         x: Math.min(start.x, end.x) - 0.1,
         y: Math.min(start.y, end.y) - 0.1,

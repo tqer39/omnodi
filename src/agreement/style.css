@@ -814,3 +814,41 @@ nav button {
 .annotation-details {
   overflow-wrap: anywhere;
 }
+
+@media screen and (min-width: 701px) {
+  /* 箱と通路を縮めず、地図全体をページの縦送りで読む。 */
+  .canvas {
+    height: auto;
+    max-height: none;
+  }
+  .free .canvas {
+    height: clamp(310px, 61vh, 500px);
+    max-height: min(61vh, 500px);
+  }
+}
+@media screen and (min-width: 1240px) {
+  .step-panel {
+    position: sticky;
+    top: 0;
+    align-self: start;
+  }
+}
+
+@media screen and (min-width: 1240px) {
+  .wide-map .diagram-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wide-map .step-panel {
+    position: static;
+    width: min(100%, 300px);
+    border-left: 0;
+    border-top: 0;
+    height: clamp(310px, 61vh, 500px);
+    overflow: auto;
+  }
+  .wide-map.wide-steps .step-panel {
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+}

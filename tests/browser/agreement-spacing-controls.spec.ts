@@ -31,7 +31,11 @@ for (const width of [375, 1280])
     ).toEqual(labels);
     await canvas.focus();
     await page.keyboard.press('Shift+ArrowDown');
-    expect(await canvas.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
+    if (width <= 700) expect(await canvas.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
+    else {
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+      expect(await canvas.evaluate((e) => e.scrollTop)).toBe(0);
+    }
     await page.keyboard.press('Shift+ArrowRight');
     if (await canvas.evaluate((e) => e.scrollWidth > e.clientWidth))
       expect(await canvas.evaluate((e) => e.scrollLeft)).toBeGreaterThan(0);
@@ -49,7 +53,9 @@ for (const width of [375, 1280])
         b.x + b.width / 2 >= c.left &&
         b.x + b.width / 2 <= c.right &&
         b.y + b.height / 2 >= c.top &&
-        b.y + b.height / 2 <= c.bottom
+        b.y + b.height / 2 <= c.bottom &&
+        b.y + b.height / 2 >= 0 &&
+        b.y + b.height / 2 <= innerHeight
       );
     });
     expect(visible).toBe(true);

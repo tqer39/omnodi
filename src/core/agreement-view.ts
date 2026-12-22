@@ -130,7 +130,7 @@ export function agreementTextLines(text: string, size: number): string[] {
   }
   return lines;
 }
-function agreementTextWidth(text: string): number {
+export function agreementTextWidth(text: string): number {
   return [...graphemes.segment(text)].reduce((sum, { segment }) => sum + graphemeWidth(segment), 0);
 }
 const agreementNumberLabelLimit = 13;
@@ -373,13 +373,20 @@ function columnsFor(
   return columns.filter((column) => column?.length);
 }
 
-/** 直接の経路で間隔が保てる図だけを残し、探索せず専用通路へ広げる。 */
+const agreementLayouts = new WeakMap<Agreement, Map<string, AgreementMap>>();
+
+/** 直接経路を保てる図を残し、間隔が足りなければ二次元の通路を予約する。 */
 export function layoutAgreement(
   agreement: Agreement,
   chapter: AgreementChapter,
   perspective: AgreementPerspective,
   compact = false,
 ): AgreementMap {
+  // 章・幅を選び直しても重い配置を繰り返さない。入力の変更と呼び出し側の変更は分離する。
+  const key = JSON.stringify([perspective, compact, agreement.components, chapter]);
+  let layouts = agreementLayouts.get(agreement);
+  const cached = layouts?.get(key);
+  if (cached) return structuredClone(cached);
   const map = layoutAgreementColumns(agreement, chapter, perspective, compact, new Set());
   const ids = new Set(map.nodes.map((n) => n.component.id));
   if (map.steps.some((s) => !ids.has(s.source) || !ids.has(s.target))) return map;
@@ -390,13 +397,41 @@ export function layoutAgreement(
       agreementTextLines(n.component.label, (n.width - 16) / n.fontSize).length > 1,
   );
   try {
-    if (!narrowName && !agreementSpacingViolations(map).length) return map;
+    if (!narrowName && !agreementSpacingViolations(map).length) {
+      if (!map.groups.length) {
+        const lines = [
+          ...new Map(
+            map.steps.map((s, i) => [agreementLineKey(s), routeAgreement(map, s, i)]),
+          ).values(),
+        ];
+        const height = Math.max(
+          180,
+          ...map.nodes.map((n) => n.y + n.height + 24),
+          ...lines.flatMap((r) => [
+            r.badge.y + r.badge.height + 24,
+            ...r.points.map((p) => p.y + 24),
+            ...(r.leader?.map((p) => p.y + 24) ?? []),
+          ]),
+        );
+        const trimmed = { ...map, height };
+        const routes = routeCache.get(map);
+        if (routes) routeCache.set(trimmed, routes);
+        return trimmed;
+      }
+      return map;
+    }
   } catch {
     // 短い直接経路が収まらなければ、線の本数から通路を割り当てる。
   }
   const expanded = corridorAgreement(map);
   if (agreementSpacingViolations(expanded).length)
     throw new Error('必要な間隔を保つ配置を作れませんでした。');
+  if (!layouts) {
+    layouts = new Map();
+    agreementLayouts.set(agreement, layouts);
+  }
+  if (layouts.size >= 8) layouts.delete(layouts.keys().next().value!);
+  layouts.set(key, structuredClone(expanded));
   return expanded;
 }
 
@@ -408,7 +443,7 @@ function layoutAgreementColumns(
   compact: boolean,
   folded: ReadonlySet<string>,
 ): AgreementMap {
-  const width = compact ? 392 : 1160;
+  const width = compact ? 392 : 960;
   const steps = chapter.steps.filter((s) => s.perspective === perspective);
   const components = agreementParticipants(agreement, chapter, perspective);
   if (!steps.length) return { nodes: [], groups: [], steps, width, height: 420 };
@@ -739,18 +774,24 @@ export function agreementSegmentIntersects(
     bottom = box.y + box.height + margin;
   let lo = 0,
     hi = 1;
-  for (const [start, delta, min, max] of [
-    [a.x, b.x - a.x, left, right],
-    [a.y, b.y - a.y, top, bottom],
-  ]) {
-    if (delta === 0) {
-      if (start <= min || start >= max) return false;
-    } else {
-      const t1 = (min - start) / delta,
-        t2 = (max - start) / delta;
-      lo = Math.max(lo, Math.min(t1, t2));
-      hi = Math.min(hi, Math.max(t1, t2));
-    }
+  // 経路探索中に大量に呼ぶため、軸ごとの一時配列を作らない。
+  const dx = b.x - a.x,
+    dy = b.y - a.y;
+  if (dx === 0) {
+    if (a.x <= left || a.x >= right) return false;
+  } else {
+    const first = (left - a.x) / dx,
+      last = (right - a.x) / dx;
+    lo = Math.max(lo, Math.min(first, last));
+    hi = Math.min(hi, Math.max(first, last));
+  }
+  if (dy === 0) {
+    if (a.y <= top || a.y >= bottom) return false;
+  } else {
+    const first = (top - a.y) / dy,
+      last = (bottom - a.y) / dy;
+    lo = Math.max(lo, Math.min(first, last));
+    hi = Math.min(hi, Math.max(first, last));
   }
   return lo < hi && hi > 0 && lo < 1;
 }
@@ -1479,6 +1520,8 @@ export function agreementSpacingViolations(map: AgreementMap): string[] {
       )
     )
       errors.push('線が図の外');
+    if (line.leader?.some((p) => p.x < 4 || p.y < 4 || p.x > map.width - 4 || p.y > map.height - 4))
+      errors.push('引き出し線が図の外');
     const b = line.badge;
     if (b.x < 4 || b.y < 4 || b.x + b.width > map.width - 4 || b.y + b.height > map.height - 4)
       errors.push('札が図の外');
@@ -1500,10 +1543,42 @@ export function agreementSpacingViolations(map: AgreementMap): string[] {
       if (boxesIntersect(stop, node, agreementClearance)) errors.push('停止印と部品の間隔');
   }
 
-  if (lines.some((line) => line.leader?.length)) errors.push('札の専用帯が必要');
-  const segments = lines.flatMap((line, owner) =>
-    line.points.slice(1).map((b, i) => ({ a: line.points[i], b, owner, i })),
-  );
+  const segments = lines.flatMap((line, owner) => [
+    ...line.points.slice(1).map((b, i) => ({ a: line.points[i], b, owner, i })),
+    ...(line.leader ? [{ a: line.leader[0], b: line.leader[1], owner, i: -1 }] : []),
+  ]);
+  const tentativeKeys = new Set(map.steps.filter((s) => tentative(s.facts)).map(agreementLineKey));
+  for (const [owner, line] of lines.entries()) {
+    if (line.leader) {
+      const [a, b] = line.leader;
+      const box = {
+        x: Math.min(a.x, b.x) - 0.01,
+        y: Math.min(a.y, b.y) - 0.01,
+        width: Math.abs(a.x - b.x) + 0.02,
+        height: Math.abs(a.y - b.y) + 0.02,
+      };
+      for (const other of lines)
+        if (
+          other !== line &&
+          other.points
+            .slice(1)
+            .some((p, i) => agreementSegmentIntersects(other.points[i], p, box, 0))
+        )
+          errors.push('引き出し線と別の線の交差');
+    }
+    if (tentativeKeys.has(agreementLineKey(steps[owner]))) {
+      const box = {
+        x: line.x - 15,
+        y: line.y + (line.statusTop ? -43 : 15),
+        width: 30,
+        height: 28,
+      };
+      if (
+        line.points.slice(1).some((p, i) => agreementSegmentIntersects(line.points[i], p, box, 4))
+      )
+        errors.push('仮の文字と自分の線の交差');
+    }
+  }
   for (const [i, s] of segments.entries()) {
     const dx = s.b.x - s.a.x,
       dy = s.b.y - s.a.y,
