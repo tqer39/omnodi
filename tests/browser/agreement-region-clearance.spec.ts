@@ -37,6 +37,25 @@ for (const surface of ['本体', '共有 HTML'])
           page.locator('.region-label').filter({ hasText: '中間の連絡と確認を受け持つ担当の区画' }),
         ).toHaveCount(1);
         expect((await page.locator('.region-label').allTextContents()).join('')).not.toContain('…');
+        await expect(
+          page.locator('.region-label').filter({ hasText: '外側の担当' }).locator('tspan'),
+        ).toHaveCount(1);
+        const headings = await page.locator('.region-label').evaluateAll((labels) => {
+          const regions = [...document.querySelectorAll<SVGRectElement>('.region rect')];
+          return labels.map((label, i) => {
+            const text = label as SVGTextElement;
+            return {
+              left: text.x.baseVal[0].value - regions[i].x.baseVal.value,
+              top: text.y.baseVal[0].value - regions[i].y.baseVal.value,
+              anchor: getComputedStyle(text).textAnchor,
+            };
+          });
+        });
+        for (const heading of headings) {
+          expect(heading.left).toBe(10);
+          expect(heading.top).toBe(22);
+          expect(heading.anchor).toBe('start');
+        }
         await expect(page.locator('.badge-leader')).toHaveCount(0);
         const orthogonal = await page.locator('.edge > path:first-of-type').evaluateAll((ps) =>
           ps.every((p) => {

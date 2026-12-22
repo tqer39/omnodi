@@ -23,6 +23,98 @@ const fixture = () =>
   parseDSL(readFileSync('tests/fixtures/agreement-review/region-corridors.infra', 'utf8')).diagram!
     .agreement!;
 
+test('区画名は通路の余白に狭められず区画幅を使って1行で表示する', () => {
+  for (const label of ['場所：依頼者の手元', '場所：依頼者が選んだ道具']) {
+    const group = {
+      id: 'fictional',
+      label,
+      x: 80,
+      y: 100,
+      width: 228,
+      height: 300,
+      tentative: false,
+      undecided: false,
+      headingInset: 76,
+      headingWidth: 228,
+    };
+    assert.deepEqual(agreementHeading(group).lines, [label]);
+    const bounds = agreementHeadingBounds(group);
+    assert.equal(bounds.x, group.x + 8);
+    assert.equal(bounds.y, group.y + 6);
+  }
+});
+
+test('入らない区画名は区切りと助詞の後で折り返す', () => {
+  assert.deepEqual(
+    agreementHeading({
+      label: '場所：依頼者が選んだ作業場所',
+      width: 160,
+      tentative: false,
+      undecided: false,
+    }).lines,
+    ['場所：依頼者が', '選んだ作業場所'],
+  );
+});
+
+test('長い区画名の英単語を途中で切らずに折り返す', () => {
+  const heading = agreementHeading({
+    label: '場所：Archive Worker Storage',
+    width: 160,
+    tentative: false,
+    undecided: false,
+  });
+  assert.equal(heading.lines.join(''), heading.text);
+  for (const word of ['Archive', 'Worker', 'Storage'])
+    assert.ok(heading.lines.some((line) => line.includes(word)));
+});
+
+test('上向きの停止が複数あっても左上の区画名を守って配置する', () => {
+  const data = fixture(),
+    chapter = data.flows[0].chapters[0];
+  chapter.steps = ['d', 'e', 'f'].map((source, i) => ({
+    ...chapter.steps[0],
+    id: `stop${i}`,
+    source,
+    target: 'a',
+    intent: 'block' as const,
+  }));
+  for (const compact of [false, true]) {
+    const map = layoutAgreement(data, chapter, 'network', compact);
+    for (const [i, step] of map.steps.entries()) assert.ok(routeAgreement(map, step, i));
+    assert.deepEqual(agreementSpacingViolations(map), []);
+    for (const group of map.groups) assert.equal(agreementHeadingBounds(group).x, group.x + 8);
+  }
+});
+
+test('左上の区画名を保ったまま複数の外部接続を960px以内に収める', () => {
+  const data = fixture(),
+    chapter = data.flows[0].chapters[0];
+  for (const id of ['g', 'h']) {
+    data.components.push({ ...structuredClone(data.components[3]), id, label: `補助係${id}` });
+    chapter.components.push(id);
+  }
+  chapter.steps = [
+    ['a', 'd'],
+    ['b', 'd'],
+    ['c', 'd'],
+    ['d', 'f'],
+    ['d', 'e'],
+    ['e', 'f'],
+    ['d', 'g'],
+    ['e', 'g'],
+    ['d', 'h'],
+    ['e', 'a'],
+  ].map(([source, target], i) => ({ ...chapter.steps[0], id: `send${i}`, source, target }));
+  const map = layoutAgreement(data, chapter, 'network');
+  assert.ok(map.width <= 960);
+  assert.deepEqual(agreementSpacingViolations(map), []);
+  assert.equal(routeAgreement(map, map.steps[4], 4).points.length, 2);
+  for (const group of map.groups) {
+    assert.equal(agreementHeading(group).lines.join(''), group.label);
+    assert.equal(agreementHeadingBounds(group).x, group.x + 8);
+  }
+});
+
 for (const compact of [false, true]) {
   test(`関係のない区画を通らず、枠からも16px以上離す ${compact}`, () => {
     const data = fixture();

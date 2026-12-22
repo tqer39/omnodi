@@ -246,15 +246,32 @@ export function agreementHeading(
     'label' | 'width' | 'tentative' | 'undecided' | 'headingInset' | 'headingWidth'
   >,
 ) {
-  const columns = agreementHeadingColumns(group.headingWidth ?? group.width, group.headingInset);
+  const columns = agreementHeadingColumns(group.width);
   const lines: string[] = [];
   let line = '';
   const provisional = group.label.endsWith('（仮）');
-  const segments = [...words.segment(provisional ? group.label.slice(0, -3) : group.label)].map(
-    ({ segment }) => segment,
-  );
+  const segments: string[] = [];
+  let phrase = '';
+  // 名詞の途中より、区切りや助詞の後を優先して意味のまとまりを保つ。
+  for (const { segment } of words.segment(provisional ? group.label.slice(0, -3) : group.label)) {
+    phrase += segment;
+    if (
+      /[:：、。]$/.test(segment) ||
+      /^(は|が|を|に|へ|と|で|の|から|まで|より|も|や)$/.test(segment)
+    ) {
+      segments.push(phrase);
+      phrase = '';
+    }
+  }
+  if (phrase) segments.push(phrase);
   if (provisional) segments.push('（仮）');
-  for (const segment of segments) {
+  // 一つのまとまりが幅を超える場合も、まず語の境界で分ける。
+  const fitted = segments.flatMap((segment) =>
+    agreementTextWidth(segment) <= columns
+      ? [segment]
+      : [...words.segment(segment)].map(({ segment }) => segment),
+  );
+  for (const segment of fitted) {
     if (agreementTextWidth(line + segment) <= columns) {
       line += segment;
       continue;
@@ -280,10 +297,10 @@ export function agreementGroupBorders(groups: AgreementGroup[]): AgreementBox[] 
 export function agreementHeadingBounds(g: AgreementGroup): AgreementBox {
   const lines = agreementHeading(g).lines;
   return {
-    x: g.x + (g.headingInset ?? 10) - 2,
+    x: g.x + 8,
     y: g.y + 6,
     width: Math.min(
-      (g.headingWidth ?? g.width) - 2 * ((g.headingInset ?? 10) - 2),
+      g.width - 16,
       Math.max(0, ...lines.map((l) => Math.max([...l].length, agreementTextWidth(l)) * 14)) + 4,
     ),
     height: lines.length * 19,
@@ -1071,9 +1088,9 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
   });
   const nodeBadges = map.nodes.filter((n) => tentative(n.component.facts)).map(agreementNodeBadge);
   const headings = map.groups.map((g) => ({
-    x: g.x + (g.headingInset ?? 10) - 2,
+    x: g.x + 8,
     y: g.y + 6,
-    width: g.width - 2 * ((g.headingInset ?? 10) - 2),
+    width: g.width - 16,
     height: agreementHeading(g).lines.length * 19,
   }));
   // 後で描く戻り線の矢印も、先に置く札で覆わない。

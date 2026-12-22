@@ -103,6 +103,7 @@ function grid(
   width: number,
   expansion = 0,
   regionGap = regionSeparation,
+  sidePorts = false,
 ): AgreementMap {
   const grouped = base.groups.length
     ? base.groups
@@ -184,18 +185,7 @@ function grid(
       const { g, nodes: members } = entries[index];
       const count = slots[index],
         headingWidth = regionWidths[index],
-        gatewayCount = new Set(
-          base.steps
-            .filter(
-              (s) =>
-                members.some((n) => n.component.id === s.source) !==
-                members.some((n) => n.component.id === s.target),
-            )
-            .map(agreementLineKey),
-        ).size,
-        headingInset = gatewayCount
-          ? Math.min(headingWidth / 3, 24 + Math.ceil(gatewayCount / 2) * 48)
-          : 10,
+        headingInset = 10,
         headingHeight =
           agreementHeading({ ...g, width: headingWidth, headingWidth, headingInset }).lines.length *
           19,
@@ -221,6 +211,22 @@ function grid(
       const sizes = members.map((n, i) =>
         Math.max(
           48,
+          // 左上の見出しが上の出口をふさぐ場合も、横の接続口を必要数確保する。
+          sidePorts && headingHeight > 0
+            ? 12 +
+                new Set(
+                  base.steps
+                    .filter(
+                      (s) =>
+                        (s.source === n.component.id &&
+                          !members.some((m) => m.component.id === s.target)) ||
+                        (s.target === n.component.id &&
+                          !members.some((m) => m.component.id === s.source)),
+                    )
+                    .map(agreementLineKey),
+                ).size *
+                  24
+            : 0,
           Math.ceil(
             (agreementTextLines(n.component.label, (nodeWidth - 16) / fonts[i]).length *
               (fonts[i] + 5) +
@@ -334,27 +340,36 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
     expansion++
   ) {
     const crowded = bundleCount > 16;
-    const original = grid(base, crowded ? 960 + expansion * 96 : 960, expansion, regionGap);
-    const map = {
-      ...original,
-      width: original.width,
-      height: original.height + Math.max(120, base.steps.length * 4) + expansion * 48,
-    };
-    const routes = routeGrid(map, budget);
-    if (routes) {
-      const height = Math.max(
-        312,
-        ...map.nodes.map((n) => n.y + n.height + 24),
-        ...map.groups.map((g) => g.y + g.height + 24),
-        ...[...routes.values()].flatMap((r) => [
-          r.badge.y + r.badge.height + 24,
-          ...r.points.map((p) => p.y + 24),
-          ...(r.leader?.map((p) => p.y + 24) ?? []),
-        ]),
+    // 箱は内容に合う高さを優先し、通れないときだけ横の接続口の分を高くする。
+    for (const sidePorts of [false, true]) {
+      const original = grid(
+        base,
+        crowded ? 960 + expansion * 96 : 960,
+        expansion,
+        regionGap,
+        sidePorts,
       );
-      const ready = { ...map, height, corridors: routes };
-      const violations = agreementSpacingViolations(ready);
-      if (!violations.length) return ready;
+      const map = {
+        ...original,
+        width: original.width,
+        height: original.height + Math.max(120, base.steps.length * 4) + expansion * 48,
+      };
+      const routes = routeGrid(map, budget);
+      if (routes) {
+        const height = Math.max(
+          312,
+          ...map.nodes.map((n) => n.y + n.height + 24),
+          ...map.groups.map((g) => g.y + g.height + 24),
+          ...[...routes.values()].flatMap((r) => [
+            r.badge.y + r.badge.height + 24,
+            ...r.points.map((p) => p.y + 24),
+            ...(r.leader?.map((p) => p.y + 24) ?? []),
+          ]),
+        );
+        const ready = { ...map, height, corridors: routes };
+        const violations = agreementSpacingViolations(ready);
+        if (!violations.length) return ready;
+      }
     }
   }
   return assignedAgreement(grid(base, 960, 0, regionGap));

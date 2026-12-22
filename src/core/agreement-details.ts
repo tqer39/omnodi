@@ -86,9 +86,9 @@ export function agreementAnnotations(
     ...routes.map((r) => ({ x: r.endX - 11, y: r.endY - 11, width: 22, height: 22 })),
     ...agreementGroupBorders(map.groups),
     ...map.groups.map((g) => ({
-      x: g.x + (g.headingInset ?? 10) - 2,
+      x: g.x + 8,
       y: g.y + 6,
-      width: (g.headingWidth ?? g.width) - 2 * ((g.headingInset ?? 10) - 2),
+      width: g.width - 16,
       height: agreementHeading(g).lines.length * 19,
     })),
     ...map.nodes.filter((n) => tentative(n.component.facts)).map(agreementNodeBadge),

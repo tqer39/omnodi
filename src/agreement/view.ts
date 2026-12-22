@@ -732,7 +732,7 @@ export function mountAgreement(
     content += headings
       .map(
         ({ group: g, heading }) =>
-          `<g ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}>${svgText(heading.text, g.x + (g.headingInset ?? 10), g.y + 22, agreementHeadingColumns(g.headingWidth ?? g.width, g.headingInset), 'region-label', undefined, heading.lines)}</g>`,
+          `<g ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}>${svgText(heading.text, g.x + 10, g.y + 22, agreementHeadingColumns(g.width), 'region-label', undefined, heading.lines)}</g>`,
       )
       .join('');
     const omittedSubtitles: string[] = [];
