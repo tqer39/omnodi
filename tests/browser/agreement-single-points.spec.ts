@@ -29,6 +29,86 @@ const boxes = (page: import('@playwright/test').Page) =>
     }),
   );
 
+/** 印の注記の文字を、縮小後の画面上の px で返す。 */
+const renderedNoteSizes = (page: import('@playwright/test').Page) =>
+  page.locator('.diagram-annotation[data-detail^="point:"] text').evaluateAll((items) =>
+    items.map((t) => {
+      const text = t as SVGTextElement;
+      return parseFloat(getComputedStyle(text).fontSize) * text.getScreenCTM()!.a;
+    }),
+  );
+
+for (const [width, height] of [
+  [1280, 720],
+  [375, 812],
+])
+  test(`本体の画面でも印の注記は画面上で 14px 以上 (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/agreement.html`);
+    await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+    await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
+    const sizes = await renderedNoteSizes(page);
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const size of sizes) expect(size).toBeGreaterThanOrEqual(14);
+  });
+
+test('近道と長い経路が 1 つの終点へ合流する図では、終点が止まると全体停止（画面・CLI・書き出し）', async ({
+  page,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-merge-'));
+  const input = 'tests/fixtures/agreement-merge.infra';
+  const run = (args: string[]) =>
+    execFileSync(process.execPath, ['dist/cli.js', ...args], { encoding: 'utf8' });
+  try {
+    // CLI：唯一の終点と入口だけが全体停止で、長い経路の途中は印を付けない。
+    let inspected = '';
+    try {
+      run(['inspect', input]);
+    } catch (error) {
+      inspected = String((error as { stdout: string }).stdout);
+    }
+    expect(inspected).toContain('▲止まると全体停止：注文の入口、注文データ');
+    expect(inspected).not.toContain('△');
+    // 画面
+    const html = join(folder, 'merge.html');
+    run([
+      'html',
+      input,
+      '--style',
+      'agreement',
+      '--perspective',
+      'network',
+      '--single-points',
+      'true',
+      '--out',
+      html,
+    ]);
+    await page.goto(pathToFileURL(html).href);
+    await expect(page.locator('.node.single-point.stop')).toHaveCount(2);
+    await expect(page.locator('.node[data-component="database"]')).toHaveClass(/stop/);
+    await expect(page.locator('.node.single-point.partial')).toHaveCount(0);
+    // 書き出し
+    const svg = join(folder, 'merge.svg');
+    run([
+      'svg',
+      input,
+      '--style',
+      'agreement',
+      '--perspective',
+      'network',
+      '--single-points',
+      'true',
+      '--out',
+      svg,
+    ]);
+    const exported = readFileSync(svg, 'utf8');
+    expect(exported).toContain('▲止まると全体停止：注文の入口、注文データ');
+    expect(exported).not.toContain('△止まると一部停止');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 for (const [width, height] of [
   [1280, 720],
   [375, 812],
@@ -56,10 +136,8 @@ for (const [width, height] of [
         await expect(page.locator('.node.single-point.partial .single-point-inner')).toHaveCount(0);
         const notes = page.locator('.diagram-annotation[data-detail^="point:"]');
         expect(await notes.count()).toBeGreaterThan(0);
-        for (const size of await notes
-          .locator('text')
-          .evaluateAll((t) => t.map((x) => parseFloat(getComputedStyle(x).fontSize))))
-          expect(size).toBeGreaterThanOrEqual(14);
+        // 図の縮小を含めた、画面上の実際の文字の大きさで確かめる。
+        for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
         // 印を付けても部品と番号札は動かさない。
         expect(await boxes(page)).toEqual(before);
         if (width === 1280) {

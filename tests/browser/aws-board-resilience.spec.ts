@@ -122,6 +122,37 @@ for (const [width, height] of [
       });
     });
 
+test('近道と長い経路が合流する図で、唯一の終点が止まると「止まる」', async ({ page }) => {
+  let b = emptyAWSBoard();
+  for (const [kind, zone, az] of [
+    ['user', 'external', 'both'],
+    ['alb', 'public', 'both'],
+    ['ecs', 'application', 'both'],
+    ['ec2', 'application', 'both'],
+    ['rds', 'data', 'a'],
+  ] as const)
+    b = addBoardNode(b, kind, zone, az);
+  for (const [from, to] of [
+    ['user1', 'alb1'],
+    ['alb1', 'ecs1'],
+    ['ecs1', 'ec21'],
+    ['ec21', 'rds1'],
+    ['alb1', 'rds1'],
+  ])
+    b = connectBoardNodes(b, from, to);
+  await page.goto(offline);
+  await page.locator('#board-open').setInputFiles({
+    name: 'merge.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(writeAWSBoard(b)),
+  });
+  await expect(page.locator('.board-node .node-box')).toHaveCount(5);
+  await page.locator('#board-scenario').selectOption('node:rds1');
+  await expect(page.locator('.resilience-result')).toContainText('結果：止まる');
+  await expect(page.locator('.resilience-result')).toContainText('経路 1 本のうち 0 本');
+  await expect(page.locator('.board-edge.remaining')).toHaveCount(0);
+});
+
 test('要件の耐えたい障害を、そのまま筋書きとして選べる', async ({ page }) => {
   await page.goto(offline);
   await page.getByRole('button', { name: '要件から始める' }).click();

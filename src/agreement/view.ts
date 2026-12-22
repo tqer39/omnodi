@@ -607,10 +607,18 @@ export function mountAgreement(
       const label = layout.nodes.find((n) => n.component.id === id)!.component.label;
       return `${stopImpactLabels[impact].mark} ${stopImpactLabels[impact].text}${named ? `：${label}` : ''}`;
     };
+    // 図は枠に合わせて縮むため、画面上で 14px を割らないよう図の座標での大きさを上げる。
+    const shown = svg.getBoundingClientRect();
+    const scale =
+      shown.width > 0 && shown.height > 0
+        ? Math.min(shown.width / layout.width, shown.height / layout.height)
+        : 1;
+    const pointFont = Math.max(14, Math.ceil(14 / Math.min(1, scale)));
     for (const n of layout.nodes) {
       const impact = points?.marks.get(n.component.id);
       if (!impact || (build && !visible(n.component.id))) continue;
       requests.push({
+        fontSize: pointFont,
         id: `point:${n.component.id}`,
         text: pointText(n.component.id, false),
         provisional: false,
@@ -682,7 +690,7 @@ export function mountAgreement(
     content += annotations
       .map(
         (a) =>
-          `<g class="diagram-annotation ${a.provisional ? 'tentative' : ''} ${step && !priority(a) ? 'unrelated' : ''}" data-detail="${escape(a.id)}"><title>${escape(a.text)}</title><rect x="${a.x}" y="${a.y}" width="${a.width}" height="${a.height}" rx="3"/><text class="diagram-detail-label" x="${a.x + 5}" y="${a.y + 16}">${a.lines.map((l, i) => `<tspan x="${a.x + 5}" dy="${i ? 18 : 0}">${escape(l)}</tspan>`).join('')}</text></g>`,
+          `<g class="diagram-annotation ${a.provisional ? 'tentative' : ''} ${step && !priority(a) ? 'unrelated' : ''}" data-detail="${escape(a.id)}"><title>${escape(a.text)}</title><rect x="${a.x}" y="${a.y}" width="${a.width}" height="${a.height}" rx="3"/><text class="diagram-detail-label" x="${a.x + 5}" y="${a.y + (a.fontSize ?? 14) + 2}" ${a.fontSize ? `style="font-size:${a.fontSize}px"` : ''}>${a.lines.map((l, i) => `<tspan x="${a.x + 5}" dy="${i ? (a.fontSize ?? 14) + 4 : 0}">${escape(l)}</tspan>`).join('')}</text></g>`,
       )
       .join('');
     const maskBoxes = [

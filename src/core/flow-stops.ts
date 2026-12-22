@@ -18,7 +18,9 @@ export type FlowOutcome = 'stop' | 'degraded' | 'ok';
 
 /**
  * 戻りの線（応答や最初への戻り）を外し、入口から先へ進む線だけを残す。
- * 入口からの最短の段数で判定し、線の書き順で結果が変わらないようにする。
+ * 戻りとみなすのは、受け手から送り手へ戻れる輪の中で、入口からの最短の段数が減る線だけにする。
+ * 近道と長い経路が同じ終点へ合流する図で、長い経路の最後の線を外さないため。
+ * 段数は書き順によらないため、線の書き順で結果は変わらない。
  */
 function forwardLines(graph: FlowGraph): FlowLine[] {
   const depth = new Map(graph.entries.map((id) => [id, 0]));
@@ -33,7 +35,12 @@ function forwardLines(graph: FlowGraph): FlowLine[] {
   }
   return graph.lines.filter(
     (l) =>
-      l.source !== l.target && depth.has(l.source) && depth.get(l.target)! >= depth.get(l.source)!,
+      l.source !== l.target &&
+      depth.has(l.source) &&
+      !(
+        depth.get(l.target)! < depth.get(l.source)! &&
+        reach([l.target], graph.lines, new Set()).has(l.source)
+      ),
   );
 }
 function reach(entries: string[], lines: FlowLine[], removed: Set<string>): Set<string> {

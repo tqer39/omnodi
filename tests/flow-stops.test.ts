@@ -350,3 +350,27 @@ test('違反の点検の項目に書いた違反の数の合計は、違反の�
     );
   }
 });
+
+test('近道と長い経路が 1 つの終点へ合流しても、長い経路の最後の線を外さない', () => {
+  const g = graph(
+    ['u'],
+    [
+      ['u', 'a'],
+      ['a', 'b'],
+      ['b', 'end'],
+      ['u', 'end'],
+    ],
+  );
+  const { impacts, paths } = flowStopImpacts(g, ['a', 'b', 'end']);
+  assert.equal(paths, 1);
+  assert.equal(impacts.get('end'), 'stop');
+  assert.equal(impacts.has('a'), false);
+  assert.equal(impacts.has('b'), false);
+  const failure = flowFailure(g, new Set(['end']));
+  assert.equal(failure.outcome, 'stop');
+  assert.equal(failure.remaining.size, 0);
+  const merged = inspectAgreement(
+    parseDSL(readFileSync('tests/fixtures/agreement-merge.infra', 'utf8')).diagram!.agreement!,
+  );
+  assert.equal(merged.results[0].note, '▲止まると全体停止：注文の入口、注文データ');
+});

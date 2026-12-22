@@ -26,12 +26,15 @@ export interface AgreementAnnotationRequest {
   anchor: AgreementPoint;
   bounds?: AgreementBox;
   maxLines?: number;
+  /** 図の座標での文字の大きさ。縮小表示でも画面上の大きさを保つときだけ指定する。 */
+  fontSize?: number;
 }
 export interface AgreementAnnotation extends AgreementBox {
   id: string;
   text: string;
   lines: string[];
   provisional: boolean;
+  fontSize?: number;
 }
 const overlaps = (a: AgreementBox, b: AgreementBox) =>
   a.x < b.x + b.width + 4 &&
@@ -94,8 +97,9 @@ export function agreementAnnotations(
   ];
   const result: AgreementAnnotation[] = [];
   for (const request of requests) {
+    const size = request.fontSize ?? 14;
     const columns = request.bounds
-      ? Math.min(12, Math.max(2, Math.floor((request.bounds.width - 10) / 14)))
+      ? Math.min(12, Math.max(2, Math.floor((request.bounds.width - 10) / size)))
       : 12;
     const lines = shortAgreementText(
       request.text,
@@ -104,10 +108,10 @@ export function agreementAnnotations(
       request.provisional,
     );
     const width = Math.min(
-      columns * 14 + 10,
-      Math.max(30, ...lines.map((l) => [...l].length * 14 + 10)),
+      columns * size + 10,
+      Math.max(30, ...lines.map((l) => [...l].length * size + 10)),
     );
-    const height = lines.length * 18 + 8;
+    const height = lines.length * (size + 4) + 8;
     const region = request.bounds ?? { x: 8, y: 8, width: map.width - 16, height: map.height - 16 };
     const candidates: AgreementBox[] = [];
     for (let y = region.y; y + height <= region.y + region.height; y += 8)
@@ -139,6 +143,7 @@ export function agreementAnnotations(
         text: request.text,
         provisional: request.provisional,
         lines,
+        ...(request.fontSize ? { fontSize: request.fontSize } : {}),
       };
       result.push(label);
       boxes.push(label);
