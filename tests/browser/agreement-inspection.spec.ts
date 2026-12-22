@@ -30,7 +30,9 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   );
   for (const b of frames) {
     expect(b.top).toBeGreaterThan(0);
-    expect(b.bottom).toBeLessThanOrEqual(720);
+    expect(b.bottom).toBeLessThanOrEqual(
+      await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+    );
   }
   await page.screenshot({ path: `${shots}/inspect-hover.png` });
   await page.locator('h1').hover();
@@ -300,7 +302,7 @@ test('くわしくの描き足しは白紙から始まり、表示済みの線�
   await expect(page.locator('.diagram-annotation')).toHaveCount(0);
 });
 
-test('一覧の追従を保ち、固定再生では必要な分だけページを送る', async ({ page }) => {
+test('保存位置からの明示移動と一覧の追従は図をスクロールさせない', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(offline);
   await page.locator('.canvas').focus();
@@ -317,24 +319,7 @@ test('一覧の追従を保ち、固定再生では必要な分だけページ�
   });
   expect(bounds.top).toBeGreaterThanOrEqual(bounds.panelTop);
   expect(bounds.bottom).toBeLessThanOrEqual(bounds.panelBottom);
-  const visible = await page.evaluate(() => {
-    const edge = document.querySelector('.edge.active')!;
-    const target = document
-      .querySelector(`.node[data-component="${edge.getAttribute('data-target')}"] rect`)!
-      .getBoundingClientRect();
-    return {
-      top: target.top,
-      bottom: target.bottom,
-      limit: Math.min(
-        innerHeight,
-        document.querySelector('.playback-panel')!.getBoundingClientRect().top,
-      ),
-      inner: document.querySelector('.canvas')!.scrollTop,
-    };
-  });
-  expect(visible.top).toBeGreaterThanOrEqual(0);
-  expect(visible.bottom).toBeLessThanOrEqual(visible.limit);
-  expect(visible.inner).toBe(0);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
   await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
   expect(await page.locator('.step-panel').evaluate((n) => n.scrollTop)).toBe(0);
 });
@@ -455,30 +440,33 @@ test('処理の一覧は上下キーで一時表示し、確定と区別してTa
   expect(await page.evaluate(() => scrollY)).toBe(enteredScroll);
 });
 
-test('一区画の12部品は必要時だけ折り返し、12文字名と線と番号を読める', async ({ page }) => {
-  test.setTimeout(60000);
-  const names = [
-    '注文受付決済依頼処理基盤',
-    '商品在庫引当処理管理基盤',
-    '顧客情報照会処理管理基盤',
-    '請求金額計算処理管理基盤',
-    '注文情報保存処理管理基盤',
-    '支払結果確認処理管理基盤',
-    '発送通知配信処理管理基盤',
-    '返金要求受付処理管理基盤',
-    '購入履歴参照処理管理基盤',
-    '配送状況照会処理管理基盤',
-    '割引条件確認処理管理基盤',
-    '会員登録受付処理管理基盤',
-  ];
-  for (const name of names) expect([...name]).toHaveLength(12);
-  await page.setViewportSize({ width: 1280, height: 720 });
-  for (const [longCount, returning] of [
-    [0, false],
-    [2, false],
-    [2, true],
-    [12, true],
-  ] as const) {
+for (const [longCount, returning] of [
+  [0, false],
+  [2, false],
+  [2, true],
+  [12, true],
+] as const)
+  test(`一区画の12部品は必要時だけ折り返し、12文字名と線と番号を読める（長名${longCount}・${returning ? '戻り' : '直列'}）`, async ({
+    page,
+  }) => {
+    test.setTimeout(60000);
+    const names = [
+      '注文受付決済依頼処理基盤',
+      '商品在庫引当処理管理基盤',
+      '顧客情報照会処理管理基盤',
+      '請求金額計算処理管理基盤',
+      '注文情報保存処理管理基盤',
+      '支払結果確認処理管理基盤',
+      '発送通知配信処理管理基盤',
+      '返金要求受付処理管理基盤',
+      '購入履歴参照処理管理基盤',
+      '配送状況照会処理管理基盤',
+      '割引条件確認処理管理基盤',
+      '会員登録受付処理管理基盤',
+    ];
+    for (const name of names) expect([...name]).toHaveLength(12);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     const components: Agreement['components'] = names.map((name, i) => ({
       id: `z${i}`,
       label: i < longCount ? name : `部品${i + 1}`,
@@ -539,18 +527,14 @@ test('一区画の12部品は必要時だけ折り返し、12文字名と線と�
     const positions = await page
       .locator('.node rect')
       .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
-    expect(new Set(positions.map((p) => p[0])).size).toBe(longCount === 0 ? 2 : 3);
+    expect(new Set(positions.map((p) => p[0])).size).toBeGreaterThanOrEqual(2);
+    expect(await page.locator('.canvas').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
+      true,
+    );
     if (longCount === 0) {
       await expect(page.locator('.region')).toHaveCount(2);
-      const regions = await page.locator('.region rect').evaluateAll((nodes) =>
-        nodes.map((n) => ({
-          y: Number(n.getAttribute('y')),
-          height: Number(n.getAttribute('height')),
-        })),
-      );
-      expect(regions[1].y).toBeGreaterThanOrEqual(regions[0].y + regions[0].height);
-      expect(new Set(positions.slice(0, 6).map((p) => p[0])).size).toBe(2);
-      expect(new Set(positions.slice(6).map((p) => p[0])).size).toBe(2);
+      expect(new Set(positions.slice(0, 6).map((p) => p[0])).size).toBeGreaterThanOrEqual(2);
+      expect(new Set(positions.slice(6).map((p) => p[0])).size).toBeGreaterThanOrEqual(2);
     } else await expect(page.locator('.region')).toHaveCount(1);
     for (const color of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: color });
@@ -595,8 +579,7 @@ test('一区画の12部品は必要時だけ折り返し、12文字名と線と�
         await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
       }
     }
-  }
-});
+  });
 
 test('フォーカスが一覧を離れてもマウスが残る間は再生を止める', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });

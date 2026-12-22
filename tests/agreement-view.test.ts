@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { parseDSL } from '../src/core/parser.js';
 import {
   agreementParticipants,
+  agreementSpacingViolations,
+  agreementLineKey,
   factText,
   layoutAgreement,
   routeAgreement,
@@ -13,16 +15,153 @@ import {
   agreementStepBadgeWidth,
   simpleFactLabels,
   agreementReachableBadgeWidth,
-  agreementNodeBadge,
-  agreementSegmentIntersects,
 } from '../src/core/agreement-view.js';
 import { agreementPlayback } from '../src/core/agreement-playback.js';
 import { agreementPerspectives } from '../src/core/model.js';
 import type { Agreement } from '../src/core/model.js';
 
+import type { AgreementMap, AgreementLine, AgreementNode } from '../src/core/agreement-view.js';
+
+function attached(line: AgreementLine, node: AgreementNode, start = false): void {
+  const p = start ? line.points[0] : line.points.at(-1)!,
+    q = start ? line.points[1] : line.points.at(-2)!;
+  const side =
+    (Math.abs(p.x - node.x) < 1e-6 && q.x < p.x) ||
+    (Math.abs(p.x - node.x - node.width) < 1e-6 && q.x > p.x);
+  const vertical =
+    (Math.abs(p.y - node.y) < 1e-6 && q.y < p.y) ||
+    (Math.abs(p.y - node.y - node.height) < 1e-6 && q.y > p.y);
+  assert.ok(side || vertical, '枠の外側から接続する');
+  if (side) assert.ok(p.y >= node.y + 7 && p.y <= node.y + node.height - 7, '丸角を避ける');
+  else assert.ok(p.x >= node.x + 7 && p.x <= node.x + node.width - 7, '丸角を避ける');
+}
+function stoppedToward(
+  map: AgreementMap,
+  line: AgreementLine,
+  source: string,
+  target: string,
+): void {
+  const a = map.nodes.find((n) => n.component.id === source)!,
+    b = map.nodes.find((n) => n.component.id === target)!;
+  const dx = b.x + b.width / 2 - a.x - a.width / 2,
+    dy = b.y + b.height / 2 - a.y - a.height / 2;
+  assert.ok(
+    (line.endX - a.x - a.width / 2) * dx + (line.endY - a.y - a.height / 2) * dy > 0,
+    '相手がある側の境界で止める',
+  );
+  const group = map.groups.find((g) => g.id === a.group),
+    other = map.groups.find((g) => g.id === b.group);
+  if (!line.boundarySide) {
+    assert.ok(
+      !group || !other || group.id === other.id || group.undecided || other.undecided,
+      '既知の異なる区画では境界で止める',
+    );
+    return;
+  }
+  assert.ok(line.boundary && group);
+  if (line.boundarySide === 'left') assert.equal(line.endX, group.x);
+  if (line.boundarySide === 'right') assert.equal(line.endX, group.x + group.width);
+  if (line.boundarySide === 'top') assert.equal(line.endY, group.y);
+  if (line.boundarySide === 'bottom') assert.equal(line.endY, group.y + group.height);
+  const before = line.points.at(-2)!;
+  if (line.boundarySide === 'left' || line.boundarySide === 'right') {
+    assert.equal(before.y, line.endY);
+    assert.ok(line.boundarySide === 'left' ? before.x > line.endX : before.x < line.endX);
+  } else {
+    assert.equal(before.x, line.endX);
+    assert.ok(line.boundarySide === 'top' ? before.y > line.endY : before.y < line.endY);
+  }
+}
+
 const agreement = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!
   .agreement!;
 const chapter = agreement.flows[0].chapters[0];
+
+for (const fixture of [
+  'network-12-chain',
+  'self-column',
+  'network-9-return',
+  'network-3-return',
+  'boundary-stops',
+  'boundary-long-stops',
+])
+  for (const compact of [false, true])
+    test(`異なる主線と自分の経路を逆走して重ねない: ${fixture} / ${compact}`, () => {
+      const data = parseDSL(
+        readFileSync(`tests/fixtures/agreement-review/${fixture}.infra`, 'utf8'),
+      ).diagram!.agreement!;
+      const chapter = data.flows[0].chapters[0];
+      const map = layoutAgreement(data, chapter, chapter.steps[0].perspective, compact);
+      assert.deepEqual(agreementSpacingViolations(map), []);
+      const lines = [
+        ...new Map(
+          map.steps.map((step, i) => {
+            const line = routeAgreement(map, step, i);
+            return [agreementLineKey(step), line];
+          }),
+        ).values(),
+      ];
+      const segments = lines.flatMap((line, owner) =>
+        line.points.slice(1).map((b, i) => ({ a: line.points[i], b, owner })),
+      );
+      for (const [i, a] of segments.entries())
+        for (const b of segments.slice(i + 1)) {
+          const dx = a.b.x - a.a.x,
+            dy = a.b.y - a.a.y,
+            length = Math.hypot(dx, dy);
+          if (!length) continue;
+          const cross = (p: { x: number; y: number }) =>
+            Math.abs(dx * (p.y - a.a.y) - dy * (p.x - a.a.x)) / length;
+          if (cross(b.a) > 1e-6 || cross(b.b) > 1e-6) continue;
+          const project = (p: { x: number; y: number }) =>
+            ((p.x - a.a.x) * dx + (p.y - a.a.y) * dy) / length;
+          const overlap =
+            Math.min(length, Math.max(project(b.a), project(b.b))) -
+            Math.max(0, Math.min(project(b.a), project(b.b)));
+          assert.ok(overlap <= 1e-6, `主線 ${a.owner}/${b.owner} が ${overlap}px 重複`);
+        }
+    });
+
+test('自己ループの帰着を次の部品への縦の軸から分ける', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  data.components = ['root', 'a', 'b'].map((id) => ({
+    id,
+    label: `受付${id}`,
+    role: '受付',
+    facts: [],
+  }));
+  c.components = data.components.map((n) => n.id);
+  const pairs = [
+    ['root', 'a'],
+    ['root', 'b'],
+    ['a', 'root'],
+    ['a', 'a'],
+    ['a', 'b'],
+  ];
+  c.steps = pairs.map(([source, target], i) => ({
+    ...c.steps[0],
+    id: `s${i}`,
+    source,
+    target,
+    perspective: 'process',
+    facts: [],
+  }));
+  const map = layoutAgreement(data, c, 'process');
+  const self = routeAgreement(map, map.steps[3], 3),
+    next = routeAgreement(map, map.steps[4], 4);
+  assert.notDeepEqual([self.endX, self.endY], [next.endX, next.endY]);
+  assert.deepEqual(agreementSpacingViolations(map), []);
+});
+
+test('間隔不足なら重なりを許さず専用通路に広げる', () => {
+  const data = parseDSL(readFileSync('tests/fixtures/agreement-review/self-column.infra', 'utf8'))
+    .diagram!.agreement!;
+  const map = layoutAgreement(data, data.flows[0].chapters[0], 'process');
+  assert.ok(map.corridors);
+  assert.equal('allowSharedSegments' in map, false);
+  assert.deepEqual(agreementSpacingViolations(map), []);
+});
 
 test('システムの区分でも権限であることを平易な項目名に残す', () => {
   assert.equal(simpleFactLabels.authenticationKind, '本人確認とシステムの操作権限の区分');
@@ -88,7 +227,7 @@ for (const delayed of [false, true])
     assert.ok(performance.now() - start < 1000);
   });
 
-test('大きな分岐を複数列へ分けても仮印で接続点を塞がない', () => {
+test('五行以上の列で仮の部品へ入り複数に分岐しても、側面の仮印で接続点を塞がない', () => {
   const data = structuredClone(agreement),
     c = data.flows[0].chapters[0];
   data.components = Array.from({ length: 12 }, (_, i) => ({
@@ -116,8 +255,9 @@ test('大きな分岐を複数列へ分けても仮印で接続点を塞がな�
   }));
   const map = layoutAgreement(data, c, 'process');
   const middle = map.nodes.find((n) => n.component.id === 'c1')!;
-  assert.equal(middle.badgeSide, 'left');
-  assert.ok(map.nodes.filter((n) => n.x === middle.x).length <= 4);
+  assert.equal(middle.badgeSide, map.corridors ? 'top' : 'left');
+  assert.deepEqual(agreementSpacingViolations(map), []);
+  assert.ok(new Set(map.nodes.map((n) => n.x)).size >= 2);
   for (const [i, step] of map.steps.entries()) {
     const line = routeAgreement(map, step, i);
     const target = map.nodes.find((n) => n.component.id === step.target)!;
@@ -128,7 +268,7 @@ test('大きな分岐を複数列へ分けても仮印で接続点を塞がな�
   }
 });
 
-test('仮印のある辺へ三本入っても丸角を避けて矢印を十px以上離す', () => {
+test('仮印のある部品へ三本入っても丸角を避けて矢印を十px以上離す', () => {
   const data = structuredClone(agreement),
     c = data.flows[0].chapters[0];
   const ids = ['a', 'b', 'c', 'target', 'u1', 'u2', 'u3', 'u4', 'v1', 'v2'];
@@ -158,16 +298,7 @@ test('仮印のある辺へ三本入っても丸角を避けて矢印を十px以
   const map = layoutAgreement(data, c, 'process');
   const node = map.nodes.find((n) => n.component.id === 'target')!;
   const ends = map.steps.slice(0, 3).map((step, i) => routeAgreement(map, step, i).points.at(-1)!);
-  for (const end of ends) {
-    assert.ok(end.y >= node.y + 7 && end.y <= node.y + node.height - 7);
-    const badge = agreementNodeBadge(node);
-    assert.ok(
-      end.x < badge.x - 10 ||
-        end.x > badge.x + badge.width + 10 ||
-        end.y < badge.y - 10 ||
-        end.y > badge.y + badge.height + 10,
-    );
-  }
+  map.steps.slice(0, 3).forEach((step, i) => attached(routeAgreement(map, step, i), node));
   for (const [i, end] of ends.entries())
     for (const other of ends.slice(i + 1))
       assert.ok(Math.hypot(end.x - other.x, end.y - other.y) >= 10);
@@ -186,8 +317,7 @@ for (const fixture of ['branch-width', 'tentative-routes'])
     const data = parseDSL(readFileSync(`tests/fixtures/agreement-review/${fixture}.infra`, 'utf8'))
       .diagram!.agreement!;
     const map = layoutAgreement(data, data.flows[0].chapters[0], 'process', true);
-    const originalHeight = map.nodes.reduce((sum, node) => sum + node.height + 86, 64);
-    assert.ok(map.height > originalHeight, '初期の余白では足りず、再配置が必要な反例');
+    assert.deepEqual(agreementSpacingViolations(map), []);
     for (const [i, step] of map.steps.entries())
       assert.doesNotThrow(() => routeAgreement(map, step, i));
   });
@@ -218,6 +348,70 @@ for (const perspective of ['network', 'security'] as const)
     }
   });
 
+test('密な六部品の主線は必要な余白を足し、14px と固定間隔を保つ', () => {
+  const data = structuredClone(agreement),
+    c = data.flows[0].chapters[0];
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+  data.components = ids.map((id, i) => ({
+    id,
+    label: `受付${i + 1}`,
+    role: '窓口',
+    facts: [
+      { key: 'trustLevel', state: 'undecided' },
+      { key: 'product', state: 'tentative', value: '架空の候補' },
+    ],
+  }));
+  c.components = ids;
+  const pairs = [
+    'a b',
+    'b c',
+    'c d',
+    'd a',
+    'a b',
+    'b e',
+    'c a',
+    'b c',
+    'e f',
+    'b c',
+    'c a',
+    'b c',
+    'c a',
+    'f b',
+    'b c',
+    'd e',
+    'a b',
+    'a b',
+    'e f',
+    'b c',
+    'f a',
+    'b c',
+    'e f',
+    'b c',
+    'd a',
+    'a b',
+    'b c',
+    'e f',
+    'b c',
+    'f b',
+    'e f',
+    'b c',
+  ];
+  c.steps = pairs.map((pair, i) => ({
+    ...c.steps[0],
+    id: `s${i}`,
+    source: pair.split(' ')[0],
+    target: pair.split(' ')[1],
+    perspective: 'security',
+    facts: [{ key: 'permissionScope', state: 'tentative', value: '資料を読む操作' }],
+  }));
+  const map = layoutAgreement(data, c, 'security');
+  assert.deepEqual(agreementSpacingViolations(map), []);
+  assert.ok(map.height > 420, '通常の余白から拡張した経路を実際に検査する');
+  assert.ok(map.nodes.every((n) => n.fontSize >= 14));
+  assert.deepEqual(agreementSpacingViolations(map), []);
+  map.steps.forEach((step, i) => assert.doesNotThrow(() => routeAgreement(map, step, i)));
+});
+
 test('観点の部品は端点と共通部品だけで、同じ入力は同じ座標になる', () => {
   for (const perspective of agreementPerspectives) {
     const first = layoutAgreement(agreement, chapter, perspective);
@@ -239,22 +433,33 @@ test('観点の部品は端点と共通部品だけで、同じ入力は同じ�
   }
 });
 
-test('初出の分岐先は次の列に縦積みし、隣へは右辺から左辺へ直接結ぶ', () => {
+test('初出の分岐先の順序を保ち、専用通路か隣へ結ぶ', () => {
   const map = layoutAgreement(agreement, chapter, 'process');
   const node = (id: string) => map.nodes.find((n) => n.component.id === id)!;
-  assert.equal(node('database').x, node('files').x);
-  assert.notEqual(node('database').y, node('files').y);
-  assert.ok(node('files').x > node('api').x);
+  assert.ok(
+    map.nodes.findIndex((n) => n.component.id === 'database') <
+      map.nodes.findIndex((n) => n.component.id === 'files'),
+  );
+  assert.ok(
+    node('database').y < node('files').y ||
+      (node('database').y === node('files').y && node('database').x < node('files').x),
+  );
+  if (map.corridors)
+    assert.ok(
+      node('files').y > node('api').y ||
+        (node('files').y === node('api').y && node('files').x > node('api').x),
+    );
+  else assert.ok(node('files').x > node('api').x);
+  assert.deepEqual(agreementSpacingViolations(map), []);
   for (const [i, step] of map.steps.slice(0, 4).entries()) {
     const line = routeAgreement(map, step, i);
-    assert.equal(line.points.length, 2);
-    assert.equal(line.points[0].x, node(step.source).x + node(step.source).width);
-    assert.equal(line.endX, node(step.target).x);
+    attached(line, node(step.source), true);
+    attached(line, node(step.target));
     assert.deepEqual(line, routeAgreement(layoutAgreement(agreement, chapter, 'process'), step, i));
   }
 });
 
-test('仮の部品が 12 個ある大きな分岐も、複数列の部品を横切らずにつなぐ', () => {
+test('仮の部品が12個ある分岐でも番号と接続点の空きを保つ', () => {
   const data = structuredClone(agreement);
   data.components = Array.from({ length: 12 }, (_, i) => ({
     id: `c${i}`,
@@ -274,15 +479,20 @@ test('仮の部品が 12 個ある大きな分岐も、複数列の部品を横�
   const map = layoutAgreement(data, c, 'process');
   for (const [i, step] of map.steps.entries()) {
     const line = routeAgreement(map, step, i);
-    for (const node of map.nodes.filter(
-      (n) => n.component.id !== step.source && n.component.id !== step.target,
-    ))
-      for (const [j, point] of line.points.slice(1).entries())
-        assert.equal(agreementSegmentIntersects(line.points[j], point, node, 3), false);
+    attached(
+      line,
+      map.nodes.find((n) => n.component.id === step.source)!,
+      true,
+    );
+    attached(
+      line,
+      map.nodes.find((n) => n.component.id === step.target)!,
+    );
   }
+  assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
-test('12 部品の直列では 2 桁の番号も直線を迂回させない', () => {
+test('12部品の直列でも2桁番号と通路の間隔を保つ', () => {
   const data = structuredClone(agreement),
     c = data.flows[0].chapters[0];
   data.components = Array.from({ length: 12 }, (_, i) => ({
@@ -296,8 +506,19 @@ test('12 部品の直列では 2 桁の番号も直線を迂回させない', ()
     .slice(1)
     .map((component, i) => ({ ...c.steps[0], id: `s${i}`, source: `c${i}`, target: component.id }));
   const map = layoutAgreement(data, c, 'process');
-  for (const [i, step] of map.steps.entries())
-    assert.equal(routeAgreement(map, step, i).points.length, 2);
+  for (const [i, step] of map.steps.entries()) {
+    const line = routeAgreement(map, step, i);
+    attached(
+      line,
+      map.nodes.find((n) => n.component.id === step.source)!,
+      true,
+    );
+    attached(
+      line,
+      map.nodes.find((n) => n.component.id === step.target)!,
+    );
+  }
+  assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
 test('12 部品の往復する分岐でも、接続点が部品の枠から外れない', () => {
@@ -341,19 +562,31 @@ test('12 部品の往復する分岐でも、接続点が部品の枠から外�
   }
 });
 
-test('区画は縦長の列になり、区画内の往復を部品の側面で結ぶ', () => {
+test('区画内の部品と往復を、それぞれの枠と通路の中に保つ', () => {
   const map = layoutAgreement(agreement, chapter, 'network');
   for (const group of map.groups) {
-    assert.equal(group.y, 16);
-    assert.equal(group.height, map.height - 32);
-    const members = map.nodes.filter((n) => n.group === group.id);
-    assert.equal(new Set(members.map((n) => n.x)).size, 1);
+    for (const node of map.nodes.filter((n) => n.group === group.id)) {
+      assert.ok(node.x >= group.x && node.x + node.width <= group.x + group.width);
+      assert.ok(node.y >= group.y && node.y + node.height <= group.y + group.height);
+    }
   }
-  for (const index of [2, 3])
-    assert.equal(routeAgreement(map, map.steps[index], index).points.length, 2);
+  for (const index of [2, 3]) {
+    const step = map.steps[index],
+      line = routeAgreement(map, step, index);
+    attached(
+      line,
+      map.nodes.find((n) => n.component.id === step.source)!,
+      true,
+    );
+    attached(
+      line,
+      map.nodes.find((n) => n.component.id === step.target)!,
+    );
+  }
+  assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
-test('同じ区画間の行きと戻りは別の高さで、両方の番号を保つ', () => {
+test('同じ区画間の行きと戻りは別の通路で、両方の番号を保つ', () => {
   const data = structuredClone(agreement),
     c = data.flows[0].chapters[0];
   c.components = ['customer', 'entry'];
@@ -364,10 +597,9 @@ test('同じ区画間の行きと戻りは別の高さで、両方の番号を�
   const map = layoutAgreement(data, c, 'network');
   const forward = routeAgreement(map, map.steps[0], 0),
     backward = routeAgreement(map, map.steps[1], 1);
-  assert.equal(forward.points.length, 2);
-  assert.equal(backward.points.length, 2);
-  assert.notEqual(forward.points[0].y, backward.endY);
-  assert.notEqual(forward.endY, backward.points[0].y);
+  assert.notEqual(forward.d, backward.d);
+  assert.notDeepEqual(forward.badge, backward.badge);
+  assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
 test('信頼は役割から推測せず、仮と不明な信頼を区別する', () => {
@@ -531,7 +763,10 @@ test('同じ区画と区画なしでは停止する境界を作らず、自己�
   const map = layoutAgreement(data, chapter, 'process');
   const route = routeAgreement(map, self, 0);
   const node = map.nodes.find((n) => n.component.id === self.source)!;
-  assert.ok(route.d.includes(`M ${node.x + node.width} ${node.y + node.height / 2}`));
+  attached(route, node, true);
+  attached(route, node);
+  assert.notEqual(route.points[0].y, route.endY);
+  assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
 test('375px の自己参照も別の高さから部品へ戻る輪になる', () => {
@@ -542,7 +777,16 @@ test('375px の自己参照も別の高さから部品へ戻る輪になる', ()
     line = routeAgreement(map, map.steps[0], 0);
   const node = map.nodes.find((n) => n.component.id === map.steps[0].source)!;
   assert.notEqual(line.points[0].y, line.endY);
-  assert.ok(line.points.some((point) => point.x < node.x));
+  assert.ok(
+    line.points.some(
+      (point) =>
+        point.x < node.x ||
+        point.x > node.x + node.width ||
+        point.y < node.y ||
+        point.y > node.y + node.height,
+    ),
+  );
+  assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
 test('多数の共有ステップは初出順の 2 本にまとまり、戻りの通路を図内に保つ', () => {
@@ -600,7 +844,7 @@ test('4 本以上の分岐や段をまたぐ線を別の通路と接続点にす
   const map = layoutAgreement(data, c, 'process');
   const routes = map.steps.map((s, i) => routeAgreement(map, s, i));
   assert.equal(new Set(routes.map((r) => r.d)).size, routes.length);
-  assert.equal(new Set(routes.map((r) => r.y)).size, routes.length);
+  assert.equal(new Set(routes.map((r) => `${r.x},${r.y}`)).size, routes.length);
   assert.equal(new Set(routes.map((r) => JSON.stringify(r.points[0]))).size, routes.length);
 });
 
@@ -676,19 +920,24 @@ test('同じ辺への接続点は送り手と受け手を合わせて相手の�
   }
 });
 
-test('ネットワークの入口と出口は API の左辺で上下の順を逆転させない', () => {
+test('ネットワークの入口と出口は API の枠の別の接続点を使う', () => {
   const map = layoutAgreement(agreement, chapter, 'network');
-  const inbound = routeAgreement(map, map.steps[1], 1);
-  const outbound = routeAgreement(map, map.steps[2], 2);
-  assert.equal(inbound.endX, outbound.points[0].x);
-  assert.ok(inbound.endY < outbound.points[0].y);
+  const inbound = routeAgreement(map, map.steps[1], 1),
+    outbound = routeAgreement(map, map.steps[2], 2);
+  const api = map.nodes.find((n) => n.component.id === map.steps[1].target)!;
+  attached(inbound, api);
+  attached(outbound, api, true);
+  assert.ok(
+    Math.hypot(inbound.endX - outbound.points[0].x, inbound.endY - outbound.points[0].y) >= 10,
+  );
+  assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
 test('空白を伴う語の移動で空行を作らない', () => {
   assert.deepEqual(agreementTextLines('ああああ サービス', 4), ['ああああ', 'サービス']);
 });
 
-test('短名が混ざる一直線も折り返し、同じ列の縦の連鎖は中央でつなぐ', () => {
+test('短名が混ざる一直線でも文字幅と接続を保つ', () => {
   const data = structuredClone(agreement);
   data.components = Array.from({ length: 12 }, (_, i) => ({
     id: `j${i}`,
@@ -709,13 +958,23 @@ test('短名が混ざる一直線も折り返し、同じ列の縦の連鎖は�
     facts: [],
   }));
   const map = layoutAgreement(data, c, 'process');
-  assert.equal(new Set(map.nodes.map((n) => n.x)).size, 6);
+  if (map.corridors) assert.ok(new Set(map.nodes.map((n) => n.x)).size >= 2);
+  else assert.equal(new Set(map.nodes.map((n) => n.x)).size, 6);
+  assert.deepEqual(agreementSpacingViolations(map), []);
   assert.ok(map.nodes.every((n) => n.width > 120));
   const vertical = routeAgreement(map, map.steps[0], 0);
-  assert.equal(vertical.points[0].x, vertical.endX);
+  attached(
+    vertical,
+    map.nodes.find((n) => n.component.id === map.steps[0].source)!,
+    true,
+  );
+  attached(
+    vertical,
+    map.nodes.find((n) => n.component.id === map.steps[0].target)!,
+  );
 });
 
-test('区画内で縦に三部品が続いても途中の送り手を斜めにずらさない', () => {
+test('区画内で三部品が続いても途中の送り手と受け手の枠へ接続する', () => {
   const data = structuredClone(agreement);
   data.components = data.components.slice(0, 3);
   const c = data.flows[0].chapters[0];
@@ -735,8 +994,16 @@ test('区画内で縦に三部品が続いても途中の送り手を斜めに�
   );
   const map = layoutAgreement(data, c, 'network');
   const line = routeAgreement(map, map.steps[1], 1);
-  assert.equal(line.points[0].x, line.endX);
-  assert.equal(line.points[0].x, map.nodes[1].x + map.nodes[1].width / 2);
+  attached(
+    line,
+    map.nodes.find((n) => n.component.id === map.steps[1].source)!,
+    true,
+  );
+  attached(
+    line,
+    map.nodes.find((n) => n.component.id === map.steps[1].target)!,
+  );
+  assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
 test('見出しの短縮は二行以内で仮と未定を残し、長さで配置を変えない', () => {
@@ -815,7 +1082,7 @@ test('12区画の見出しを120文字にしても部品の座標と文字サイ
   assert.deepEqual(geometry(after), geometry(before));
 });
 
-test('狭い画面の内部から外部への停止線は上辺から上端の境界へ向かう', () => {
+test('狭い画面の内部から外部への停止線は枠の外側を通り上端境界へ向かう', () => {
   const data: Agreement = {
     components: [
       {
@@ -862,10 +1129,8 @@ test('狭い画面の内部から外部への停止線は上辺から上端の�
   const line = routeAgreement(map, map.steps[0], 0);
   const source = map.nodes.find((n) => n.component.id === 'inside')!;
   const group = map.groups.find((g) => g.id === source.group)!;
-  assert.equal(line.boundarySide, 'top');
-  assert.equal(line.points[0].y, source.y);
-  assert.equal(line.endY, group.y);
-  assert.ok(line.points[1].y < line.points[0].y);
+  stoppedToward(map, line, 'inside', 'outside');
+  attached(line, source, true);
   for (const point of line.points) {
     assert.ok(point.x >= group.x && point.x <= group.x + group.width);
     assert.ok(point.y >= group.y && point.y <= group.y + group.height);
@@ -919,27 +1184,27 @@ test('停止線の下向きと通常幅を保ち、同区画と自己参照で�
     const m = layoutAgreement(data, c, 'security', compact);
     return routeAgreement(m, m.steps[0], 0);
   };
-  assert.deepEqual(route(true).points, [
-    { x: 196, y: 180 },
-    { x: 196, y: 210 },
-    { x: 344, y: 210 },
-    { x: 344, y: 238 },
-  ]);
-  assert.deepEqual(route(true).badge, { x: 257, y: 197, width: 26, height: 26 });
-  assert.deepEqual(route(false).points, [
-    { x: 292, y: 262 },
-    { x: 292, y: 376 },
-    { x: 568, y: 376 },
-    { x: 568, y: 376 },
-  ]);
+  for (const compact of [true, false]) {
+    const map = layoutAgreement(data, c, 'security', compact),
+      line = routeAgreement(map, map.steps[0], 0);
+    assert.equal(line.boundary, true);
+    assert.deepEqual(agreementSpacingViolations(map), []);
+    const source = map.nodes.find((n) => n.component.id === 'outside')!,
+      target = map.nodes.find((n) => n.component.id === 'inside')!;
+    assert.ok(
+      (line.endX - line.points[0].x) * (target.x - source.x) +
+        (line.endY - line.points[0].y) * (target.y - source.y) >
+        0,
+    );
+  }
   c.steps[0].source = 'inside';
   c.steps[0].target = 'outside';
-  assert.deepEqual(route(false).points, [
-    { x: 856, y: 262 },
-    { x: 856, y: 376 },
-    { x: 580, y: 376 },
-    { x: 580, y: 376 },
-  ]);
+  for (const compact of [true, false]) {
+    const map = layoutAgreement(data, c, 'security', compact),
+      line = routeAgreement(map, map.steps[0], 0);
+    assert.equal(line.boundary, true);
+    assert.deepEqual(agreementSpacingViolations(map), []);
+  }
   data.components[0].facts[0].value = 'internal';
   const up = route(true);
   assert.equal(up.boundary, false);
@@ -1019,11 +1284,11 @@ test('同じ境界を挟む上下の停止印を重ねず、上向きは境界�
   const up = routeAgreement(map, map.steps[0], 0),
     down = routeAgreement(map, map.steps[1], 1);
   assert.ok(Math.abs(up.endX - down.endX) >= 20 || Math.abs(up.endY - down.endY) >= 20);
-  assert.equal(up.points.at(-2)!.x, up.endX);
-  assert.ok(up.points.at(-2)!.y > up.endY);
+  stoppedToward(map, up, 'inside', 'outside');
+  stoppedToward(map, down, 'outside', 'inside');
 });
 
-test('12文字名が縦に収まらない区画だけを複数列にし、他の区画と入力順を保つ', () => {
+test('12文字名が縦に収まらない区画だけを二列にし、他の区画と入力順を保つ', () => {
   const components: Agreement['components'] = Array.from({ length: 12 }, (_, i) => ({
     id: `g${i}`,
     label: i < 10 ? '注文受付決済依頼処理基盤' : `部品${i}`,
@@ -1057,10 +1322,11 @@ test('12文字名が縦に収まらない区画だけを複数列にし、他の
     }));
     const map = layoutAgreement(data, chapter, perspective);
     assert.deepEqual(map, layoutAgreement(data, chapter, perspective));
-    assert.equal(
-      new Set(map.nodes.filter((n) => Number(n.component.id.slice(1)) < 10).map((n) => n.x)).size,
-      3,
+    assert.ok(
+      new Set(map.nodes.filter((n) => Number(n.component.id.slice(1)) < 10).map((n) => n.x)).size >=
+        2,
     );
+    assert.deepEqual(agreementSpacingViolations(map), []);
     assert.equal(
       new Set(map.nodes.filter((n) => Number(n.component.id.slice(1)) >= 10).map((n) => n.x)).size,
       1,

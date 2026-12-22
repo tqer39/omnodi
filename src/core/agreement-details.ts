@@ -84,14 +84,15 @@ export function agreementAnnotations(
     ...routes.map((r) => r.badge),
     ...routes.map((r) => ({ x: r.endX - 11, y: r.endY - 11, width: 22, height: 22 })),
     ...map.groups.map((g) => ({
-      x: g.x + 8,
+      x: g.x + (g.headingInset ?? 10) - 2,
       y: g.y + 6,
-      width: g.width - 16,
+      width: (g.headingWidth ?? g.width) - 2 * ((g.headingInset ?? 10) - 2),
       height: agreementHeading(g).lines.length * 19,
     })),
     ...map.nodes.filter((n) => tentative(n.component.facts)).map(agreementNodeBadge),
   ];
   const result: AgreementAnnotation[] = [];
+  const budget = Math.max(32, Math.min(1024, Math.floor(8192 / requests.length)));
   for (const request of requests) {
     const columns = request.bounds
       ? Math.min(12, Math.max(2, Math.floor((request.bounds.width - 10) / 14)))
@@ -109,9 +110,48 @@ export function agreementAnnotations(
     const height = lines.length * 18 + 8;
     const region = request.bounds ?? { x: 8, y: 8, width: map.width - 16, height: map.height - 16 };
     const candidates: AgreementBox[] = [];
-    for (let y = region.y; y + height <= region.y + region.height; y += 8)
-      for (let x = region.x; x + width <= region.x + region.width; x += 8)
-        candidates.push({ x, y, width, height });
+    // 図の面積ではなく一定数の近傍だけを試す。置けない全文は呼び出し側の一覧へ残す。
+    const seen = new Set<string>();
+    const cx = Math.max(
+      region.x,
+      Math.min(region.x + region.width - width, request.anchor.x - width / 2),
+    );
+    const cy = Math.max(
+      region.y,
+      Math.min(region.y + region.height - height, request.anchor.y - height / 2),
+    );
+    const add = (dx: number, dy: number) => {
+      if (candidates.length >= budget) return;
+      const x = cx + dx,
+        y = cy + dy,
+        key = `${x},${y}`;
+      if (
+        x < region.x ||
+        y < region.y ||
+        x + width > region.x + region.width ||
+        y + height > region.y + region.height ||
+        seen.has(key)
+      )
+        return;
+      seen.add(key);
+      candidates.push({ x, y, width, height });
+    };
+    const absolute = (x: number, y: number) => add(x - cx, y - cy);
+    for (const x of [region.x, region.x + region.width - width, cx])
+      for (const y of [region.y, region.y + region.height - height, cy]) absolute(x, y);
+    for (const obstacle of boxes) {
+      for (const x of [obstacle.x - width - 8, obstacle.x + obstacle.width + 8, cx])
+        for (const y of [obstacle.y - height - 8, obstacle.y + obstacle.height + 8, cy])
+          absolute(x, y);
+    }
+    for (let radius = 0; radius <= 256 && candidates.length < budget; radius += 8) {
+      for (let offset = -radius; offset <= radius; offset += 8) {
+        add(offset, -radius);
+        add(offset, radius);
+        add(-radius, offset);
+        add(radius, offset);
+      }
+    }
     candidates.sort(
       (a, b) =>
         Math.hypot(a.x + a.width / 2 - request.anchor.x, a.y + a.height / 2 - request.anchor.y) -

@@ -10,11 +10,21 @@
   --preview: #006c61;
 }
 @media print {
+  .map-scroll-note,
   .toolbar,
   .chapter-label,
   .step-panel,
   .agreement footer nav {
     display: none !important;
+  }
+  .canvas {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .canvas svg {
+    width: 100% !important;
+    height: auto !important;
   }
   .diagram-layout {
     display: block !important;
@@ -161,18 +171,18 @@ select:focus-visible,
   color: var(--muted);
   font-size: 14px;
 }
+.map-scroll-note {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 8px 0;
+}
+.map-scroll-note button {
+  margin: 4px 0;
+}
 .canvas {
-  height: var(--map-height, 420px);
-  overflow: hidden;
-  touch-action: pan-y;
-}
-.canvas.horizontal-overflow {
-  height: calc(var(--map-height, 420px) + 15px);
-  overflow-x: auto;
-}
-.map-overflow-hint {
-  margin: 0;
-  padding: 8px 16px;
+  height: clamp(310px, 61vh, 500px);
+  overflow: auto;
+  touch-action: pan-x pan-y;
 }
 svg {
   display: block;
@@ -373,9 +383,8 @@ nav button {
   color: var(--danger);
 }
 .free .canvas {
-  cursor: grab;
-  height: clamp(310px, 61vh, 500px);
   touch-action: none;
+  cursor: grab;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -407,11 +416,14 @@ nav button {
   .toolbar button {
     padding: 5px 8px;
   }
+  .canvas {
+    height: clamp(310px, 61vh, 500px);
+    touch-action: pan-x pan-y;
+  }
   svg {
     min-width: 0;
   }
   .free .canvas {
-    height: min(var(--map-height, 420px), 61vh);
     touch-action: none;
   }
   footer {
@@ -801,4 +813,42 @@ nav button {
 
 .annotation-details {
   overflow-wrap: anywhere;
+}
+
+@media screen and (min-width: 701px) {
+  /* 箱と通路を縮めず、地図全体をページの縦送りで読む。 */
+  .canvas {
+    height: auto;
+    max-height: none;
+  }
+  .free .canvas {
+    height: clamp(310px, 61vh, 500px);
+    max-height: min(61vh, 500px);
+  }
+}
+@media screen and (min-width: 1240px) {
+  .step-panel {
+    position: sticky;
+    top: 0;
+    align-self: start;
+  }
+}
+
+@media screen and (min-width: 1240px) {
+  .wide-map .diagram-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wide-map .step-panel {
+    position: static;
+    width: min(100%, 300px);
+    border-left: 0;
+    border-top: 0;
+    height: clamp(310px, 61vh, 500px);
+    overflow: auto;
+  }
+  .wide-map.wide-steps .step-panel {
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
 }
