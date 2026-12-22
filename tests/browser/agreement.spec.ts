@@ -140,7 +140,9 @@ test('375px・ダーク・視差効果を減らす設定でも操作できる', 
   }
 });
 
-test('12 部品と戻り線・複数章・未知の値でも部品名と全体を維持する', async ({ page }) => {
+/** 12 部品の検査用データは観点ごとの検査で共有し、バンドルはワーカーごとに 1 度だけ作る。 */
+let twelveBundle: Promise<string> | undefined;
+function twelveComponentsBundle(): Promise<string> {
   const components = Array.from({ length: 12 }, (_, i) => ({
     id: `c${i}`,
     label: i === 0 ? 'WWW' : `部品 ${i + 1}`,
@@ -210,7 +212,7 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
           : [],
     })),
   );
-  const bundle = await build({
+  twelveBundle ??= build({
     stdin: {
       contents: `import {mountAgreement} from './src/agreement/view.ts';mountAgreement(document.querySelector('main'),${JSON.stringify(data)},'12 部品の図');`,
       resolveDir: process.cwd(),
@@ -219,13 +221,21 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
     bundle: true,
     write: false,
     format: 'iife',
-  });
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.setContent(
-    `<html lang="ja"><head><style>${await readFile('src/agreement/style.css', 'utf8')}</style></head><body><main id="agreement-root"></main></body></html>`,
-  );
-  await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  for (const view of views) {
+  }).then((bundle) => bundle.outputFiles[0].text);
+  return twelveBundle;
+}
+
+// 1 件で 4 観点を回すと遅い環境で上限の 30 秒に近づくため、観点ごとに分ける。検査の内容は変えない。
+for (const view of views)
+  test(`12 部品と戻り線・複数章・未知の値でも部品名と全体を維持する（${view}）`, async ({
+    page,
+  }) => {
+    const bundle = await twelveComponentsBundle();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.setContent(
+      `<html lang="ja"><head><style>${await readFile('src/agreement/style.css', 'utf8')}</style></head><body><main id="agreement-root"></main></body></html>`,
+    );
+    await page.addScriptTag({ content: bundle });
     await page.getByRole('button', { name: view, exact: true }).click();
     await expect(page.locator('.node')).toHaveCount(12);
     const metrics = await page.locator('.node-label').evaluateAll((nodes) =>
@@ -272,12 +282,11 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
       fullPage: true,
     });
     await page.setViewportSize({ width: 1280, height: 720 });
-  }
-  await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
-  await page.getByRole('combobox', { name: '章' }).selectOption('1');
-  await expect(page.locator('.node')).toHaveCount(2);
-  await expect(page.locator('#progress')).toHaveText('0 / 1');
-});
+    await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
+    await page.getByRole('combobox', { name: '章' }).selectOption('1');
+    await expect(page.locator('.node')).toHaveCount(2);
+    await expect(page.locator('#progress')).toHaveText('0 / 1');
+  });
 
 test('単一 HTML は外部通信を試みず、file URL でも再生できる', async ({ page }) => {
   const html = await readFile('artifacts/agreement/order.html', 'utf8');

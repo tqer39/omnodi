@@ -103,7 +103,8 @@ test('開発用入口から既存画面・AWSへ入り、今の構成探索を�
   for (const choice of ['実際の構成を見る', 'そのほかの図']) {
     await page.goto(base);
     await page.getByRole('button', { name: choice, exact: true }).click();
-    await expect(page).toHaveURL(/viewer\.html$/);
+    // 開発サーバーは約 270 件のモジュールを個別に返すため、読み込みの完了を待ってから描画を 5 秒以内で確かめる。
+    await page.waitForURL(/viewer\.html$/);
     await expect(page.locator('.react-flow')).toBeVisible();
   }
   await page.goto(base);
