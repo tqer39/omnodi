@@ -258,3 +258,27 @@ test('複数区画の退避でも同区画の停止は送り手の枠内で止�
   assert.ok(line.endY > group.y && line.endY < group.y + group.height);
   assert.deepEqual(agreementSpacingViolations(map), []);
 });
+
+test('退避配置でも飛び番をまとめた幅広い札と区画の枠を離す', () => {
+  const data = fixture(),
+    chapter = data.flows[0].chapters[0];
+  const [first, second] = chapter.steps;
+  chapter.steps = Array.from({ length: 5 }, (_, i) => [
+    { ...first, id: `send${i}` },
+    { ...second, id: `verify${i}` },
+  ]).flat();
+  const map = assignedAgreement(layoutAgreement(data, chapter, 'network'));
+  assert.ok(routeAgreement(map, map.steps[0], 0).badge.width > 104);
+  assert.deepEqual(agreementSpacingViolations(map), []);
+});
+
+test('区画見出しの仮の印を行末の括弧で分断しない', () => {
+  const heading = agreementHeading({
+    label: '確認担当（仮）',
+    width: 100,
+    tentative: true,
+    undecided: false,
+  });
+  assert.ok(heading.lines.includes('（仮）'));
+  assert.equal(heading.lines.join(''), '確認担当（仮）');
+});

@@ -249,7 +249,12 @@ export function agreementHeading(
   const columns = agreementHeadingColumns(group.headingWidth ?? group.width, group.headingInset);
   const lines: string[] = [];
   let line = '';
-  for (const { segment } of words.segment(group.label)) {
+  const provisional = group.label.endsWith('（仮）');
+  const segments = [...words.segment(provisional ? group.label.slice(0, -3) : group.label)].map(
+    ({ segment }) => segment,
+  );
+  if (provisional) segments.push('（仮）');
+  for (const segment of segments) {
     if (agreementTextWidth(line + segment) <= columns) {
       line += segment;
       continue;

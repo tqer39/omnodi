@@ -23,7 +23,8 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
   );
   // 札は縦線の脇へ置くため、その幅と左右の空きを含めて一本ずつ予約する。
   const pitch = badgeWidth * 2 + 96,
-    margin = 72;
+    // 線上の共有札はレールの左右へ広がるため、区画の縁にも札半分の幅を予約する。
+    margin = Math.max(72, badgeWidth / 2 + 24);
   const grouping = base.groups.length
     ? base.groups
     : [{ id: '', label: '', x: 0, y: 0, width: 0, height: 0, tentative: false, undecided: true }];
