@@ -172,6 +172,30 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         failures.push('受け手の枠の外から接続していない');
     }
     const regions = [...world.querySelectorAll('.region rect')].filter(visible);
+    const onNode = (p: Point, n: Box) =>
+      ((Math.abs(p.x - n.x) < 1e-6 || Math.abs(p.x - n.x - n.width) < 1e-6) &&
+        p.y >= n.y &&
+        p.y <= n.y + n.height) ||
+      ((Math.abs(p.y - n.y) < 1e-6 || Math.abs(p.y - n.y - n.height) < 1e-6) &&
+        p.x >= n.x &&
+        p.x <= n.x + n.width);
+    for (const [i, line] of paths.entries())
+      for (const other of paths.slice(i + 1)) {
+        const gap = Math.max(
+          24,
+          16 +
+            (parseFloat(getComputedStyle(line.element).strokeWidth) +
+              parseFloat(getComputedStyle(other.element).strokeWidth)) /
+              2,
+        );
+        for (const a of line.points)
+          for (const b of other.points)
+            if (
+              Math.hypot(a.x - b.x, a.y - b.y) < gap - 0.01 &&
+              !nodes.some((n) => onNode(a, box(n)) && onNode(b, box(n)))
+            )
+              failures.push('別の線の端・曲がり角が中心24pxまたは外縁の空き16px未満');
+      }
     for (const segment of segments) {
       const line = paths[segment.owner];
       if (!line) continue;

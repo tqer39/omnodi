@@ -304,6 +304,10 @@ test('CLI の HTML は非公開の対応を既定で残さず、明示した場�
     const run = (file: string, ...args: string[]) =>
       spawnSync(process.execPath, ['dist/cli.js', 'html', file, ...args, '--out', output], {
         encoding: 'utf8',
+        // Playwright の色指定と呼び出し元の NO_COLOR の衝突警告を CLI の診断と混同しない。
+        env: Object.fromEntries(
+          Object.entries(process.env).filter(([key]) => key !== 'FORCE_COLOR'),
+        ),
       });
     for (const style of [['--style', 'agreement'], []]) {
       const normal = run(input, ...style);
