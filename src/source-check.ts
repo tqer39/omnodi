@@ -191,9 +191,10 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
     if (!blob) return { problem: 'ファイルの内容が clone にない' };
     if (blob.includes(0)) return { problem: 'テキストではないため読まない' };
     // 文字コードに依存せず元のバイト列を保つため latin1 で分ける。
-    const lines = blob.toString('latin1').split('\n');
+    // 改行の CRLF だけを LF にそろえ、単独の CR は内容として残す。
+    const lines = blob.toString('latin1').replace(/\r\n/g, '\n').split('\n');
     if (lines.at(-1) === '') lines.pop();
-    return { lines: lines.map((line) => line.replace(/\r$/, '')) };
+    return { lines };
   };
   const cache = new Map<string, Promise<Content>>();
   return {

@@ -105,6 +105,16 @@ test('コミット・行・内容がそろえば一致とし、CRLF と pack と
   );
 });
 
+test('改行の CRLF だけを LF にそろえ、単独の CR は内容として残す', async (t) => {
+  const { clone, write, commit } = setup(t);
+  // 最後の行が LF で終わらず、CR だけが付いている。
+  write(file, 'one\r\nfive\r');
+  const first = commit();
+  const at = (digest: string) => design(first, `digest="${digest}"`, file, '1, 2');
+  assert.equal((await check(clone, at(sourceDigest(['one', 'five\r'])))).matched, 1);
+  assert.equal((await check(clone, at(sourceDigest(['one', 'five'])))).unverified, 1);
+});
+
 test('digest がなければ未再確認とし、追記用の値を示す', async (t) => {
   const { clone, commit } = setup(t);
   const first = commit();

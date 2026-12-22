@@ -6,6 +6,7 @@ import type {
   AgreementTraceItem,
   AgreementTraceState,
   Attribute,
+  Diagram,
 } from './model.js';
 
 type Row = Record<string, unknown>;
@@ -325,6 +326,18 @@ const withoutLocation = (agreement: Agreement): Agreement =>
   JSON.parse(
     JSON.stringify(agreement, (key, value: unknown) => (key === 'location' ? undefined : value)),
   ) as Agreement;
+
+/**
+ * 図全体を書き出すときに、JSON の入力が持ち得る手元のパスを除く。
+ * 診断や位置の行・列は画面で使うため残す。
+ */
+export function withoutSourcePaths(diagram: Diagram): Diagram {
+  return JSON.parse(
+    JSON.stringify(diagram, function (this: Record<string, unknown>, key, value: unknown) {
+      return key === 'file' && typeof this.line === 'number' ? undefined : value;
+    }),
+  ) as Diagram;
+}
 
 /** 非公開と未指定の対応を、渡すデータそのものから取り除く。元の設計は変更しない。 */
 export function shareableAgreement(agreement: Agreement, includePrivate = false): Agreement {

@@ -10,7 +10,11 @@ import { validateDiagram } from './core/validate.js';
 import { importTerraformRepository } from './terraform/index.js';
 import { exportHTML } from './export.js';
 import { previewHandler, PreviewUnavailableError } from './preview.js';
-import { prepareAgreementShare } from './core/agreement-source.js';
+import {
+  hasAgreementSource,
+  prepareAgreementShare,
+  withoutSourcePaths,
+} from './core/agreement-source.js';
 import { checkAgreementSource, parseClones } from './source-check.js';
 import {
   exportAgreementFile,
@@ -160,7 +164,11 @@ async function main(args: string[]) {
         diagram.title,
       );
       if (share.notice.length) notify(share.notice);
-      await exportHTML({ ...diagram, agreement: share.agreement }, options['--out']);
+      const shared = { ...diagram, agreement: share.agreement };
+      await exportHTML(
+        hasAgreementSource(diagram.agreement) ? withoutSourcePaths(shared) : shared,
+        options['--out'],
+      );
     } else await exportHTML(diagram, options['--out']);
     console.log(`HTML を保存しました: ${options['--out']}`);
     return;
