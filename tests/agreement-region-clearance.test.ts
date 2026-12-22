@@ -37,8 +37,8 @@ for (const compact of [false, true]) {
     const map = layoutAgreement(data, data.flows[0].chapters[0], 'network', compact);
     for (const group of map.groups) {
       const heading = agreementHeading(group);
-      assert.equal(heading.text, group.label);
-      assert.equal(heading.shortened, false);
+      assert.equal(heading.lines.join(''), group.label);
+      assert.ok(heading.lines.length * 19 + 24 < group.height);
     }
   });
   test(`区画間の線を直角にそろえる ${compact}`, () => {
@@ -154,7 +154,15 @@ for (const perspective of ['network', 'security'] as const)
         chapter = data.flows[0].chapters[0];
       for (const component of data.components) {
         const zone = component.facts.find((f) => f.key === 'zone')!;
-        component.facts.push({ ...zone, key: 'trust' });
+        component.facts.push({
+          ...zone,
+          key: 'trustLevel',
+          value: ['external', 'public', 'internal'][
+            ['外側の担当', '中間の連絡と確認を受け持つ担当の区画', '内側の担当'].indexOf(
+              String(zone.value),
+            )
+          ],
+        });
       }
       chapter.steps.forEach((step, i) => {
         step.perspective = perspective;
@@ -164,6 +172,7 @@ for (const perspective of ['network', 'security'] as const)
       });
       const initial = layoutAgreement(data, chapter, perspective, true);
       const map = assigned ? assignedAgreement(initial) : initial;
+      assert.equal(map.groups.length, 3);
       assert.deepEqual(agreementSpacingViolations(map), []);
       for (const [i, step] of map.steps.entries()) {
         const line = routeAgreement(map, step, i);
@@ -182,7 +191,8 @@ for (const perspective of ['network', 'security'] as const)
               ),
             '引き出し線の始点を自分の主線に載せる',
           );
-        } else if (!step.facts.length) assert.equal(line.leader, undefined);
+        }
+        if (!step.facts.length) assert.equal(line.leader, undefined);
         if (step.intent === 'block') {
           const target = map.nodes.find((n) => n.component.id === step.target)!;
           assert.ok(
@@ -219,4 +229,32 @@ test('くわしい注記は区画の枠を覆わない', () => {
       for (const [i, p] of corners.entries())
         assert.equal(agreementSegmentIntersects(p, corners[(i + 1) % 4], box, 3), false);
     }
+});
+
+test('退避配置は再配置後の区画幅で長い見出しの高さを確保する', () => {
+  const data = fixture(),
+    chapter = data.flows[0].chapters[0];
+  const base = layoutAgreement(data, chapter, 'network');
+  const disconnected = base.groups[1];
+  base.steps = base.steps.filter((s) => s.source !== 'c' && s.target !== 'c');
+  disconnected.label = '長い区画の名前'.repeat(180);
+  disconnected.headingWidth = 4000;
+  const map = assignedAgreement(base);
+  assert.deepEqual(agreementSpacingViolations(map), []);
+  assert.equal(agreementHeading(map.groups[1]).lines.join(''), disconnected.label);
+});
+
+test('複数区画の退避でも同区画の停止は送り手の枠内で止まる', () => {
+  const data = fixture(),
+    chapter = data.flows[0].chapters[0];
+  chapter.steps[0].target = 'b';
+  chapter.steps[0].intent = 'block';
+  const map = assignedAgreement(layoutAgreement(data, chapter, 'network'));
+  const line = routeAgreement(map, map.steps[0], 0);
+  const source = map.nodes.find((n) => n.component.id === 'a')!;
+  const group = map.groups.find((g) => g.id === source.group)!;
+  assert.equal(line.boundary, false);
+  assert.ok(line.endX > group.x && line.endX < group.x + group.width);
+  assert.ok(line.endY > group.y && line.endY < group.y + group.height);
+  assert.deepEqual(agreementSpacingViolations(map), []);
 });

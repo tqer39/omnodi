@@ -738,7 +738,9 @@ function routeGrid(
         const box = { x: p.end.x - 9, y: p.end.y - 9, width: 18, height: 18 };
         return (
           inside(p.end) &&
-          groupAllowed(p.out, p.end) &&
+          (p.out.x === p.end.x && p.out.y === p.end.y
+            ? agreementGroupSegmentAllowed(map.groups, source.group, undefined, p.out, p.end)
+            : groupAllowed(p.out, p.end)) &&
           ![...fixed, ...labels].some((r) => overlap(box, r, 16)) &&
           !segments.some((s) => hits(s.a, s.b, box)) &&
           !fixed.some((r) => hits(p.end, p.out, r))

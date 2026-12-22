@@ -84,6 +84,11 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
       });
     left += width + 48;
   }
+  // 元の幅で行数を測ると、退避時に細くなった区画の長い見出しが部品へかぶる。
+  const headingShift =
+    Math.max(headingTop, ...groups.map((g) => 72 + agreementHeading(g).lines.length * 19)) -
+    headingTop;
+  nodes.forEach((n) => (n.y += headingShift));
   const bottom = Math.max(204, ...nodes.map((n) => n.y + n.height)) + fanHeight;
   // 区画を横切る共通通路は全ての枠より下へ出し、区画内には関係する縦線だけを残す。
   const separated = groups.length > 1;
@@ -134,7 +139,8 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
                 ? group!.x + group!.width
                 : group!.x
               : rail.source + 36,
-            y: boundary ? bottom + 144 + i * 48 : y,
+            // 境界を特定できない停止も送り手の区画内に置き、区画を越えた到達に見せない。
+            y: boundary || separated ? bottom + 144 + i * 48 : y,
           }
         : z.end;
     const points =
