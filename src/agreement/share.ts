@@ -74,8 +74,15 @@ export function standaloneSVG(svg: SVGSVGElement): string {
   const viewBox = svg.viewBox.baseVal;
   copy.setAttribute('width', String(viewBox.width));
   copy.setAttribute('height', String(viewBox.height));
-  if (svg.dataset.branchLegend) {
-    const rows = JSON.parse(svg.dataset.branchLegend) as string[];
+  const rows: string[] = [
+    ...(svg.dataset.branchLegend
+      ? ['分岐と終了の凡例', ...JSON.parse(svg.dataset.branchLegend)]
+      : []),
+    ...(svg.dataset.annotationLegend
+      ? ['注記の全文', ...JSON.parse(svg.dataset.annotationLegend)]
+      : []),
+  ];
+  if (rows.length) {
     const lines = rows.flatMap((row) =>
       agreementTextLines(row, Math.max(10, Math.floor((viewBox.width - 40) / 14))),
     );
@@ -85,13 +92,13 @@ export function standaloneSVG(svg: SVGSVGElement): string {
     const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     group.setAttribute('class', 'branch-legend');
     const color = getComputedStyle(svg.closest('.agreement') ?? svg).color;
-    ['分岐と終了の凡例', ...lines].forEach((line, index) => {
+    lines.forEach((line, index) => {
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       text.setAttribute('x', '20');
       text.setAttribute('y', String(viewBox.height + 30 + index * 22));
       text.setAttribute(
         'style',
-        `fill:${color};stroke:none;font-size:14px;text-anchor:start;font-weight:${index ? 400 : 600}`,
+        `fill:${color};stroke:none;font-size:14px;text-anchor:start;font-weight:${['分岐と終了の凡例', '注記の全文'].includes(line) ? 600 : 400}`,
       );
       text.textContent = line;
       group.append(text);

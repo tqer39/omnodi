@@ -27,7 +27,7 @@
     "lint": "tsc --noEmit && oxlint --deny-warnings . && node scripts/lint-markdown.mjs",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "test": "node --import tsx --test tests/*.test.ts tests/*.test.mjs",
+    "test": "node --import tsx --test --test-concurrency=2 tests/*.test.ts tests/*.test.mjs",
     "build": "node scripts/build.mjs",
     "cli": "mise run cli",
     "check:static": "mise run check:static",

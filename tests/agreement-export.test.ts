@@ -33,6 +33,50 @@ test('validate の正常・異常時の終了コードを維持する', () => {
     rmSync(folder, { recursive: true });
   }
 });
+test('図の検証は使わないクラウドSDKを起動時に読み込まない', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-cli-import-'));
+  try {
+    const hook = join(folder, 'no-cloud.mjs');
+    writeFileSync(
+      hook,
+      `import {registerHooks} from 'node:module';
+registerHooks({resolve(specifier,context,nextResolve){
+  if(specifier === '@aws-sdk/client-bedrock-runtime') throw new Error('unused-cloud-sdk');
+  return nextResolve(specifier,context);
+}});`,
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--import',
+        hook,
+        'src/cli.ts',
+        'validate',
+        'examples/agreement-order.infra',
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /DSL は有効/);
+    const rejected = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        hook,
+        '--input-type=module',
+        '-e',
+        "await import('@aws-sdk/client-bedrock-runtime')",
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /unused-cloud-sdk/);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
 test('共有データは仮と未定、自由操作の禁止を保持し script の外へ出ない', () => {
   const agreement = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!
     .agreement!;

@@ -41,10 +41,8 @@ export function agreementSequence(
     const step = steps[at - 1];
     const a = x(step.source),
       b = x(step.target);
-    const lines = agreementTextLines(
-      `${at}. ${step.action}`,
-      Math.max(10, Math.abs(b - a) / 13 - 2),
-    );
+    const columns = Math.max(10, Math.floor(Math.abs(b - a) / 14 - 2));
+    const lines = agreementTextLines(`${at}. ${step.action}`, columns);
     if (step.intent === 'block') lines.push('（止める設計）');
     if (tentative(step.facts)) lines.push('（仮）');
     if (!played.has(at)) lines.push('（未再生・確認中）');

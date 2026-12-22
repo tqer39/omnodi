@@ -1,3 +1,8 @@
+import {
+  corridorAgreement,
+  agreementClearance,
+  agreementLanePitch,
+} from './agreement-corridors.js';
 import { agreementPerspectives } from './model.js';
 import type {
   Agreement,
@@ -51,6 +56,23 @@ export const factLabels: Record<string, string> = {
   trustLevel: '信頼の段階',
   authenticationKind: '認証の区分',
 };
+export const simpleFactLabels: Record<string, string> = {
+  flowStatus: '流れの確かさ',
+  zone: '置く場所の区分',
+  zoneReason: 'その場所に置く理由',
+  redundancy: '故障に備えた予備',
+  cidr: '通信に使う住所の範囲',
+  protocol: 'やり取りの方法',
+  port: '通信の窓口の番号',
+  product: '使うサービスや製品',
+  authMethod: '本人や接続元を確かめる方法',
+  tokenType: '本人や接続元を示す合い鍵の種類',
+  permission: 'やり取りしてよいか',
+  permissionScope: '操作してよい範囲',
+  encryption: '内容を他の人に読まれないようにする方法',
+  trustLevel: '相手をどこまで信用するか',
+  authenticationKind: '本人確認とシステムの操作権限の区分',
+};
 export function factText(fact?: AgreementFact): string {
   if (!fact || fact.state === 'undecided') return '未定';
   if (fact.state === 'tentative' && ['permission', 'permissionScope'].includes(fact.key))
@@ -74,13 +96,20 @@ export const tentative = (facts: AgreementFact[]): boolean =>
   facts.some((f) => f.state === 'tentative');
 const words = new Intl.Segmenter('ja', { granularity: 'word' });
 const graphemes = new Intl.Segmenter('ja', { granularity: 'grapheme' });
+// 英字は太字でも一文字幅を予約し、番号の幅だけを従来の見積もりで保つ。
+const graphemeWidth = (s: string): number =>
+  /\p{Extended_Pictographic}/u.test(s)
+    ? 1.2
+    : /^[\x20-\x7e]$/.test(s) && !/[A-Za-z@#%&]/.test(s)
+      ? 0.6
+      : 1;
 export function agreementTextLines(text: string, size: number): string[] {
   const chars = [...graphemes.segment(text)].map((s) => s.segment);
   const lines: string[] = [];
   let line = '',
     width = 0;
   for (const char of chars) {
-    const advance = /^[\x20-\x7e]$/.test(char) && !/[MW@#%&]/.test(char) ? 0.6 : 1;
+    const advance = graphemeWidth(char);
     if (line && width + advance > size) {
       lines.push(line);
       line = '';
@@ -101,15 +130,92 @@ export function agreementTextLines(text: string, size: number): string[] {
   }
   return lines;
 }
-function agreementTextWidth(text: string): number {
-  return [...graphemes.segment(text)].reduce(
-    (sum, { segment }) =>
-      sum + (/^[\x20-\x7e]$/.test(segment) && !/[MW@#%&]/.test(segment) ? 0.6 : 1),
-    0,
-  );
+export function agreementTextWidth(text: string): number {
+  return [...graphemes.segment(text)].reduce((sum, { segment }) => sum + graphemeWidth(segment), 0);
 }
-export const agreementHeadingColumns = (width: number): number =>
-  Math.max(2, Math.floor((width - 20) / 14));
+const agreementNumberLabelLimit = 13;
+/** 描画と経路探索が同じ文字幅を使い、和文の区切りやまとめた札も収める。 */
+export function agreementStepBadgeWidth(indexes: number[]): number {
+  if (!indexes.length) return 22;
+  const width = agreementTextWidth(agreementStepLabel(indexes));
+  return Math.max(22, Math.ceil(width * 14) + 8);
+}
+/** 実際の分岐経路とその接頭辞だけから、固定配置に必要な幅を求める。 */
+export function agreementReachableBadgeWidth(steps: AgreementStep[], indexes: number[]): number {
+  let width = Math.max(
+    agreementStepBadgeWidth(indexes),
+    ...indexes.map((i) => agreementStepBadgeWidth([i])),
+  );
+  if (!steps.some((step) => step.decision)) return width;
+  type Summary = { first: number; last: number; count: number; length: number };
+  const empty: Summary = { first: Infinity, last: -1, count: 0, length: 0 };
+  const members = new Set(indexes);
+  const key = (owner = '', outcome = '') => JSON.stringify([owner, outcome]);
+  const groups = new Map<string, { step: AgreementStep; index: number }[]>();
+  steps.forEach((step, index) => {
+    const owner = key(step.branch, step.outcome);
+    const group = groups.get(owner) ?? [];
+    group.push({ step, index });
+    groups.set(owner, group);
+  });
+  const combine = (left: Summary[], right: Summary[]): Summary[] => {
+    const result = new Map<string, Summary>();
+    for (const a of left)
+      for (const b of right) {
+        const summary = !a.count
+          ? b
+          : !b.count
+            ? a
+            : {
+                first: Math.min(a.first, b.first),
+                last: Math.max(a.last, b.last),
+                count: a.count + b.count,
+                length: Math.min(agreementNumberLabelLimit + 1, a.length + b.length + 1),
+              };
+        result.set(JSON.stringify(summary), summary);
+      }
+    return [...result.values()];
+  };
+  // 選択履歴を列挙せず、分岐木ごとに番号の先頭・末尾・件数・桁数を集約する。
+  // 終了済みの経路を除くため、表示する接頭辞の終点ごとに計算する。
+  for (const end of indexes) {
+    const visit = (owner = '', outcome = ''): Summary[] => {
+      let result = [empty];
+      for (const { step, index } of groups.get(key(owner, outcome)) ?? []) {
+        if (index > end) continue;
+        if (step.terminal && index < end) return [];
+        let part: Summary[] = [
+          members.has(index)
+            ? { first: index, last: index, count: 1, length: String(index + 1).length }
+            : empty,
+        ];
+        if (step.decision)
+          part = combine(
+            part,
+            step.outcomes!.flatMap((value) => visit(step.id, value)),
+          );
+        result = combine(result, part);
+      }
+      return result;
+    };
+    for (const summary of visit()) {
+      if (summary.last !== end) continue;
+      const labelWidth =
+        summary.count === 1
+          ? agreementTextWidth(String(end + 1))
+          : summary.count === end - summary.first + 1
+            ? agreementTextWidth(`${summary.first + 1}–${end + 1}`)
+            : summary.length <= agreementNumberLabelLimit
+              ? (summary.length - summary.count + 1) * 0.6 + summary.count - 1
+              : agreementTextWidth(`${summary.first + 1} ほか${summary.count - 1}件`);
+      width = Math.max(width, Math.ceil(labelWidth * 14) + 8);
+    }
+  }
+  return width;
+}
+
+export const agreementHeadingColumns = (width: number, inset = 10): number =>
+  Math.max(2, Math.floor((width - inset * 2) / 14));
 
 export interface AgreementNode {
   component: AgreementComponent;
@@ -130,12 +236,17 @@ export interface AgreementGroup {
   height: number;
   tentative: boolean;
   undecided: boolean;
+  headingInset?: number;
+  headingWidth?: number;
 }
 /** 状態の印を末尾に残し、見出しだけを二行以内に短縮する。 */
 export function agreementHeading(
-  group: Pick<AgreementGroup, 'label' | 'width' | 'tentative' | 'undecided'>,
+  group: Pick<
+    AgreementGroup,
+    'label' | 'width' | 'tentative' | 'undecided' | 'headingInset' | 'headingWidth'
+  >,
 ) {
-  const columns = agreementHeadingColumns(group.width);
+  const columns = agreementHeadingColumns(group.headingWidth ?? group.width, group.headingInset);
   const original = agreementTextLines(group.label, columns);
   if (original.length <= 2) return { text: group.label, lines: original, shortened: false };
   const suffix = `${group.undecided ? '未定' : ''}${group.tentative ? '（仮）' : ''}`;
@@ -164,6 +275,7 @@ export interface AgreementMap {
   steps: AgreementStep[];
   width: number;
   height: number;
+  corridors?: Map<string, AgreementLine>;
 }
 
 /** 第 1 段階と同じ数え方で、観点固有の部品と共通部品だけを取り出す。 */
@@ -261,52 +373,66 @@ function columnsFor(
   return columns.filter((column) => column?.length);
 }
 
-/** 再生と詳しさに依存しない列配置。狭い画面では同じ順序を縦に読む。 */
+const agreementLayouts = new WeakMap<Agreement, Map<string, AgreementMap>>();
+
+/** 直接経路を保てる図を残し、間隔が足りなければ二次元の通路を予約する。 */
 export function layoutAgreement(
   agreement: Agreement,
   chapter: AgreementChapter,
   perspective: AgreementPerspective,
   compact = false,
 ): AgreementMap {
-  const first = layoutAgreementColumns(agreement, chapter, perspective, compact, new Set());
-  if (compact || !['network', 'security'].includes(perspective) || !first.nodes.length)
-    return first;
-  const maxHeight = Math.floor((438 * Math.min(...first.nodes.map((n) => n.fontSize))) / 14);
-  const folded = new Set(
-    first.groups
-      .filter((g) => {
-        const members = first.nodes.filter((n) => n.group === g.id);
-        return (
-          members.length > 1 &&
-          members.reduce((sum, n) => sum + n.height, 0) + (members.length - 1) * 3 + 52 + 26 >
-            maxHeight
-        );
-      })
-      .map((g) => g.id),
+  // 章・幅を選び直しても重い配置を繰り返さない。入力の変更と呼び出し側の変更は分離する。
+  const key = JSON.stringify([perspective, compact, agreement.components, chapter]);
+  let layouts = agreementLayouts.get(agreement);
+  const cached = layouts?.get(key);
+  if (cached) return structuredClone(cached);
+  const map = layoutAgreementColumns(agreement, chapter, perspective, compact, new Set());
+  const ids = new Set(map.nodes.map((n) => n.component.id));
+  if (map.steps.some((s) => !ids.has(s.source) || !ids.has(s.target))) return map;
+  // 十二文字程度の短い名前も、狭い列へ押し込まず幅を広げて読む。
+  const narrowName = map.nodes.some(
+    (n) =>
+      agreementTextWidth(n.component.label) <= 12 &&
+      agreementTextLines(n.component.label, (n.width - 16) / n.fontSize).length > 1,
   );
-  if (folded.size) return layoutAgreementColumns(agreement, chapter, perspective, false, folded);
-  const canRoute = (map: AgreementMap): boolean => {
-    try {
-      routeAgreement(map, map.steps[0], 0);
-      return true;
-    } catch {
-      return false;
+  try {
+    if (!narrowName && !agreementSpacingViolations(map).length) {
+      if (!map.groups.length) {
+        const lines = [
+          ...new Map(
+            map.steps.map((s, i) => [agreementLineKey(s), routeAgreement(map, s, i)]),
+          ).values(),
+        ];
+        const height = Math.max(
+          180,
+          ...map.nodes.map((n) => n.y + n.height + 24),
+          ...lines.flatMap((r) => [
+            r.badge.y + r.badge.height + 24,
+            ...r.points.map((p) => p.y + 24),
+            ...(r.leader?.map((p) => p.y + 24) ?? []),
+          ]),
+        );
+        const trimmed = { ...map, height };
+        const routes = routeCache.get(map);
+        if (routes) routeCache.set(trimmed, routes);
+        return trimmed;
+      }
+      return map;
     }
-  };
-  if (canRoute(first)) return first;
-  // 密な縦列で戻り線を通せない場合も、大きな区画だけを分けて再確認する。
-  for (const group of first.groups) {
-    if (first.nodes.filter((n) => n.group === group.id).length <= 6) continue;
-    const candidate = layoutAgreementColumns(
-      agreement,
-      chapter,
-      perspective,
-      false,
-      new Set([group.id]),
-    );
-    if (candidate.height <= maxHeight && canRoute(candidate)) return candidate;
+  } catch {
+    // 短い直接経路が収まらなければ、線の本数から通路を割り当てる。
   }
-  return first;
+  const expanded = corridorAgreement(map);
+  if (agreementSpacingViolations(expanded).length)
+    throw new Error('必要な間隔を保つ配置を作れませんでした。');
+  if (!layouts) {
+    layouts = new Map();
+    agreementLayouts.set(agreement, layouts);
+  }
+  if (layouts.size >= 8) layouts.delete(layouts.keys().next().value!);
+  layouts.set(key, structuredClone(expanded));
+  return expanded;
 }
 
 /** 名前の高さで収まらない区画だけを、元の順番を保つ二つの縦列へ分ける。 */
@@ -317,7 +443,7 @@ function layoutAgreementColumns(
   compact: boolean,
   folded: ReadonlySet<string>,
 ): AgreementMap {
-  const width = compact ? 392 : 1160;
+  const width = compact ? 392 : 960;
   const steps = chapter.steps.filter((s) => s.perspective === perspective);
   const components = agreementParticipants(agreement, chapter, perspective);
   if (!steps.length) return { nodes: [], groups: [], steps, width, height: 420 };
@@ -363,6 +489,45 @@ function layoutAgreementColumns(
       ordered.slice(i * 2, i * 2 + 2),
     );
   }
+  const contactHeights = new Map<string, number>();
+  while (!compact && entries.some((entry) => entry.columns.some((column) => column.length > 4))) {
+    contactHeights.clear();
+    const ranks = new Map<string, number>();
+    entries
+      .flatMap((entry) => entry.columns)
+      .forEach((column, i) => column.forEach((c) => ranks.set(c.id, i)));
+    const bundles = [...new Map(steps.map((step) => [agreementLineKey(step), step])).values()];
+    for (const component of components) {
+      if (!tentative(component.facts)) continue;
+      const side = steps.filter((step) => step.source === component.id).length > 1 ? -1 : 1;
+      const contacts = bundles.filter((step) => {
+        if (
+          step.intent === 'block' ||
+          (step.source !== component.id && step.target !== component.id)
+        )
+          return false;
+        const source = ranks.get(step.source)!,
+          target = ranks.get(step.target)!;
+        if (['process', 'authentication'].includes(perspective) && target <= source) return false;
+        const other = ranks.get(step.source === component.id ? step.target : step.source)!;
+        return Math.sign(other - ranks.get(component.id)!) === side;
+      }).length;
+      if (contacts) contactHeights.set(component.id, contacts <= 2 ? 44 : 42 + contacts * 10);
+    }
+    // 仮印と矢印のために高さが必要な列だけを、再生開始前に分ける。
+    const bodyLimit = Math.floor((438 * 17) / 14) - (perspective === 'process' ? 0 : 52) - 26;
+    const previousCount = entries.reduce((sum, entry) => sum + entry.columns.length, 0);
+    for (const entry of entries)
+      entry.columns = entry.columns.flatMap((column) =>
+        column.reduce((sum, c) => sum + (contactHeights.get(c.id) ?? 34), 0) > bodyLimit
+          ? [
+              column.slice(0, Math.ceil(column.length / 2)),
+              column.slice(Math.ceil(column.length / 2)),
+            ]
+          : [column],
+      );
+    if (entries.reduce((sum, entry) => sum + entry.columns.length, 0) === previousCount) break;
+  }
   const flat = entries.flatMap((entry) => entry.columns.map((members) => ({ entry, members })));
   const count = flat.length;
   const fontSize = components.length > 8 ? 17 : 24;
@@ -401,7 +566,11 @@ function layoutAgreementColumns(
       const lines = agreementTextLines(c.label, Math.max(2, (nodeWidths[i] - 16) / font)).length;
       // 折り返し後の二行名には、製品名も読める補助行の高さを残す。
       const minimum = folded.has(entry.meaning.id) ? 64 : reserveStacked ? 37 : shortRows ? 34 : 76;
-      const base = Math.max(minimum, lines * (fontSize + 5) + (shortRows ? 8 : 22));
+      const base = Math.max(
+        minimum,
+        shortRows ? (contactHeights.get(c.id) ?? 0) : 0,
+        lines * (fontSize + 5) + (shortRows ? 8 : 22),
+      );
       const subGap =
         base >= 60 ? 18 : font >= 20 ? (reserveStacked ? 21 : 17) : reserveStacked ? 17 : 14;
       heights.set(c.id, Math.max(base, font + (lines - 1) * (font + 5) + subGap + 3));
@@ -510,6 +679,35 @@ function layoutAgreementColumns(
     }
     if (compact) top += headerHeight;
   }
+  if (compact)
+    for (const group of groups) {
+      const upward = [
+        ...new Map(steps.map((step) => [agreementLineKey(step), step])).values(),
+      ].filter((step) => {
+        const kind =
+          perspective === 'network'
+            ? 'zone'
+            : perspective === 'security'
+              ? 'trustLevel'
+              : undefined;
+        if (step.intent !== 'block' || group.undecided || !kind) return false;
+        const a = nodes.find((n) => n.component.id === step.source)!,
+          b = nodes.find((n) => n.component.id === step.target)!;
+        const other = groups.find((g) => g.id === b.group);
+        return (
+          a.group === group.id &&
+          b.group !== a.group &&
+          b.y < a.y &&
+          other &&
+          !other.undecided &&
+          a.component.facts.find((f) => f.key === kind)?.value !==
+            b.component.facts.find((f) => f.key === kind)?.value
+        );
+      }).length;
+      // 上向き停止線の必要な通路だけを見出しの左右に残す。部品の座標・区画幅は変えない。
+      if (upward > 1)
+        group.headingInset = Math.min(group.width / 3, 8 + Math.ceil(upward / 2) * 18);
+    }
   return { nodes, groups, steps, width, height };
 }
 
@@ -523,12 +721,26 @@ export interface AgreementBox {
   width: number;
   height: number;
 }
+/** 描画と経路・注記の障害物で、同じ仮印の領域を使う。 */
+export function agreementNodeBadge(node: AgreementNode): AgreementBox {
+  return {
+    x:
+      node.badgeSide === 'left'
+        ? node.x - 42
+        : node.x + node.width + (node.badgeSide === 'right' ? 14 : -30),
+    y: node.badgeSide === 'top' ? node.y - 24 : node.y + (node.height - 22) / 2,
+    width: 30,
+    height: 22,
+  };
+}
 export interface AgreementLine {
   d: string;
   points: AgreementPoint[];
   x: number;
   y: number;
   badge: AgreementBox;
+  leader?: AgreementPoint[];
+  statusTop?: boolean;
   endX: number;
   endY: number;
   boundary?: boolean;
@@ -544,7 +756,7 @@ export function agreementStepLabel(indexes: number[]): string {
     ? String(first + 1)
     : indexes.every((i, k) => i === first + k)
       ? `${first + 1}–${numbers.at(-1)}`
-      : all.length <= 13
+      : all.length <= agreementNumberLabelLimit
         ? all
         : `${first + 1} ほか${indexes.length - 1}件`;
 }
@@ -562,18 +774,24 @@ export function agreementSegmentIntersects(
     bottom = box.y + box.height + margin;
   let lo = 0,
     hi = 1;
-  for (const [start, delta, min, max] of [
-    [a.x, b.x - a.x, left, right],
-    [a.y, b.y - a.y, top, bottom],
-  ]) {
-    if (delta === 0) {
-      if (start <= min || start >= max) return false;
-    } else {
-      const t1 = (min - start) / delta,
-        t2 = (max - start) / delta;
-      lo = Math.max(lo, Math.min(t1, t2));
-      hi = Math.min(hi, Math.max(t1, t2));
-    }
+  // 経路探索中に大量に呼ぶため、軸ごとの一時配列を作らない。
+  const dx = b.x - a.x,
+    dy = b.y - a.y;
+  if (dx === 0) {
+    if (a.x <= left || a.x >= right) return false;
+  } else {
+    const first = (left - a.x) / dx,
+      last = (right - a.x) / dx;
+    lo = Math.max(lo, Math.min(first, last));
+    hi = Math.min(hi, Math.max(first, last));
+  }
+  if (dy === 0) {
+    if (a.y <= top || a.y >= bottom) return false;
+  } else {
+    const first = (top - a.y) / dy,
+      last = (bottom - a.y) / dy;
+    lo = Math.max(lo, Math.min(first, last));
+    hi = Math.min(hi, Math.max(first, last));
   }
   return lo < hi && hi > 0 && lo < 1;
 }
@@ -584,94 +802,31 @@ const boxesIntersect = (a: AgreementBox, b: AgreementBox, margin = 0): boolean =
   a.y + a.height > b.y - margin;
 const pathIntersects = (points: AgreementPoint[], box: AgreementBox, margin = 0): boolean =>
   points.slice(1).some((p, i) => agreementSegmentIntersects(points[i], p, box, margin));
-const routeCache = new WeakMap<AgreementMap, Map<string, AgreementLine> | Error>();
-
-/** 他の部品と既に置いた番号を障害物にする、決定的な直交経路探索。 */
-function detour(
-  start: AgreementPoint,
-  end: AgreementPoint,
-  obstacles: AgreementBox[],
-  map: AgreementMap,
-): AgreementPoint[] | undefined {
-  const xs = [
-    ...new Set([
-      start.x,
-      end.x,
-      8,
-      map.width - 8,
-      ...obstacles.flatMap((b) => [b.x - 8, b.x + b.width + 8]),
-    ]),
-  ]
-    .filter((x) => x >= 4 && x <= map.width - 4)
-    .sort((a, b) => a - b);
-  const ys = [
-    ...new Set([
-      start.y,
-      end.y,
-      8,
-      map.height - 8,
-      ...obstacles.flatMap((b) => [b.y - 8, b.y + b.height + 8]),
-    ]),
-  ]
-    .filter((y) => y >= 4 && y <= map.height - 4)
-    .sort((a, b) => a - b);
-  const key = (x: number, y: number) => y * xs.length + x;
-  const from = key(xs.indexOf(start.x), ys.indexOf(start.y)),
-    to = key(xs.indexOf(end.x), ys.indexOf(end.y));
-  const distances = new Map([[from, 0]]),
-    previous = new Map<number, number>(),
-    pending = new Set([from]);
-  while (pending.size) {
-    let current = -1,
-      best = Infinity;
-    for (const id of pending) {
-      const score =
-        distances.get(id)! +
-        Math.abs(xs[id % xs.length] - end.x) +
-        Math.abs(ys[Math.floor(id / xs.length)] - end.y);
-      if (score < best) {
-        best = score;
-        current = id;
-      }
-    }
-    if (current === to) {
-      const points: AgreementPoint[] = [];
-      for (let id: number | undefined = to; id !== undefined; id = previous.get(id))
-        points.unshift({ x: xs[id % xs.length], y: ys[Math.floor(id / xs.length)] });
-      return points.filter(
-        (p, i) =>
-          !i ||
-          i === points.length - 1 ||
-          !(
-            (points[i - 1].x === p.x && p.x === points[i + 1].x) ||
-            (points[i - 1].y === p.y && p.y === points[i + 1].y)
-          ),
-      );
-    }
-    pending.delete(current);
-    const x = current % xs.length,
-      y = Math.floor(current / xs.length),
-      a = { x: xs[x], y: ys[y] };
-    for (const [nx, ny] of [
-      [x - 1, y],
-      [x + 1, y],
-      [x, y - 1],
-      [x, y + 1],
-    ]) {
-      if (nx < 0 || ny < 0 || nx >= xs.length || ny >= ys.length) continue;
-      const b = { x: xs[nx], y: ys[ny] };
-      if (obstacles.some((box) => agreementSegmentIntersects(a, b, box, 3))) continue;
-      const id = key(nx, ny),
-        distance = distances.get(current)! + Math.abs(b.x - a.x) + Math.abs(b.y - a.y) + 0.1;
-      if (distance < (distances.get(id) ?? Infinity)) {
-        distances.set(id, distance);
-        previous.set(id, current);
-        pending.add(id);
-      }
-    }
-  }
-  return undefined;
+type AgreementSegment = readonly [AgreementPoint, AgreementPoint];
+const segmentsOf = (points: AgreementPoint[]): AgreementSegment[] =>
+  points.slice(1).map((p, i) => [points[i], p]);
+/** 一点の交差・接触を許し、同一直線上の正の長さの共有だけを除く。 */
+function segmentsOverlap([a, b]: AgreementSegment, [c, d]: AgreementSegment): boolean {
+  const dx = b.x - a.x,
+    dy = b.y - a.y,
+    length = Math.hypot(dx, dy);
+  if (length < 1e-7) return false;
+  const cross = (p: AgreementPoint) => Math.abs(dx * (p.y - a.y) - dy * (p.x - a.x)) / length;
+  if (cross(c) > 1e-7 || cross(d) > 1e-7) return false;
+  const project = (p: AgreementPoint) => ((p.x - a.x) * dx + (p.y - a.y) * dy) / length;
+  return (
+    Math.min(length, Math.max(project(c), project(d))) -
+      Math.max(0, Math.min(project(c), project(d))) >
+    1e-7
+  );
 }
+const hasSharedSegment = (points: AgreementPoint[], previous: AgreementSegment[]): boolean => {
+  const segments = segmentsOf(points);
+  return segments.some((segment, i) =>
+    [...previous, ...segments.slice(0, i)].some((other) => segmentsOverlap(segment, other)),
+  );
+};
+const routeCache = new WeakMap<AgreementMap, Map<string, AgreementLine> | Error>();
 
 interface StepBundle {
   step: AgreementStep;
@@ -679,12 +834,8 @@ interface StepBundle {
 }
 const stepIndexes = new WeakMap<
   AgreementMap,
-  {
-    bundles: Map<string, StepBundle>;
-    outgoing: Map<string, AgreementStep[]>;
-  }
+  { bundles: Map<string, StepBundle>; outgoing: Map<string, AgreementStep[]> }
 >();
-/** 共有線の初出と端点を一度だけ数え、繰り返しが多くても接続点の計算で全走査しない。 */
 function indexedSteps(map: AgreementMap) {
   let index = stepIndexes.get(map);
   if (index) return index;
@@ -741,13 +892,130 @@ function endpointPort(map: AgreementMap, step: AgreementStep, node: AgreementNod
         )!;
       return other(a).y + other(a).height / 2 - other(b).y - other(b).height / 2;
     });
+  const badge = agreementNodeBadge(node);
+  const badgeOnSide =
+    tentative(node.component.facts) && node.badgeSide === (side < 0 ? 'left' : 'right');
+  const limit = node.height / 2 - 7;
+  const center = node.y + node.height / 2;
+  const intervals = badgeOnSide
+    ? [
+        [-limit, badge.y - center - 3],
+        [badge.y + badge.height - center + 3, limit],
+      ]
+    : [[-node.height * 0.35, node.height * 0.35]];
+  const span = intervals.reduce((sum, [lo, hi]) => sum + hi - lo, 0);
   const ports = new Map(
-    contacts.map((contact, i) => [
-      contact,
-      contacts.length > 1 ? ((i + 0.5) / contacts.length - 0.5) * node.height * 0.7 : 0,
-    ]),
+    contacts.map((contact, i) => {
+      let distance = ((i + 0.5) / contacts.length) * span;
+      for (const [lo, hi] of intervals) {
+        if (distance <= hi - lo) return [contact, lo + distance] as const;
+        distance -= hi - lo;
+      }
+      return [contact, intervals.at(-1)![1]] as const;
+    }),
   );
   cache.set(key, ports);
+  return ports.get(step) ?? 0;
+}
+const compactPorts = new WeakMap<AgreementMap, Map<string, number>>();
+function compactLeftPort(
+  map: AgreementMap,
+  step: AgreementStep,
+  node: AgreementNode,
+  role: 'source' | 'target',
+): number {
+  let ports = compactPorts.get(map);
+  const key = (s: AgreementStep, r: string) =>
+    JSON.stringify([node.component.id, agreementLineKey(s), r]);
+  if (!ports) compactPorts.set(map, (ports = new Map()));
+  if (!ports.has(key(step, role))) {
+    const contacts = [...indexedSteps(map).bundles.values()].flatMap(({ step: s }) => {
+      if (s.intent === 'block') return [];
+      const a = map.nodes.find((n) => n.component.id === s.source)!,
+        b = map.nodes.find((n) => n.component.id === s.target)!;
+      if (b.y > a.y) return [];
+      return [
+        ...(a === node ? [{ s, role: 'source' }] : []),
+        ...(b === node ? [{ s, role: 'target' }] : []),
+      ];
+    });
+    contacts.forEach((c, i) =>
+      ports!.set(key(c.s, c.role), ((i + 0.5) / contacts.length - 0.5) * node.height * 0.7),
+    );
+  }
+  return ports.get(key(step, role)) ?? 0;
+}
+/** 上下辺も送り手・受け手・自己ループを合わせて接続点を分ける。 */
+function verticalPort(
+  map: AgreementMap,
+  step: AgreementStep,
+  node: AgreementNode,
+  edge: 'top' | 'bottom',
+): number {
+  let cache = endpointPorts.get(map);
+  if (!cache) endpointPorts.set(map, (cache = new Map()));
+  const key = JSON.stringify([node.component.id, edge]);
+  let ports = cache.get(key);
+  if (!ports) {
+    const contacts = [...indexedSteps(map).bundles.values()].flatMap(({ step: s }) => {
+      const a = map.nodes.find((n) => n.component.id === s.source)!,
+        b = map.nodes.find((n) => n.component.id === s.target)!;
+      let source: 'top' | 'bottom' | undefined, target: 'top' | 'bottom' | undefined;
+      if (s.intent === 'block') {
+        const kind =
+          s.perspective === 'network'
+            ? 'zone'
+            : s.perspective === 'security'
+              ? 'trustLevel'
+              : undefined;
+        const from = map.groups.find((g) => g.id === a.group),
+          to = map.groups.find((g) => g.id === b.group);
+        source =
+          map.width < 700 &&
+          b.y < a.y &&
+          kind &&
+          from &&
+          to &&
+          !from.undecided &&
+          !to.undecided &&
+          a.component.facts.find((f) => f.key === kind)?.value !==
+            b.component.facts.find((f) => f.key === kind)?.value
+            ? 'top'
+            : 'bottom';
+      } else if (map.width < 700) {
+        if (b.y > a.y) {
+          source = 'bottom';
+          target = 'top';
+        }
+      } else if (a === b) target = 'bottom';
+      else if (b.x === a.x && b.y > a.y) {
+        source = 'bottom';
+        target = 'top';
+      } else if (b.x <= a.x && !(b.x < a.x && ['network', 'security'].includes(s.perspective))) {
+        source = 'bottom';
+        target = 'bottom';
+      }
+      return (a === node && source === edge) || (b === node && target === edge) ? [s] : [];
+    });
+    const maximum =
+      edge === 'top' && node.badgeSide === 'top' && tentative(node.component.facts)
+        ? Math.min(node.width * 0.35, node.width / 2 - 34)
+        : node.width * 0.35;
+    const minimum = -node.width * 0.35;
+    const normal = contacts.filter((s) => s.source !== s.target || s.intent === 'block');
+    ports = new Map(
+      normal.map((s, i) => [
+        s,
+        normal.length === 1
+          ? Math.min(0, maximum)
+          : minimum + ((i + 0.5) / normal.length) * (maximum - minimum),
+      ]),
+    );
+    // 自己ループは次の部品の中央へ続く縦線と一続きに見せない。
+    for (const s of contacts)
+      if (s.source === s.target && s.intent !== 'block') ports.set(s, node.width / 2 - 14);
+    cache.set(key, ports);
+  }
   return ports.get(step) ?? 0;
 }
 function sourcePort(map: AgreementMap, step: AgreementStep, node: AgreementNode): number {
@@ -766,20 +1034,39 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
   const result = new Map<string, AgreementLine>();
   const labels: AgreementBox[] = [];
   const compact = map.width < 700;
-  const nodeBadges = map.nodes
-    .filter((n) => tentative(n.component.facts))
-    .map((n) => ({
-      x: n.badgeSide === 'left' ? n.x - 32 : n.x + n.width + (n.badgeSide === 'right' ? 4 : -30),
-      y: n.y - 24,
-      width: 30,
-      height: 22,
-    }));
+  const leaderBox = (points: AgreementPoint[]): AgreementBox => ({
+    x: Math.min(...points.map((p) => p.x)) - 1,
+    y: Math.min(...points.map((p) => p.y)) - 1,
+    width: Math.abs(points[1].x - points[0].x) + 2,
+    height: Math.abs(points[1].y - points[0].y) + 2,
+  });
+  const nodeBadges = map.nodes.filter((n) => tentative(n.component.facts)).map(agreementNodeBadge);
   const headings = map.groups.map((g) => ({
-    x: g.x + 8,
+    x: g.x + (g.headingInset ?? 10) - 2,
     y: g.y + 6,
-    width: g.width - 16,
+    width: g.width - 2 * ((g.headingInset ?? 10) - 2),
     height: agreementHeading(g).lines.length * 19,
   }));
+  // 後で描く戻り線の矢印も、先に置く札で覆わない。
+  const arrowBoxes = [...indexedSteps(map).bundles.values()].flatMap(({ step }) => {
+    if (step.intent === 'block') return [];
+    const a = map.nodes.find((n) => n.component.id === step.source)!,
+      b = map.nodes.find((n) => n.component.id === step.target)!;
+    let point: AgreementPoint;
+    if (compact)
+      point =
+        b.y > a.y
+          ? { x: b.x + b.width / 2 + verticalPort(map, step, b, 'top'), y: b.y }
+          : { x: b.x, y: b.y + b.height / 2 + compactLeftPort(map, step, b, 'target') };
+    else if (b.x === a.x && b.y > a.y)
+      point = { x: b.x + b.width / 2 + verticalPort(map, step, b, 'top'), y: b.y };
+    else if (b.x < a.x && ['network', 'security'].includes(step.perspective))
+      point = { x: b.x + b.width, y: b.y + b.height / 2 + endpointPort(map, step, b) };
+    else if (b.x <= a.x)
+      point = { x: b.x + b.width / 2 + verticalPort(map, step, b, 'bottom'), y: b.y + b.height };
+    else point = { x: b.x, y: b.y + b.height / 2 + endpointPort(map, step, b) };
+    return [{ x: point.x - 10, y: point.y - 10, width: 20, height: 20 }];
+  });
 
   // 分岐の後続線も番号の候補から避け、先に置いた番号のために直接線が折れないようにする。
   const directLines = compact
@@ -808,8 +1095,8 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
     const a = map.nodes.find((n) => n.component.id === step.source)!,
       b = map.nodes.find((n) => n.component.id === step.target)!;
     const provisional = indexes.some((i) => tentative(map.steps[i].facts));
-    const badgeWidth = Math.max(22, agreementStepLabel(indexes).length * 8 + 10);
-    const badgeHeight = provisional ? 44 : 26;
+    const badgeWidth = agreementReachableBadgeWidth(map.steps, indexes);
+    const badgeHeight = provisional ? 56 : 26;
     const group = map.groups.find((g) => g.id === a.group),
       targetGroup = map.groups.find((g) => g.id === b.group);
     const kind =
@@ -830,21 +1117,57 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
     const forward = compact ? b.y > a.y : b.x > a.x;
     const port = sourcePort(map, step, a);
     let start: AgreementPoint = compact
-      ? { x: a.x + a.width / 2 + port, y: a.y + a.height }
+      ? { x: a.x + a.width / 2 + verticalPort(map, step, a, 'bottom'), y: a.y + a.height }
       : { x: a.x + a.width, y: a.y + a.height / 2 + port };
     let end: AgreementPoint = compact
-      ? { x: b.x + b.width / 2, y: b.y }
+      ? { x: b.x + b.width / 2 + verticalPort(map, step, b, 'top'), y: b.y }
       : { x: b.x, y: b.y + b.height / 2 + endpointPort(map, step, b) };
     let boundarySide: AgreementLine['boundarySide'];
     const candidates: AgreementPoint[][] = [];
     if (step.intent === 'block') {
       const upward = compact && boundary && b.y < a.y;
+      const peers = boundary
+        ? bundles.filter(({ step: s }) => {
+            if (s.intent !== 'block') return false;
+            const from = map.nodes.find((n) => n.component.id === s.source)!,
+              to = map.nodes.find((n) => n.component.id === s.target)!;
+            const target = map.groups.find((g) => g.id === to.group);
+            return (
+              from.group === a.group &&
+              to.group !== from.group &&
+              target &&
+              !target.undecided &&
+              from.component.facts.find((f) => f.key === kind)?.value !==
+                to.component.facts.find((f) => f.key === kind)?.value &&
+              Math.sign(compact ? to.y - from.y : to.x - from.x) ===
+                Math.sign(compact ? b.y - a.y : b.x - a.x)
+            );
+          })
+        : [];
+      const slot = peers.findIndex(({ step: s }) => agreementLineKey(s) === key),
+        slots = peers.length;
+      const sideCount = Math.ceil((slots - (slot % 2)) / 2);
+      const sideDistance =
+        2 + ((Math.floor(slot / 2) + 0.5) / sideCount) * ((group?.headingInset ?? 10) - 10);
+      const stopX =
+        boundary && slots > 1
+          ? upward
+            ? slot % 2
+              ? group!.x + group!.width - sideDistance
+              : group!.x + sideDistance
+            : group!.x + 24 + ((slot + 0.5) / slots) * (group!.width - 48)
+          : undefined;
       const lane = boundary
         ? upward
           ? group!.y + Math.max(28, agreementHeading(group!).lines.length * 19 + 9)
-          : group!.y + group!.height - 28
+          : !compact && slots > 1
+            ? group!.y + 76 + ((slot + 0.5) / slots) * Math.max(0, group!.height - 100)
+            : group!.y + group!.height - 28
         : a.y + a.height + 40 + index * 3;
-      start = { x: a.x + a.width / 2, y: upward ? a.y : a.y + a.height };
+      start = {
+        x: a.x + a.width / 2 + verticalPort(map, step, a, upward ? 'top' : 'bottom'),
+        y: upward ? a.y : a.y + a.height,
+      };
       boundarySide = boundary
         ? compact
           ? upward
@@ -858,7 +1181,7 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
       end = boundary
         ? compact
           ? {
-              x: upward ? group!.x + 4 : group!.x + group!.width - 24,
+              x: stopX ?? (upward ? group!.x + 4 : group!.x + group!.width - 24),
               y: upward ? group!.y : group!.y + group!.height,
             }
           : {
@@ -873,16 +1196,16 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
             { x: a.x + a.width + 80, y: a.y + a.height / 2 + port },
           ],
           [
-            { x: a.x + a.width / 2, y: a.y + a.height },
-            { x: a.x + a.width / 2, y: a.y + a.height + 60 },
+            { x: a.x + a.width / 2 + verticalPort(map, step, a, 'bottom'), y: a.y + a.height },
+            { x: a.x + a.width / 2 + verticalPort(map, step, a, 'bottom'), y: a.y + a.height + 60 },
           ],
           [
-            { x: a.x, y: a.y + a.height / 2 },
-            { x: a.x - 80, y: a.y + a.height / 2 },
+            { x: a.x, y: a.y + a.height / 2 + port },
+            { x: a.x - 80, y: a.y + a.height / 2 + port },
           ],
           [
-            { x: a.x + a.width / 2, y: a.y },
-            { x: a.x + a.width / 2, y: a.y - 60 },
+            { x: a.x + a.width / 2 + port, y: a.y },
+            { x: a.x + a.width / 2 + port, y: a.y - 60 },
           ],
         ].flatMap(([from, to]) =>
           [0.6, 1, 1.5, 2].map((distance) => [
@@ -912,8 +1235,8 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
         candidates.push([start, end]);
       } else candidates.push([start, { x: start.x, y: lane }, { x: end.x, y: lane }, end]);
     } else if (!compact && a !== b && b.x === a.x && b.y > a.y) {
-      start = { x: a.x + a.width / 2 + port, y: a.y + a.height };
-      end = { x: b.x + b.width / 2, y: b.y };
+      start = { x: a.x + a.width / 2 + verticalPort(map, step, a, 'bottom'), y: a.y + a.height };
+      end = { x: b.x + b.width / 2 + verticalPort(map, step, b, 'top'), y: b.y };
       candidates.push([start, end]);
     } else if (
       !compact &&
@@ -927,18 +1250,17 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
     } else if (a === b || !forward) {
       const lane = compact ? 30 + (order % 4) * 10 : map.height - 24 - order * 5;
       if (compact) {
-        start = { x: a.x, y: a.y + a.height / 2 + port };
-        end = { x: b.x, y: b.y + b.height / 2 };
-        if (a === b) {
-          start.y = a.y + a.height / 4;
-          end.y = a.y + (a.height * 3) / 4;
-        }
+        start = { x: a.x, y: a.y + a.height / 2 + compactLeftPort(map, step, a, 'source') };
+        end = { x: b.x, y: b.y + b.height / 2 + compactLeftPort(map, step, b, 'target') };
         candidates.push([start, { x: lane, y: start.y }, { x: lane, y: end.y }, end]);
       } else {
-        start = { x: a.x + a.width / 2, y: a.y + a.height };
-        end = { x: b.x + b.width / 2, y: b.y + b.height };
+        start = { x: a.x + a.width / 2 + verticalPort(map, step, a, 'bottom'), y: a.y + a.height };
+        end = { x: b.x + b.width / 2 + verticalPort(map, step, b, 'bottom'), y: b.y + b.height };
         if (a === b) {
-          start = { x: a.x + a.width, y: a.y + a.height / 2 };
+          start = {
+            x: a.x + a.width,
+            y: a.y + a.height / 2 + port,
+          };
           const bottom = a.y + a.height + 24;
           candidates.push([
             start,
@@ -966,14 +1288,22 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
       ...nodeBadges,
       ...headings,
       ...labels,
+      ...[...result.values()].flatMap((line) => (line.leader ? [leaderBox(line.leader)] : [])),
       ...boundaryObstacles,
     ];
-    const routed = detour(start, end, obstacles, map);
-    if (routed) candidates.push(routed);
+    const occupied = [...result.values()].flatMap((line) => segmentsOf(line.points));
     let selected:
-      | { points: AgreementPoint[]; badge: AgreementBox; x: number; y: number }
+      | {
+          points: AgreementPoint[];
+          badge: AgreementBox;
+          x: number;
+          y: number;
+          leader?: AgreementPoint[];
+          statusTop?: boolean;
+        }
       | undefined;
     for (const points of candidates) {
+      if (hasSharedSegment(points, occupied)) continue;
       if (
         points.some(
           (point) =>
@@ -994,56 +1324,110 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
                 x: from.x + (p.x - from.x) * t,
                 y: from.y + (p.y - from.y) * t,
                 score: Math.abs(t - 0.5) + i * 0.01,
+                segment: i,
               };
             })
             .flatMap((p) => [
-              p,
-              ...[
-                [28, 0],
-                [-28, 0],
-                [44, 0],
-                [-44, 0],
-                [0, 28],
-                [0, -28],
-              ].map(([dx, dy]) => ({
+              { ...p, anchor: p },
+              ...[28, -28, 44, -44].map((offset) => ({
                 ...p,
-                x: p.x + dx,
-                y: p.y + dy,
-                score: p.score + 1 + (Math.abs(dx) + Math.abs(dy)) / 100,
+                anchor: p,
+                x: p.x + ((p.y - from.y) / (Math.hypot(p.x - from.x, p.y - from.y) || 1)) * offset,
+                y: p.y - ((p.x - from.x) / (Math.hypot(p.x - from.x, p.y - from.y) || 1)) * offset,
+                score: p.score + 1 + Math.abs(offset) / 100,
               })),
             ]);
         })
         .sort((a, b) => a.score - b.score);
-      const position = positions.find((p) => {
-        const box = {
-          x: p.x - badgeWidth / 2 - 2,
-          y: p.y - 13,
-          width: badgeWidth + 4,
-          height: badgeHeight,
-        };
-        return (
-          box.x >= 4 &&
-          box.y >= 4 &&
-          box.x + box.width <= map.width - 4 &&
-          box.y + box.height <= map.height - 4 &&
-          !map.nodes.some((n) => boxesIntersect(box, n, 5)) &&
-          ![...nodeBadges, ...headings].some((n) => boxesIntersect(box, n, 4)) &&
-          !directLines.some((line) => line.key !== key && pathIntersects(line.points, box, 4)) &&
-          !labels.some((other) => boxesIntersect(box, other, 5)) &&
-          ![...result.values()].some(
-            (line) =>
-              pathIntersects(line.points, box, 4) ||
-              boxesIntersect(box, { x: line.endX - 8, y: line.endY - 8, width: 16, height: 16 }, 3),
-          ) &&
-          !boxesIntersect(box, { x: end.x - 9, y: end.y - 9, width: 18, height: 18 }, 3)
-        );
-      });
+      const position = positions
+        .flatMap((p) =>
+          provisional
+            ? [
+                { ...p, statusTop: false },
+                { ...p, statusTop: true },
+              ]
+            : [{ ...p, statusTop: false }],
+        )
+        .find((p) => {
+          const displaced = p.x !== p.anchor.x || p.y !== p.anchor.y;
+          const connector = leaderBox([p.anchor, p]);
+          const statusBox = {
+            x: p.x - 15,
+            y: p.y + (p.statusTop ? -43 : 15),
+            width: 30,
+            height: 28,
+          };
+          const box = {
+            x: p.x - badgeWidth / 2 - 2,
+            y: p.y - (p.statusTop ? 43 : 13),
+            width: badgeWidth + 4,
+            height: badgeHeight,
+          };
+          return (
+            box.x >= 4 &&
+            box.y >= 4 &&
+            box.x + box.width <= map.width - 4 &&
+            box.y + box.height <= map.height - 4 &&
+            (!provisional ||
+              (!pathIntersects(points, statusBox, 2) &&
+                !pathIntersects([p.anchor, p], statusBox, 2))) &&
+            !obstacles.some((n) => pathIntersects([p.anchor, p], n, 2)) &&
+            !map.nodes.some((n) => pathIntersects([p.anchor, p], n, 2)) &&
+            (!displaced ||
+              (!points
+                .slice(1)
+                .some(
+                  (point, j) =>
+                    j !== p.segment && agreementSegmentIntersects(points[j], point, connector, 1),
+                ) &&
+                !pathIntersects(
+                  [p.anchor, p],
+                  { x: end.x - 10, y: end.y - 10, width: 20, height: 20 },
+                  2,
+                ) &&
+                !arrowBoxes.some((box) => pathIntersects([p.anchor, p], box, 2)) &&
+                !directLines.some(
+                  (line) => line.key !== key && pathIntersects(line.points, connector, 1),
+                ) &&
+                ![...result.values()].some(
+                  (line) =>
+                    pathIntersects(line.points, connector, 1) ||
+                    (line.leader && pathIntersects(line.leader, connector, 1)) ||
+                    pathIntersects(
+                      [p.anchor, p],
+                      { x: line.endX - 10, y: line.endY - 10, width: 20, height: 20 },
+                      2,
+                    ),
+                ))) &&
+            !arrowBoxes.some((n) => boxesIntersect(box, n, 1)) &&
+            !map.nodes.some((n) => boxesIntersect(box, n, 5)) &&
+            ![...nodeBadges, ...headings].some((n) => boxesIntersect(box, n, 4)) &&
+            !directLines.some((line) => line.key !== key && pathIntersects(line.points, box, 4)) &&
+            !labels.some((other) => boxesIntersect(box, other, 5)) &&
+            ![...result.values()].some(
+              (line) =>
+                pathIntersects(line.points, box, 4) ||
+                (line.leader && pathIntersects(line.leader, box, 4)) ||
+                boxesIntersect(
+                  box,
+                  { x: line.endX - 8, y: line.endY - 8, width: 16, height: 16 },
+                  3,
+                ),
+            ) &&
+            !boxesIntersect(box, { x: end.x - 9, y: end.y - 9, width: 18, height: 18 }, 3)
+          );
+        });
       if (position) {
         selected = {
           points,
+          statusTop: position.statusTop,
+          leader:
+            position.x !== position.anchor.x || position.y !== position.anchor.y
+              ? [position.anchor, { x: position.x, y: position.y }]
+              : undefined,
           badge: {
             x: position.x - badgeWidth / 2 - 2,
-            y: position.y - 13,
+            y: position.y - (position.statusTop ? 43 : 13),
             width: badgeWidth + 4,
             height: badgeHeight,
           },
@@ -1053,44 +1437,14 @@ function routesFor(map: AgreementMap): Map<string, AgreementLine> {
         break;
       }
     }
-    if (!selected && !boundary) {
-      // 短い接続や密な図では、番号を置ける通路を経由して線を引く。
-      const positions: AgreementPoint[] = [];
-      for (let y = 24; y < map.height - 32; y += 24)
-        for (let x = 24; x < map.width - 24; x += 28) positions.push({ x, y });
-      positions.sort(
-        (p, q) =>
-          Math.hypot(p.x - start.x, p.y - start.y) - Math.hypot(q.x - start.x, q.y - start.y),
-      );
-      for (const p of positions) {
-        const badge = {
-          x: p.x - badgeWidth / 2 - 2,
-          y: p.y - 13,
-          width: badgeWidth + 4,
-          height: badgeHeight,
-        };
-        if (
-          map.nodes.some((n) => boxesIntersect(badge, n, 5)) ||
-          [...nodeBadges, ...headings].some((n) => boxesIntersect(badge, n, 4)) ||
-          directLines.some((line) => line.key !== key && pathIntersects(line.points, badge, 4)) ||
-          labels.some((n) => boxesIntersect(badge, n, 5)) ||
-          [...result.values()].some((line) => pathIntersects(line.points, badge, 4)) ||
-          boxesIntersect(badge, { x: end.x - 9, y: end.y - 9, width: 18, height: 18 }, 3)
-        )
-          continue;
-        const first = detour(start, p, obstacles, map),
-          last = detour(p, end, obstacles, map);
-        if (!first || !last) continue;
-        selected = { points: [...first, ...last.slice(1)], badge, x: p.x, y: p.y };
-        break;
-      }
-    }
     if (!selected) throw new Error(`ステップ ${index + 1} の番号と線を重ねずに配置できません。`);
-    const { points, badge, x, y } = selected;
+    const { points, badge, x, y, leader, statusTop } = selected;
     labels.push(badge);
     result.set(key, {
       d: points.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' '),
       points,
+      leader,
+      statusTop,
       badge,
       x,
       y,
@@ -1107,6 +1461,7 @@ export function routeAgreement(
   step: AgreementStep,
   _index: number,
 ): AgreementLine {
+  if (map.corridors) return map.corridors.get(agreementLineKey(step))!;
   let routes = routeCache.get(map);
   if (!routes) {
     try {
@@ -1118,4 +1473,169 @@ export function routeAgreement(
   }
   if (routes instanceof Error) throw routes;
   return routes.get(agreementLineKey(step))!;
+}
+
+/** 固定経路の空きを検査する。端点に接続する区間と、自分の線上の札は除く。 */
+export function agreementSpacingViolations(map: AgreementMap): string[] {
+  const steps = [...new Map(map.steps.map((s) => [agreementLineKey(s), s])).values()];
+  const lines = steps.map((s) => routeAgreement(map, s, 0));
+  const errors: string[] = [];
+  const leaves = (node: AgreementBox, p: AgreementPoint, q: AgreementPoint) =>
+    (Math.abs(p.x - node.x) < 1e-6 && q.x < p.x && p.y >= node.y && p.y <= node.y + node.height) ||
+    (Math.abs(p.x - node.x - node.width) < 1e-6 &&
+      q.x > p.x &&
+      p.y >= node.y &&
+      p.y <= node.y + node.height) ||
+    (Math.abs(p.y - node.y) < 1e-6 && q.y < p.y && p.x >= node.x && p.x <= node.x + node.width) ||
+    (Math.abs(p.y - node.y - node.height) < 1e-6 &&
+      q.y > p.y &&
+      p.x >= node.x &&
+      p.x <= node.x + node.width);
+  const nodeBadges = map.nodes.filter((n) => tentative(n.component.facts)).map(agreementNodeBadge);
+  const headings = map.groups.map((g) => ({
+    x: g.x + (g.headingInset ?? 10) - 2,
+    y: g.y + 6,
+    width: (g.headingWidth ?? g.width) - 2 * ((g.headingInset ?? 10) - 2),
+    height: agreementHeading(g).lines.length * 19,
+  }));
+  for (const [i, line] of lines.entries()) {
+    const start = line.points[0],
+      end = line.points.at(-1)!;
+    const after = line.points.find((p) => Math.hypot(p.x - start.x, p.y - start.y) > 1e-6),
+      before = [...line.points].reverse().find((p) => Math.hypot(p.x - end.x, p.y - end.y) > 1e-6);
+    const source = map.nodes.find((n) => n.component.id === steps[i].source)!,
+      target = map.nodes.find((n) => n.component.id === steps[i].target)!;
+    if (!after || !leaves(source, start, after)) errors.push('送り手の外側への接続');
+    if (steps[i].intent !== 'block' && (!before || !leaves(target, end, before)))
+      errors.push('受け手の外側からの接続');
+    if (
+      line.points.some(
+        (p) =>
+          !Number.isFinite(p.x) ||
+          !Number.isFinite(p.y) ||
+          p.x < 4 ||
+          p.y < 4 ||
+          p.x > map.width - 4 ||
+          p.y > map.height - 4,
+      )
+    )
+      errors.push('線が図の外');
+    if (line.leader?.some((p) => p.x < 4 || p.y < 4 || p.x > map.width - 4 || p.y > map.height - 4))
+      errors.push('引き出し線が図の外');
+    const b = line.badge;
+    if (b.x < 4 || b.y < 4 || b.x + b.width > map.width - 4 || b.y + b.height > map.height - 4)
+      errors.push('札が図の外');
+    for (const mark of nodeBadges)
+      if (boxesIntersect(b, mark, agreementClearance)) errors.push('番号札と部品の仮印の間隔');
+  }
+
+  const stops = lines.flatMap((line, i) =>
+    steps[i].intent === 'block'
+      ? [{ x: line.endX - 9, y: line.endY - 9, width: 18, height: 18 }]
+      : [],
+  );
+  for (const [i, stop] of stops.entries()) {
+    for (const other of stops.slice(i + 1))
+      if (boxesIntersect(stop, other, agreementClearance)) errors.push('停止印どうしの間隔');
+    for (const line of lines)
+      if (boxesIntersect(stop, line.badge, agreementClearance)) errors.push('停止印と番号札の間隔');
+    for (const node of map.nodes)
+      if (boxesIntersect(stop, node, agreementClearance)) errors.push('停止印と部品の間隔');
+  }
+
+  const segments = lines.flatMap((line, owner) => [
+    ...line.points.slice(1).map((b, i) => ({ a: line.points[i], b, owner, i })),
+    ...(line.leader ? [{ a: line.leader[0], b: line.leader[1], owner, i: -1 }] : []),
+  ]);
+  const tentativeKeys = new Set(map.steps.filter((s) => tentative(s.facts)).map(agreementLineKey));
+  for (const [owner, line] of lines.entries()) {
+    if (line.leader) {
+      const [a, b] = line.leader;
+      const box = {
+        x: Math.min(a.x, b.x) - 0.01,
+        y: Math.min(a.y, b.y) - 0.01,
+        width: Math.abs(a.x - b.x) + 0.02,
+        height: Math.abs(a.y - b.y) + 0.02,
+      };
+      for (const other of lines)
+        if (
+          other !== line &&
+          other.points
+            .slice(1)
+            .some((p, i) => agreementSegmentIntersects(other.points[i], p, box, 0))
+        )
+          errors.push('引き出し線と別の線の交差');
+    }
+    if (tentativeKeys.has(agreementLineKey(steps[owner]))) {
+      const box = {
+        x: line.x - 15,
+        y: line.y + (line.statusTop ? -43 : 15),
+        width: 30,
+        height: 28,
+      };
+      if (
+        line.points.slice(1).some((p, i) => agreementSegmentIntersects(line.points[i], p, box, 4))
+      )
+        errors.push('仮の文字と自分の線の交差');
+    }
+  }
+  for (const [i, s] of segments.entries()) {
+    const dx = s.b.x - s.a.x,
+      dy = s.b.y - s.a.y,
+      length = Math.hypot(dx, dy);
+    if (!length) continue;
+    for (const t of segments.slice(i + 1)) {
+      const tx = t.b.x - t.a.x,
+        ty = t.b.y - t.a.y;
+      if (Math.abs(dx * ty - dy * tx) > 1e-6) continue;
+      const project = (p: AgreementPoint) => ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / length;
+      const overlap =
+        Math.min(length, Math.max(project(t.a), project(t.b))) -
+        Math.max(0, Math.min(project(t.a), project(t.b)));
+      const distance = Math.abs(dx * (t.a.y - s.a.y) - dy * (t.a.x - s.a.x)) / length;
+      if (overlap > 1e-6 && distance < agreementLanePitch - 1e-6) errors.push('平行線の間隔');
+    }
+    for (const node of map.nodes) {
+      if (
+        (s.i === 0 && steps[s.owner].source === node.component.id) ||
+        (s.i === lines[s.owner].points.length - 2 &&
+          steps[s.owner].intent !== 'block' &&
+          steps[s.owner].target === node.component.id)
+      )
+        continue;
+      if (agreementSegmentIntersects(s.a, s.b, node, agreementClearance + 4))
+        errors.push('線と部品の間隔');
+    }
+    for (const node of map.nodes.filter((n) => tentative(n.component.facts))) {
+      if (agreementSegmentIntersects(s.a, s.b, agreementNodeBadge(node), agreementClearance + 4))
+        errors.push('線と仮印の間隔');
+    }
+
+    for (const heading of headings)
+      if (agreementSegmentIntersects(s.a, s.b, heading, agreementClearance + 4))
+        errors.push('線と見出しの間隔');
+    for (const [j, line] of lines.entries())
+      if (
+        j !== s.owner &&
+        steps[j].intent === 'block' &&
+        agreementSegmentIntersects(
+          s.a,
+          s.b,
+          { x: line.endX - 9, y: line.endY - 9, width: 18, height: 18 },
+          agreementClearance + 4,
+        )
+      )
+        errors.push('線と停止印の間隔');
+    for (const [j, line] of lines.entries())
+      if (j !== s.owner && agreementSegmentIntersects(s.a, s.b, line.badge, agreementClearance + 4))
+        errors.push('線と札の間隔');
+  }
+  for (const [i, line] of lines.entries()) {
+    for (const other of lines.slice(i + 1))
+      if (boxesIntersect(line.badge, other.badge, agreementClearance))
+        errors.push('札どうしの間隔');
+    for (const node of map.nodes)
+      if (boxesIntersect(line.badge, node, agreementClearance)) errors.push('札と部品の間隔');
+  }
+  return errors;
 }

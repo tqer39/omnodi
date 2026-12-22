@@ -160,9 +160,9 @@ for (const surface of ['本体', '共有 HTML']) {
           .poll(() => page.evaluate(() => innerWidth - document.documentElement.clientWidth))
           .toBe(15);
         const sizes = await page
-          .locator('.node-label')
-          .evaluateAll((nodes) =>
-            nodes.map(
+          .locator('.canvas svg')
+          .evaluate((svg) =>
+            [...svg.querySelectorAll('.node-label')].map(
               (node) =>
                 parseFloat(getComputedStyle(node).fontSize) *
                 Math.abs((node as SVGTextElement).getScreenCTM()!.a),

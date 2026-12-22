@@ -13,17 +13,19 @@ const shots = 'artifacts/agreement/screenshots';
 mkdirSync(shots, { recursive: true });
 const views = ['処理の流れ', 'ネットワーク', '認証', 'セキュリティ'];
 
-for (const color of ['light', 'dark'] as const) {
-  test(`合意用の図：4 観点・詳しさ・全再生状態を確認する（${color}）`, async ({ page }) => {
-    test.setTimeout(60000);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await page.emulateMedia({ colorScheme: color });
-    // 撮影中の別テストの HTML 生成で Vite が再読み込みしないよう、完成した成果物を使う。
-    await page.goto(offline);
-    for (const [viewIndex, view] of views.entries()) {
-      for (const presentation of ['地図のまま', '描き足し']) {
-        await page.getByRole('button', { name: presentation, exact: true }).click();
-        for (const detail of ['やさしく', 'くわしく']) {
+// 全状態の撮影を一つの60秒枠に集めず、同じ状態と検査を組み合わせごとに実行する。
+for (const color of ['light', 'dark'] as const)
+  for (const [viewIndex, view] of views.entries())
+    for (const presentation of ['地図のまま', '描き足し'])
+      for (const detail of ['やさしく', 'くわしく'])
+        test(`合意用の図：${view}・${detail}・${presentation}・全再生状態（${color}）`, async ({
+          page,
+        }) => {
+          test.setTimeout(60000);
+          await page.setViewportSize({ width: 1280, height: 720 });
+          await page.emulateMedia({ colorScheme: color });
+          await page.goto(offline);
+          await page.getByRole('button', { name: presentation, exact: true }).click();
           await page.getByRole('button', { name: view, exact: true }).click();
           await page.getByRole('button', { name: detail, exact: true }).click();
           if (view === '処理の流れ')
@@ -56,14 +58,12 @@ for (const color of ['light', 'dark'] as const) {
             if (step < count) await page.getByRole('button', { name: '次のステップ' }).click();
           }
           await expect(page.getByRole('button', { name: '次のステップ' })).toBeDisabled();
-        }
-      }
-    }
-    await expect(page.locator('.blocked .stop-mark')).toHaveCount(1);
-    await page.getByRole('button', { name: 'セキュリティ', exact: true }).click();
-    await expect(page.locator('.details')).toContainText('許可が必要（仮）');
-  });
-}
+          if (view === 'セキュリティ') {
+            await expect(page.locator('.blocked .stop-mark')).toHaveCount(1);
+            if (detail === 'くわしく')
+              await expect(page.locator('.details')).toContainText('許可が必要（仮）');
+          }
+        });
 
 test('固定、自由操作と復元、描き足し、キーボード、再生の停止', async ({ page }) => {
   await page.clock.install();
@@ -119,7 +119,12 @@ test('375px・ダーク・視差効果を減らす設定でも操作できる', 
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
     await page.getByRole('button', { name: '次のステップ' }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
-    expect(await page.locator('.canvas').evaluate((e) => e.scrollWidth)).toBeLessThanOrEqual(355);
+    expect(await page.locator('.canvas').evaluate((e) => e.clientWidth)).toBeLessThanOrEqual(355);
+    expect(
+      await page
+        .locator('.canvas svg')
+        .evaluate((e) => (e as SVGGraphicsElement).getScreenCTM()!.a),
+    ).toBeGreaterThanOrEqual(1);
     const font = await page
       .locator('.node-label')
       .first()
@@ -239,8 +244,12 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
     for (const metric of metrics) {
       expect(metric.font).toBeGreaterThanOrEqual(14);
       expect(metric.x).toBeGreaterThan(0);
-      expect(metric.right).toBeLessThanOrEqual(1280);
-      expect(metric.bottom).toBeLessThanOrEqual(720);
+      expect(metric.right).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
+      );
+      expect(metric.bottom).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+      );
     }
     await expectAgreementGeometry(page);
     await page.screenshot({ path: `${shots}/twelve-components-${views.indexOf(view)}.png` });
@@ -363,8 +372,12 @@ test('長い名前と区画名を含む 12 部品でも、14px と見出しの�
       )) {
         expect(bounds.x).toBeGreaterThanOrEqual(0);
         expect(bounds.y).toBeGreaterThanOrEqual(0);
-        expect(bounds.right).toBeLessThanOrEqual(1280);
-        expect(bounds.bottom).toBeLessThanOrEqual(720);
+        expect(bounds.right).toBeLessThanOrEqual(
+          await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
+        );
+        expect(bounds.bottom).toBeLessThanOrEqual(
+          await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+        );
       }
       await page.getByRole('button', { name: '次のステップ' }).click();
       await expectAgreementGeometry(page);
@@ -717,8 +730,12 @@ test('12 部品の大きな分岐と区画未定でも名前を 14px 以上で�
     )) {
       expect(rect.x).toBeGreaterThanOrEqual(0);
       expect(rect.y).toBeGreaterThanOrEqual(0);
-      expect(rect.right).toBeLessThanOrEqual(1280);
-      expect(rect.bottom).toBeLessThanOrEqual(720);
+      expect(rect.right).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
+      );
+      expect(rect.bottom).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+      );
     }
     await page.screenshot({ path: `${shots}/fanout-twelve-${i}.png` });
     await page.setViewportSize({ width: 375, height: 812 });
@@ -1015,7 +1032,10 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
         ] as SVGRectElement[];
         const region = regions.find(
           (r) =>
-            heading.x >= r.x.baseVal.value && heading.x < r.x.baseVal.value + r.width.baseVal.value,
+            heading.x >= r.x.baseVal.value &&
+            heading.x < r.x.baseVal.value + r.width.baseVal.value &&
+            heading.y >= r.y.baseVal.value &&
+            heading.y < r.y.baseVal.value + r.height.baseVal.value,
         )!;
         return {
           right: heading.x + heading.width,
@@ -1040,9 +1060,13 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
       }),
     )) {
       expect(bounds.left).toBeGreaterThanOrEqual(0);
-      expect(bounds.right).toBeLessThanOrEqual(1280);
+      expect(bounds.right).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
+      );
       expect(bounds.top).toBeGreaterThanOrEqual(0);
-      expect(bounds.bottom).toBeLessThanOrEqual(720);
+      expect(bounds.bottom).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+      );
     }
     await page.screenshot({
       path: `${shots}/all-long-zones-${detail === 'やさしく' ? 'simple' : 'full'}.png`,
@@ -1180,11 +1204,13 @@ test('375pxの上向きと下向きの停止線は受け手側で止まり、仮
         }));
       if (direction === 'up' || direction === 'same-up' || direction === 'network-up') {
         expect(points.at(-1)!).toBeLessThan(points[1]);
-        expect(points[1]).toBe(sourceRect.y);
+        expect(points[1]).toBeGreaterThanOrEqual(sourceRect.y);
+        expect(points[1]).toBeLessThanOrEqual(sourceRect.y + sourceRect.height);
       }
       if (direction === 'down' || direction === 'same-down') {
         expect(points.at(-1)!).toBeGreaterThan(points[1]);
-        expect(points[1]).toBe(sourceRect.y + sourceRect.height);
+        expect(points[1]).toBeGreaterThanOrEqual(sourceRect.y);
+        expect(points[1]).toBeLessThanOrEqual(sourceRect.y + sourceRect.height);
       }
       await page.screenshot({
         path: `${shots}/mobile-block-${direction}-${step}.png`,
