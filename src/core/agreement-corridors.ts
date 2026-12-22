@@ -103,7 +103,6 @@ function grid(
   width: number,
   expansion = 0,
   regionGap = regionSeparation,
-  sidePorts = false,
 ): AgreementMap {
   const grouped = base.groups.length
     ? base.groups
@@ -211,22 +210,6 @@ function grid(
       const sizes = members.map((n, i) =>
         Math.max(
           48,
-          // 左上の見出しが上の出口をふさぐ場合も、横の接続口を必要数確保する。
-          sidePorts && headingHeight > 0
-            ? 12 +
-                new Set(
-                  base.steps
-                    .filter(
-                      (s) =>
-                        (s.source === n.component.id &&
-                          !members.some((m) => m.component.id === s.target)) ||
-                        (s.target === n.component.id &&
-                          !members.some((m) => m.component.id === s.source)),
-                    )
-                    .map(agreementLineKey),
-                ).size *
-                  24
-            : 0,
           Math.ceil(
             (agreementTextLines(n.component.label, (nodeWidth - 16) / fonts[i]).length *
               (fonts[i] + 5) +
@@ -340,36 +323,27 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
     expansion++
   ) {
     const crowded = bundleCount > 16;
-    // 箱は内容に合う高さを優先し、通れないときだけ横の接続口の分を高くする。
-    for (const sidePorts of [false, true]) {
-      const original = grid(
-        base,
-        crowded ? 960 + expansion * 96 : 960,
-        expansion,
-        regionGap,
-        sidePorts,
+    const original = grid(base, crowded ? 960 + expansion * 96 : 960, expansion, regionGap);
+    const map = {
+      ...original,
+      width: original.width,
+      height: original.height + Math.max(120, base.steps.length * 4) + expansion * 48,
+    };
+    const routes = routeGrid(map, budget);
+    if (routes) {
+      const height = Math.max(
+        312,
+        ...map.nodes.map((n) => n.y + n.height + 24),
+        ...map.groups.map((g) => g.y + g.height + 24),
+        ...[...routes.values()].flatMap((r) => [
+          r.badge.y + r.badge.height + 24,
+          ...r.points.map((p) => p.y + 24),
+          ...(r.leader?.map((p) => p.y + 24) ?? []),
+        ]),
       );
-      const map = {
-        ...original,
-        width: original.width,
-        height: original.height + Math.max(120, base.steps.length * 4) + expansion * 48,
-      };
-      const routes = routeGrid(map, budget);
-      if (routes) {
-        const height = Math.max(
-          312,
-          ...map.nodes.map((n) => n.y + n.height + 24),
-          ...map.groups.map((g) => g.y + g.height + 24),
-          ...[...routes.values()].flatMap((r) => [
-            r.badge.y + r.badge.height + 24,
-            ...r.points.map((p) => p.y + 24),
-            ...(r.leader?.map((p) => p.y + 24) ?? []),
-          ]),
-        );
-        const ready = { ...map, height, corridors: routes };
-        const violations = agreementSpacingViolations(ready);
-        if (!violations.length) return ready;
-      }
+      const ready = { ...map, height, corridors: routes };
+      const violations = agreementSpacingViolations(ready);
+      if (!violations.length) return ready;
     }
   }
   return assignedAgreement(grid(base, 960, 0, regionGap));
@@ -518,10 +492,30 @@ function routeGrid(
     for (const r of leaderBoxes) if (hits(a, b, r, 1)) return false;
     return !existingParallel(a, b);
   };
+  // 区画の上枠から最上段の部品の手前までは、外から来た線が区画名をよけて上の口へ回り込める。
+  // 区画名そのものは fixed の障害物として避ける。
+  const headingBands = map.groups.map((g) => ({
+    x: g.x,
+    y: g.y,
+    width: g.width,
+    height:
+      Math.min(...map.nodes.filter((n) => n.group === g.id).map((n) => n.y)) -
+      agreementLanePitch -
+      g.y,
+  }));
+  const inBand = (a: AgreementPoint, b: AgreementPoint) =>
+    headingBands.some(
+      (r) =>
+        r.height >= 0 &&
+        [a, b].every(
+          (p) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height,
+        ),
+    );
   const extraAllowed = (a: AgreementPoint, b: AgreementPoint, extra: AgreementBox[]): boolean => {
     if (!within(a) || !within(b) || !groupAllowed(a, b)) return false;
     if (
       externalTransit &&
+      !inBand(a, b) &&
       map.groups.some(
         (g) =>
           [sourceGroup, targetGroup].includes(g.id) &&
@@ -623,10 +617,13 @@ function routeGrid(
       const g = map.groups.find((g) => g.id === n.group);
       if (g)
         for (const p of list) {
-          if (p.out.x < p.end.x) p.out.x = Math.min(p.out.x, g.x - 36);
-          if (p.out.x > p.end.x) p.out.x = Math.max(p.out.x, g.x + g.width + 36);
-          if (p.out.y < p.end.y) p.out.y = Math.min(p.out.y, g.y - 36);
-          if (p.out.y > p.end.y) p.out.y = Math.max(p.out.y, g.y + g.height + 36);
+          const out = { ...p.out };
+          if (out.x < p.end.x) out.x = Math.min(out.x, g.x - 36);
+          if (out.x > p.end.x) out.x = Math.max(out.x, g.x + g.width + 36);
+          if (out.y < p.end.y) out.y = Math.min(out.y, g.y - 36);
+          if (out.y > p.end.y) out.y = Math.max(out.y, g.y + g.height + 36);
+          // 左上の区画名を横切る口は延ばさず、区画名の下で曲がって出入りさせる。
+          if (!headings.some((h) => hits(p.end, out, h))) p.out = out;
         }
     }
     return list.filter(

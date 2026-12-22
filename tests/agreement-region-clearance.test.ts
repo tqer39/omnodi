@@ -68,6 +68,23 @@ test('長い区画名の英単語を途中で切らずに折り返す', () => {
     assert.ok(heading.lines.some((line) => line.includes(word)));
 });
 
+test('上の区画からの線は左上の区画名をよけて最上段の部品の上の口へ入る', () => {
+  const data = fixture(),
+    chapter = data.flows[0].chapters[0];
+  const map = layoutAgreement(data, chapter, 'network');
+  assert.ok(map.corridors, '格子の通路で配置する');
+  assert.deepEqual(agreementSpacingViolations(map), []);
+  const reception = map.nodes.find((n) => n.component.id === 'd')!;
+  const group = map.groups.find((g) => g.id === reception.group)!;
+  assert.equal(agreementHeadingBounds(group).x, group.x + 8);
+  const fromTop = map.steps.filter((step, i) => {
+    if (step.target !== 'd') return false;
+    const line = routeAgreement(map, step, i);
+    return line.endY === reception.y && line.points.some((p) => p.y < group.y);
+  });
+  assert.ok(fromTop.length >= 2, `上から入る線: ${fromTop.length}`);
+});
+
 test('上向きの停止が複数あっても左上の区画名を守って配置する', () => {
   const data = fixture(),
     chapter = data.flows[0].chapters[0];
