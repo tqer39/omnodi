@@ -1078,7 +1078,7 @@ test('12 区画の120文字の見出しを全文で読み、部品名14pxと間�
   await page.screenshot({ path: `${shots}/all-long-zones-playing.png`, fullPage: true });
 });
 
-test('375pxの上向きと下向きの停止線は受け手側で止まり、仮と番号を重ねない', async ({ page }) => {
+test('375pxの停止線は配置された受け手側で止まり、仮と番号を重ねない', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   for (const direction of ['up', 'down', 'same-up', 'same-down', 'self', 'both', 'network-up']) {
     const source = direction === 'down' || direction === 'same-down' ? 'outside' : 'inside';
@@ -1194,23 +1194,28 @@ test('375pxの上向きと下向きの停止線は受け手側で止まり、仮
               other.y + other.height <= mark.y,
           ).toBe(true);
         }
-      const shape = await page.locator('.edge>path:first-of-type').first().getAttribute('d');
+      const shape = await page.locator('.edge[data-step="s"]>path:first-of-type').getAttribute('d');
       const points = shape!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
-      const sourceRect = await page
-        .locator(`.node[data-component="${source}"] rect`)
-        .evaluate((n) => ({
+      const rect = async (id: string) =>
+        page.locator(`.node[data-component="${id}"] rect`).evaluate((n) => ({
+          x: Number(n.getAttribute('x')),
           y: Number(n.getAttribute('y')),
+          width: Number(n.getAttribute('width')),
           height: Number(n.getAttribute('height')),
         }));
-      if (direction === 'up' || direction === 'same-up' || direction === 'network-up') {
-        expect(points.at(-1)!).toBeLessThan(points[1]);
-        expect(points[1]).toBeGreaterThanOrEqual(sourceRect.y);
-        expect(points[1]).toBeLessThanOrEqual(sourceRect.y + sourceRect.height);
-      }
-      if (direction === 'down' || direction === 'same-down') {
-        expect(points.at(-1)!).toBeGreaterThan(points[1]);
-        expect(points[1]).toBeGreaterThanOrEqual(sourceRect.y);
-        expect(points[1]).toBeLessThanOrEqual(sourceRect.y + sourceRect.height);
+      const sourceRect = await rect(source),
+        targetRect = await rect(target);
+      expect(points[0]).toBeGreaterThanOrEqual(sourceRect.x);
+      expect(points[0]).toBeLessThanOrEqual(sourceRect.x + sourceRect.width);
+      expect(points[1]).toBeGreaterThanOrEqual(sourceRect.y);
+      expect(points[1]).toBeLessThanOrEqual(sourceRect.y + sourceRect.height);
+      if (source !== target) {
+        // 区画が横に並ぶ場合も、送り手から実際の受け手がある側で停止する。
+        const dx = targetRect.x + targetRect.width / 2 - sourceRect.x - sourceRect.width / 2;
+        const dy = targetRect.y + targetRect.height / 2 - sourceRect.y - sourceRect.height / 2;
+        if (Math.abs(dx) >= Math.abs(dy))
+          expect((points.at(-2)! - points[0]) * Math.sign(dx)).toBeGreaterThan(0);
+        else expect((points.at(-1)! - points[1]) * Math.sign(dy)).toBeGreaterThan(0);
       }
       await page.screenshot({
         path: `${shots}/mobile-block-${direction}-${step}.png`,
