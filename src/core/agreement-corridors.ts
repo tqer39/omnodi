@@ -19,6 +19,34 @@ import {
 export const agreementClearance = 16;
 export const agreementLanePitch = 24;
 const unit = 12;
+/** 隣接する格子辺の候補を分類する。0は交差検査が必要、1は部品内、2は空き。 */
+export function agreementGridOccupancy(
+  width: number,
+  height: number,
+  boxes: AgreementBox[],
+): (from: number, to: number, direction: number) => 0 | 1 | 2 {
+  const nx = Math.floor(width / unit) + 1,
+    ny = Math.floor(height / unit) + 1;
+  // 小さな矩形はセルの中だけを横切り得るため、従来の線分検査へ戻す。
+  if (boxes.some((r) => r.width + 40 <= unit || r.height + 40 <= unit)) return () => 0;
+  const occupied = new Uint8Array(nx * ny);
+  for (const r of boxes) {
+    const left = Math.max(0, Math.floor((r.x - 20) / unit) + 1),
+      right = Math.min(nx - 1, Math.ceil((r.x + r.width + 20) / unit) - 1);
+    const top = Math.max(0, Math.floor((r.y - 20) / unit) + 1),
+      bottom = Math.min(ny - 1, Math.ceil((r.y + r.height + 20) / unit) - 1);
+    if (left > right) continue;
+    for (let y = top; y <= bottom; y++) occupied.fill(1, y * nx + left, y * nx + right + 1);
+  }
+  const dx = [0, 0, 0, 0, -1, 1, -1, 1];
+  return (from, to, direction) => {
+    if (occupied[from] || occupied[to]) return 1;
+    // 斜めの辺だけは、残る二つの角の近くを実際の線分で確かめる。
+    if (direction >= 4 && (occupied[from + dx[direction]] || occupied[to - dx[direction]]))
+      return 0;
+    return 2;
+  };
+}
 const overlap = (a: AgreementBox, b: AgreementBox, gap = 0) =>
   a.x < b.x + b.width + gap &&
   a.x + a.width > b.x - gap &&
@@ -236,7 +264,10 @@ function routeGrid(
 ): Map<string, AgreementLine> | undefined {
   const nx = Math.floor(map.width / unit) + 1,
     ny = Math.floor(map.height / unit) + 1;
-  const point = (id: number) => ({ x: (id % nx) * unit, y: Math.floor(id / nx) * unit });
+  const locations: (AgreementPoint | undefined)[] = new Array(nx * ny);
+  // 同じ格子点を何度も訪れるため、座標の作り直しを避ける。返す経路は別に複製する。
+  const point = (id: number): AgreementPoint =>
+    locations[id] ?? (locations[id] = { x: (id % nx) * unit, y: Math.floor(id / nx) * unit });
   const id = (p: AgreementPoint) => Math.round(p.y / unit) * nx + Math.round(p.x / unit);
   const inside = (p: AgreementPoint) =>
     p.x >= 12 && p.y >= 12 && p.x <= map.width - 12 && p.y <= map.height - 12;
@@ -302,7 +333,18 @@ function routeGrid(
           : segments.filter((s) => Math.abs(x * (s.b.y - s.a.y) - y * (s.b.x - s.a.x)) <= 1e-6);
       directionCache.set(direction, candidates);
     }
-    return candidates.some((s) => parallel(a, b, s.a, s.b));
+    for (const s of candidates) if (parallel(a, b, s.a, s.b)) return true;
+    return false;
+  };
+  // 格子の隣接辺は配列で記録し、向きを逆にした同じ辺も再検査しない。
+  const occupancy = agreementGridOccupancy(map.width, map.height, fixed);
+  const fixedGrid = new Uint8Array(nx * ny * 8),
+    freeGrid = new Uint8Array(nx * ny * 8);
+  const reverseDirection = [1, 0, 3, 2, 7, 6, 5, 4];
+  const invalidate = (): void => {
+    cache.clear();
+    freeGrid.fill(0);
+    directionCache.clear();
   };
   let activeBoundary: AgreementBox | undefined;
   const within = (p: AgreementPoint) =>
@@ -311,23 +353,66 @@ function routeGrid(
       p.x <= activeBoundary.x + activeBoundary.width &&
       p.y >= activeBoundary.y &&
       p.y <= activeBoundary.y + activeBoundary.height);
+  const fixedAllowed = (a: AgreementPoint, b: AgreementPoint): boolean => {
+    if (!inside(a) || !inside(b)) return false;
+    for (const r of fixed) if (hits(a, b, r)) return false;
+    return true;
+  };
+  const changingAllowed = (a: AgreementPoint, b: AgreementPoint): boolean => {
+    for (const r of labels) if (hits(a, b, r)) return false;
+    for (const r of leaderBoxes) if (hits(a, b, r, 1)) return false;
+    return !existingParallel(a, b);
+  };
+  const extraAllowed = (a: AgreementPoint, b: AgreementPoint, extra: AgreementBox[]): boolean => {
+    if (!within(a) || !within(b)) return false;
+    for (const r of extra) if (hits(a, b, r)) return false;
+    return true;
+  };
   const allowed = (a: AgreementPoint, b: AgreementPoint, extra: AgreementBox[] = []) => {
     const key = id(a) * (nx * ny) + id(b);
     let free = cache.get(key);
     if (free === undefined) {
       let basic = fixedCache.get(key);
       if (basic === undefined) {
-        basic = inside(a) && inside(b) && !fixed.some((r) => hits(a, b, r));
+        basic = fixedAllowed(a, b);
         fixedCache.set(key, basic);
       }
-      free =
-        basic &&
-        !labels.some((r) => hits(a, b, r)) &&
-        !leaderBoxes.some((r) => hits(a, b, r, 1)) &&
-        !existingParallel(a, b);
+      free = basic && changingAllowed(a, b);
       cache.set(key, free);
     }
-    return free && within(a) && within(b) && !extra.some((r) => hits(a, b, r));
+    return free && extraAllowed(a, b, extra);
+  };
+  const gridAllowed = (
+    from: number,
+    to: number,
+    direction: number,
+    a: AgreementPoint,
+    b: AgreementPoint,
+    extra: AgreementBox[],
+  ): boolean => {
+    const key = from * 8 + direction,
+      reverse = to * 8 + reverseDirection[direction];
+    let state = freeGrid[key];
+    if (!state) {
+      let basic = fixedGrid[key];
+      if (!basic) {
+        const occupancyState = occupancy(from, to, direction);
+        basic =
+          occupancyState === 1
+            ? 1
+            : occupancyState === 2
+              ? inside(a) && inside(b)
+                ? 2
+                : 1
+              : fixedAllowed(a, b)
+                ? 2
+                : 1;
+        fixedGrid[key] = fixedGrid[reverse] = basic;
+      }
+      state = basic === 2 && changingAllowed(a, b) ? 2 : 1;
+      freeGrid[key] = freeGrid[reverse] = state;
+    }
+    return state === 2 && extraAllowed(a, b, extra);
   };
   type Port = { end: AgreementPoint; out: AgreementPoint };
   const ports = (n: AgreementMap['nodes'][number]): Port[] => {
@@ -432,25 +517,32 @@ function routeGrid(
       root[at] = at;
       push({ id: at, cost: 0, score: heuristic(port.out) });
     }
+    let chain: AgreementPoint[] = [];
+    const append = (x: number, y: number) => {
+      const last = chain.at(-1),
+        before = chain.at(-2);
+      if (
+        last &&
+        before &&
+        (last.x - before.x) * (y - last.y) === (last.y - before.y) * (x - last.x) &&
+        (last.x - before.x) * (x - last.x) + (last.y - before.y) * (y - last.y) >= 0
+      ) {
+        last.x = x;
+        last.y = y;
+      } else chain.push({ x, y });
+    };
+    const selfHits = (a: AgreementPoint, b: AgreementPoint) => {
+      for (let i = 1; i < chain.length; i++)
+        if (parallel(a, b, chain[i - 1], chain[i])) return true;
+      return false;
+    };
+    const neighbors = [-1, 1, -nx, nx, -nx - 1, -nx + 1, nx - 1, nx + 1];
     let visits = 0;
     while (queue.length && visits++ < 6000 && budget.remaining-- > 0) {
       const current = pop();
       if (current.cost !== cost[current.id]) continue;
       const p = point(current.id);
-      const chain: AgreementPoint[] = [];
-      const append = (x: number, y: number) => {
-        const last = chain.at(-1),
-          before = chain.at(-2);
-        if (
-          last &&
-          before &&
-          (last.x - before.x) * (y - last.y) === (last.y - before.y) * (x - last.x) &&
-          (last.x - before.x) * (x - last.x) + (last.y - before.y) * (y - last.y) >= 0
-        ) {
-          last.x = x;
-          last.y = y;
-        } else chain.push({ x, y });
-      };
+      chain = [];
       let at = current.id,
         hops = 0;
       while (at >= 0 && hops++ < 10000) {
@@ -462,11 +554,7 @@ function routeGrid(
         }
         at = prev[at];
       }
-      const own = chain.reverse();
-      const selfHits = (a: AgreementPoint, b: AgreementPoint) => {
-        for (let i = 1; i < own.length; i++) if (parallel(a, b, own[i - 1], own[i])) return true;
-        return false;
-      };
+      chain.reverse();
       const target = goal.get(current.id);
       if (
         target &&
@@ -488,21 +576,13 @@ function routeGrid(
         }
         return points.reverse();
       }
-      for (const next of [
-        current.id - 1,
-        current.id + 1,
-        current.id - nx,
-        current.id + nx,
-        current.id - nx - 1,
-        current.id - nx + 1,
-        current.id + nx - 1,
-        current.id + nx + 1,
-      ]) {
+      for (let direction = 0; direction < neighbors.length; direction++) {
+        const next = current.id + neighbors[direction];
         if (next < 0 || next >= cost.length) continue;
         const q = point(next);
         if (
           Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) !== unit ||
-          !allowed(p, q, extra) ||
+          !gridAllowed(current.id, next, direction, p, q, extra) ||
           selfHits(p, q)
         )
           continue;
@@ -520,8 +600,7 @@ function routeGrid(
   };
   for (const [key, { step, indexes }] of ordered) {
     activeBoundary = undefined;
-    cache.clear();
-    directionCache.clear();
+    invalidate();
     const source = map.nodes.find((n) => n.component.id === step.source)!,
       target = map.nodes.find((n) => n.component.id === step.target)!;
     let from = ports(source).filter(
@@ -774,12 +853,10 @@ function routeGrid(
           .slice(1)
           .forEach((p, i) => segments.push({ a: compact(first)[i], b: p }));
         segments.push({ a: left, b: right });
-        cache.clear();
-        directionCache.clear();
+        invalidate();
         const second = search([{ end: right, out: right }], to, [badge]);
         segments.length = size;
-        cache.clear();
-        directionCache.clear();
+        invalidate();
         if (!second) continue;
         points = compact([...first, right, ...second]);
         found = candidate;
@@ -790,7 +867,7 @@ function routeGrid(
       return;
     }
     result.set(key, {
-      points,
+      points: points.map((p) => ({ x: p.x, y: p.y })),
       d: points.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' '),
       ...found,
       endX: points.at(-1)!.x,
@@ -811,11 +888,9 @@ function routeGrid(
         height: Math.abs(b.y - a.y) + 0.2,
       });
     }
-    cache.clear();
-    directionCache.clear();
+    invalidate();
     points.slice(1).forEach((p, i) => segments.push({ a: points[i], b: p }));
-    cache.clear();
-    directionCache.clear();
+    invalidate();
   }
 
   return result;
