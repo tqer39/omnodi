@@ -2,11 +2,18 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { agreementPerspectives } from './core/model.js';
 import type { Diagram, AgreementPerspective } from './core/model.js';
+import { hasAgreementTrace, prepareAgreementShare } from './core/agreement-source.js';
 import { embedAgreement } from './agreement/share.js';
 
 export class AgreementSVGUnavailableError extends Error {}
 const unavailableSVG =
   '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面のメニューから SVG を書き出してください。';
+
+export function includesPrivateSource(value: string | undefined): boolean {
+  if (value !== undefined && !['true', 'false'].includes(value))
+    throw new Error('非公開のコードとの対応を含める指定は true/false にしてください。');
+  return value === 'true';
+}
 
 export async function exportAgreementFile(
   diagram: Diagram,
@@ -18,6 +25,8 @@ export async function exportAgreementFile(
     detail?: string;
     allowFree?: string;
     singlePoints?: string;
+    includePrivateSource?: string;
+    notify?: (lines: string[]) => void;
   } = {},
 ): Promise<void> {
   if (!diagram.agreement) throw new Error('合意用の設計を指定してください。');
@@ -37,8 +46,20 @@ export async function exportAgreementFile(
       `章「${chapter.id}」では ${perspective} は選べません。選べる観点: ${available.join(', ') || 'なし'}。`,
     );
 
-  if (options.detail && !['simple', 'full'].includes(options.detail))
-    throw new Error('詳しさは simple/full を指定してください。');
+  if (options.detail && !['simple', 'full', 'source'].includes(options.detail))
+    throw new Error('詳しさは simple/full/source を指定してください。');
+  const share = prepareAgreementShare(
+    diagram.agreement,
+    includesPrivateSource(options.includePrivateSource),
+    diagram.title,
+  );
+  if (
+    options.detail === 'source' &&
+    !hasAgreementTrace(share.agreement.flows.flatMap((f) => f.chapters)[chapterIndex].steps)
+  )
+    throw new Error(
+      `章「${chapter.id}」には、書き出しに含められるコードとの対応がありません。trace がないか、公開と指定していないため取り除かれています。`,
+    );
   if (options.allowFree && !['true', 'false'].includes(options.allowFree))
     throw new Error('自由操作は true/false を指定してください。');
   if (options.singlePoints && !['true', 'false'].includes(options.singlePoints))
@@ -52,13 +73,14 @@ export async function exportAgreementFile(
     throw new Error('共有用テンプレートを読み込めません。mise run build を実行してください。');
   });
   const html = embedAgreement(template, {
-    agreement: diagram.agreement,
+    agreement: share.agreement,
     title: diagram.title,
     allowFree: options.allowFree === 'true',
     initial: {
       chapterIndex,
       perspective: perspective as AgreementPerspective,
-      detailed: options.detail === 'full',
+      detailed: options.detail === 'full' || options.detail === 'source',
+      ...(options.detail === 'source' ? { sourceView: true } : {}),
       ...(options.singlePoints === 'true' ? { singlePoints: true } : {}),
       position: 0,
       build: false,
@@ -66,6 +88,7 @@ export async function exportAgreementFile(
       camera: { x: 0, y: 0, scale: 1 },
     },
   });
+  if (share.notice.length) options.notify?.(share.notice);
   if (format === 'html') {
     await writeFile(output, html);
     return;

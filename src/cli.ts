@@ -10,7 +10,12 @@ import { validateDiagram } from './core/validate.js';
 import { importTerraformRepository } from './terraform/index.js';
 import { exportHTML } from './export.js';
 import { previewHandler, PreviewUnavailableError } from './preview.js';
-import { exportAgreementFile, AgreementSVGUnavailableError } from './export-agreement.js';
+import { prepareAgreementShare } from './core/agreement-source.js';
+import {
+  exportAgreementFile,
+  includesPrivateSource,
+  AgreementSVGUnavailableError,
+} from './export-agreement.js';
 import { readAWSBoard } from './core/aws-board.js';
 import {
   inspectAWSBoard,
@@ -20,7 +25,7 @@ import {
   type InspectionReport,
 } from './core/inspection.js';
 
-const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full] [--allow-free true|false] [--single-points true|false]\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
+const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|source] [--allow-free true|false] [--single-points true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
 export async function loadDiagram(path: string): Promise<Diagram> {
   const source = await readFile(path, 'utf8');
@@ -90,6 +95,7 @@ async function main(args: string[]) {
         '--detail',
         '--allow-free',
         '--single-points',
+        '--include-private-source',
       ].includes(key) ||
       !value ||
       value.startsWith('--')
@@ -97,6 +103,15 @@ async function main(args: string[]) {
       throw new Error('オプション名と値を確認してください。');
     options[key] = value;
   }
+  if (options['--include-private-source'] !== undefined) {
+    includesPrivateSource(options['--include-private-source']);
+    if (command !== 'html' && !(command === 'svg' && options['--style'] === 'agreement'))
+      throw new Error(
+        '--include-private-source は html、または svg --style agreement で指定してください。',
+      );
+  }
+  // 標準出力の既存の形式を変えず、書き込む前に含まれる情報を示す。
+  const notify = (lines: string[]): void => console.error(lines.join('\n'));
   if (
     command === 'import' &&
     ['--style', '--perspective', '--chapter', '--detail', '--allow-free', '--single-points'].some(
@@ -155,6 +170,8 @@ async function main(args: string[]) {
       detail: options['--detail'],
       allowFree: options['--allow-free'],
       singlePoints: options['--single-points'],
+      includePrivateSource: options['--include-private-source'],
+      notify,
     });
     return;
   }
@@ -171,7 +188,15 @@ async function main(args: string[]) {
   }
   if (command === 'html') {
     if (!options['--out']) throw new Error('--out を指定してください。');
-    await exportHTML(diagram, options['--out']);
+    if (diagram.agreement) {
+      const share = prepareAgreementShare(
+        diagram.agreement,
+        includesPrivateSource(options['--include-private-source']),
+        diagram.title,
+      );
+      if (share.notice.length) notify(share.notice);
+      await exportHTML({ ...diagram, agreement: share.agreement }, options['--out']);
+    } else await exportHTML(diagram, options['--out']);
     console.log(`HTML を保存しました: ${options['--out']}`);
     return;
   }

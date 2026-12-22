@@ -17,6 +17,7 @@ import { perspectiveLabels, factLabels, factText } from '../core/agreement-view.
 import { mountAgreement } from './view.js';
 import type { AgreementViewState } from './view.js';
 import { downloadFile, sharedHTML, standaloneSVG } from './share.js';
+import { hasAgreementSource, prepareAgreementShare } from '../core/agreement-source.js';
 import { parseDSL } from '../core/parser.js';
 import { serializeDSL } from '../core/serialize.js';
 
@@ -43,7 +44,7 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
   root.addEventListener('input', () => {
     inputTouched = true;
   });
-  root.innerHTML = `<header class="editor-heading"><div><h1>白紙から流れを書く</h1><p>役割で書く。書いた順に、図で確かめる。</p></div><div class="editor-actions"><button type="button" id="undo" disabled>変更を取り消す</button><details class="file-menu"><summary>メニュー</summary><div class="file-menu-content"><label class="open-draft">保存した設計を開く<input type="file" id="open" accept=".json,.infra,application/json"></label><button type="button" id="save">ファイルに保存</button><button type="button" id="edit-dsl">DSL を編集</button><fieldset><legend>ダウンロード・印刷</legend><label><input id="hide-free" type="checkbox" checked>共有 HTML に「自由に動かす」を出さない</label><button type="button" id="export-html">HTML をダウンロード</button><button type="button" id="export-svg">この観点・章の SVG をダウンロード</button><button type="button" id="print">印刷</button></fieldset></div></details></div></header>
+  root.innerHTML = `<header class="editor-heading"><div><h1>白紙から流れを書く</h1><p>役割で書く。書いた順に、図で確かめる。</p></div><div class="editor-actions"><button type="button" id="undo" disabled>変更を取り消す</button><details class="file-menu"><summary>メニュー</summary><div class="file-menu-content"><label class="open-draft">保存した設計を開く<input type="file" id="open" accept=".json,.infra,application/json"></label><button type="button" id="save">ファイルに保存</button><button type="button" id="edit-dsl">DSL を編集</button><fieldset><legend>ダウンロード・印刷</legend><label><input id="hide-free" type="checkbox" checked>共有 HTML に「自由に動かす」を出さない</label><div id="source-sharing" hidden><label><input id="include-private-source" type="checkbox"><span>非公開のコードとの対応も含める</span></label><div id="source-sharing-summary" role="status" tabindex="0" aria-label="書き出しに含まれるコードの情報"></div><p>印刷も同じ指定に従います。「ファイルに保存」と DSL は再編集用で、常にすべての対応を含みます。</p></div><button type="button" id="export-html">HTML をダウンロード</button><button type="button" id="export-svg">この観点・章の SVG をダウンロード</button><button type="button" id="print">印刷</button></fieldset></div></details></div></header>
     <section id="dsl-panel" hidden><label>DSL の編集<textarea id="dsl-source" rows="12" spellcheck="false"></textarea></label><button id="apply-dsl" type="button">DSL を反映</button><button id="close-dsl" type="button">閉じる</button></section>
     <section class="writing" aria-label="流れの入力"><form id="flow-form"><label>誰が<input name="source" list="roles" required maxlength="120" placeholder="利用者"></label><label>誰に<input name="target" list="roles" required maxlength="120" placeholder="受付 API"></label><label class="action-field">何をする<input name="action" required maxlength="240" placeholder="申し込みを送る"></label><label>観点<select name="perspective">${agreementPerspectives.map((p) => `<option value="${p}">${perspectiveLabels[p]}</option>`).join('')}</select></label><label>通信の意図<select name="intent"><option value="allow">届ける設計</option><option value="block">止める設計</option></select></label><label>流れの状態<select name="status"><option value="tentative">仮</option><option value="confirmed">確定</option></select></label><button type="submit">流れを追加</button></form><datalist id="roles"></datalist><p class="writing-help">同じ名前は同じ部品です。例：受付 API から記録と通知へ分岐できます。観点ごとに必要な流れを追加してください。区画だけを仮置きし、通信・認証・権限の値は補いません。</p><p id="editor-status" role="status" aria-live="polite"></p><p id="editor-error" role="alert"></p></section>
     <section class="draft-summary" aria-label="設計の残件"><p id="remaining"></p><details><summary>書いた流れと部品を見直す</summary><ol id="written-steps"></ol><h2>部品の区画</h2><p>確定するのは区画名だけです。CIDR・権限などの未定は残ります。</p><div id="component-facts"></div></details></section>
@@ -70,6 +71,18 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
     el('#editor-error').textContent =
       cause instanceof Error ? cause.message : '設計を読み込めませんでした。';
   };
+  const includePrivate = () => el<HTMLInputElement>('#include-private-source').checked;
+  const share = () => prepareAgreementShare(agreement, includePrivate());
+  function renderSharing(): void {
+    const shown = hasAgreementSource(agreement);
+    el('#source-sharing').hidden = !shown;
+    el('#source-sharing-summary').innerHTML = shown
+      ? share()
+          .notice.map((line) => `<p>${escape(line)}</p>`)
+          .join('')
+      : '';
+  }
+  el('#include-private-source').addEventListener('change', renderSharing);
   const designDiagram = () => ({
     version: 1 as const,
     title: '合意用の設計',
@@ -153,7 +166,7 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       if (!agreement.flows.length) throw new Error('流れを書いてから書き出してください。');
       downloadFile(
         sharedHTML({
-          agreement,
+          agreement: share().agreement,
           title: '合意用の設計',
           allowFree: !el<HTMLInputElement>('#hide-free').checked,
         }),
@@ -177,7 +190,7 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
     try {
       requireAppliedDSL();
       const state = dispose.getState();
-      release = mountAgreement(holder, agreement, '合意用の設計', {
+      release = mountAgreement(holder, share().agreement, '合意用の設計', {
         ...state,
         position: 0,
         build: false,
@@ -253,13 +266,16 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
     dispose?.();
     const preview = el('#agreement-root');
     if (agreement.flows.length)
-      dispose = mountAgreement(preview, agreement, '書いた流れを確かめる', viewState);
+      dispose = mountAgreement(preview, agreement, '書いた流れを確かめる', viewState, {
+        printPrivateSource: includePrivate,
+      });
     else {
       preview.innerHTML =
         '<section class="empty-draft"><h2>まずは、ひとつの流れから。</h2><p>上の 3 つの欄に入力すると、ここに部品と流れが並びます。5 件ほど書いたら、次へ・再生で順番を確かめてください。</p></section>';
       dispose = undefined;
     }
     el<HTMLButtonElement>('#undo').disabled = !history.length;
+    renderSharing();
     const remaining = remainingAgreementFacts(agreement);
     el('#remaining').textContent =
       `設計全体の残件：仮 ${remaining.tentative} 件 / 未定 ${remaining.undecided} 件（保存した情報ごとの件数）`;
@@ -340,6 +356,8 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
     history.push({ agreement, options, viewState: dispose?.getState() });
     agreement = next;
     options = nextOptions;
+    // 確かめていない内容まで含めないよう、設計が変わるたびに選び直してもらう。
+    el<HTMLInputElement>('#include-private-source').checked = false;
     selectedSource = '';
     el('#connection-selection').textContent = '';
     if (restored === null)
@@ -383,6 +401,7 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
     if (!previous) return;
     agreement = previous.agreement;
     options = previous.options;
+    el<HTMLInputElement>('#include-private-source').checked = false;
     selectedSource = '';
     el('#connection-selection').textContent = '';
     revision++;

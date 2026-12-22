@@ -85,6 +85,9 @@ export function standaloneSVG(svg: SVGSVGElement): string {
     ...(svg.dataset.annotationLegend
       ? [['注記の全文', JSON.parse(svg.dataset.annotationLegend) as string[]] as const]
       : []),
+    ...(svg.dataset.sourceLegend
+      ? [['アプリの処理', JSON.parse(svg.dataset.sourceLegend) as string[]] as const]
+      : []),
   ];
   if (sections.length) {
     const rows = sections.flatMap(([heading, items]) => [

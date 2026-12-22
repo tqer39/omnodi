@@ -1,9 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { parseDSL } from '../../src/core/parser.js';
+import { serializeDSL } from '../../src/core/serialize.js';
+import { expectAgreementGeometry } from './agreement-geometry.js';
 
 const exportHTML = (folder: string, name: string, extra: string[]) => {
   const output = join(folder, name);
@@ -420,6 +423,180 @@ test('書き出しの凡例に点検の範囲を出し、指定しなければ�
         { stdio: 'pipe' },
       ),
     ).toThrow();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+/** 注文の例のすべての手順へ、公開のコードとの対応を付ける。 */
+function orderWithTrace(): string {
+  const diagram = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!;
+  const agreement = diagram.agreement!;
+  agreement.sources = [
+    {
+      id: 'shop',
+      repository: 'https://git.example.com/sample/shop',
+      commit: '0123456789abcdef0123456789abcdef01234567',
+      visibility: 'public',
+    },
+  ];
+  for (const flow of agreement.flows)
+    for (const chapter of flow.chapters)
+      for (const step of chapter.steps)
+        step.trace = {
+          source: 'shop',
+          state: 'confirmed',
+          endpoint: 'POST /orders',
+          items: [
+            {
+              kind: 'call',
+              id: `handle-${step.id}`,
+              file: 'src/orders/handle.ts',
+              lines: [10, 24],
+              description: '注文を受け取って確かめる',
+            },
+          ],
+        };
+  return serializeDSL(diagram);
+}
+/** 図の部品・線・番号札・注記の位置。アプリの処理の表示で図が動かないことを確かめる。 */
+const diagramShapes = (page: import('@playwright/test').Page) =>
+  page
+    .locator(
+      '.canvas svg :is(.node rect, .edge > path, .step-badge, .diagram-annotation rect, .stop-mark)',
+    )
+    .evaluateAll((items) =>
+      items.map((element) => {
+        const b = (element as SVGGraphicsElement).getBBox();
+        return [element.getAttribute('class'), b.x, b.y, b.width, b.height];
+      }),
+    );
+
+for (const surface of ['本体', '共有 HTML'])
+  for (const width of [375, 1280])
+    test(`止まる部品の印とアプリの処理を同じ図で出しても、16px の空きと 14px の文字を保つ（${surface}、${width}px）`, async ({
+      page,
+    }) => {
+      const folder = mkdtempSync(join(tmpdir(), 'omnodi-points-source-'));
+      try {
+        const input = join(folder, 'order.infra');
+        writeFileSync(input, orderWithTrace());
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        if (surface === '本体') {
+          await page.goto(
+            `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/flow-editor.html`,
+          );
+          await page.locator('#open').setInputFiles(input);
+          await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
+          await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
+        } else {
+          const output = join(folder, 'shared.html');
+          execFileSync(
+            process.execPath,
+            [
+              'dist/cli.js',
+              'html',
+              input,
+              '--style',
+              'agreement',
+              '--perspective',
+              'network',
+              '--single-points',
+              'true',
+              '--out',
+              output,
+            ],
+            { stdio: 'pipe' },
+          );
+          await page.goto(pathToFileURL(output).href);
+        }
+        const detail = (name: string) =>
+          page.locator('#detail').getByRole('button', { name, exact: true });
+        const steps = await page.locator('.step-list li').count();
+        expect(steps).toBeGreaterThan(0);
+        for (const index of [-1, ...Array(steps).keys()]) {
+          await detail('くわしく').click();
+          if (index >= 0) await page.locator('.step-list li').nth(index).click();
+          await page.mouse.move(0, 0);
+          const full = await diagramShapes(page);
+          await detail('アプリの処理').click();
+          await expect(detail('アプリの処理')).toHaveAttribute('aria-pressed', 'true');
+          await expect(page.locator('.source-panel')).toBeVisible();
+          await page.mouse.move(0, 0);
+          // アプリの処理は図の外に出すので、印の注記を含めて図の配置は「くわしく」と同じ。
+          expect(await diagramShapes(page)).toEqual(full);
+          const sizes = await renderedNoteSizes(page);
+          expect(sizes.length).toBeGreaterThan(0);
+          for (const size of sizes) expect(size).toBeGreaterThanOrEqual(14);
+          for (const gap of await pointNoteGaps(page))
+            expect(gap).toBeGreaterThanOrEqual(16 - 1e-6);
+          await expectAgreementGeometry(page);
+        }
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    });
+
+test('止まる部品の印とアプリの処理を同じ SVG に書き出しても、16px の空きと 14px の文字を保つ', async ({
+  page,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-points-source-svg-'));
+  try {
+    const input = join(folder, 'order.infra');
+    writeFileSync(input, orderWithTrace());
+    const svg = (name: string, extra: string[]) => {
+      const output = join(folder, name);
+      execFileSync(
+        process.execPath,
+        [
+          'dist/cli.js',
+          'svg',
+          input,
+          '--style',
+          'agreement',
+          '--perspective',
+          'network',
+          '--single-points',
+          'true',
+          '--out',
+          output,
+          ...extra,
+        ],
+        { stdio: 'pipe' },
+      );
+      return output;
+    };
+    const both = svg('both.svg', ['--detail', 'source']);
+    const exported = readFileSync(both, 'utf8');
+    expect(exported).toContain('点検の範囲と印');
+    expect(exported).toContain('アプリの処理');
+    await page.goto(pathToFileURL(both).href);
+    const shapes = (selector: string) =>
+      page.locator(selector).evaluateAll((items) =>
+        items.map((element) => {
+          const b = (element as SVGGraphicsElement).getBBox();
+          return [element.getAttribute('class'), b.x, b.y, b.width, b.height];
+        }),
+      );
+    const diagram =
+      'svg :is(.node rect, .edge > path, .step-badge, .diagram-annotation rect, .stop-mark)';
+    const withSource = await shapes(diagram);
+    // 注記の文字と、図の下に足した凡例の文字はどちらも 14px 以上。
+    const texts = await page
+      .locator('svg .diagram-annotation[data-point] text, svg > g:last-child text')
+      .evaluateAll((items) =>
+        items.map(
+          (t) => parseFloat(getComputedStyle(t).fontSize) * (t as SVGTextElement).getScreenCTM()!.a,
+        ),
+      );
+    expect(texts.length).toBeGreaterThan(0);
+    for (const size of texts) expect(size).toBeGreaterThanOrEqual(14);
+    for (const gap of await pointNoteGaps(page, 'svg'))
+      expect(gap).toBeGreaterThanOrEqual(16 - 1e-6);
+    // アプリの処理の一覧を足しても、図そのものは「くわしく」の書き出しと同じ位置。
+    await page.goto(pathToFileURL(svg('full.svg', ['--detail', 'full'])).href);
+    expect(await shapes(diagram)).toEqual(withSource);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
