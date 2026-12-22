@@ -161,3 +161,14 @@ test('架空例の参照エラーを CLI で検出し、修正後だけ正常終
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test('コードとの対応の参照例は検証と往復を通り、確認・推測・コードなしを示す', () => {
+  const [example] = extractExamples(readFileSync(`${root}/references/source-trace.md`, 'utf8'));
+  const parsed = parseDSL(example);
+  assert.deepEqual(parsed.diagnostics, []);
+  assert.deepEqual(
+    parsed.diagram!.agreement!.flows[0].chapters[0].steps.map((step) => step.trace?.state),
+    ['confirmed', undefined, 'tentative', 'unavailable'],
+  );
+  assert.deepEqual(parseDSL(serializeDSL(parsed.diagram!)).diagnostics, []);
+});

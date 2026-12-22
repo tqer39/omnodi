@@ -1,5 +1,6 @@
 import type { Attribute, Diagram, Resource } from './model.js';
 import { agreementDiagnostics } from './agreement.js';
+import { serializeAgreementSource, serializeAgreementTrace } from './agreement-source.js';
 
 const encode = (value: Attribute): string => JSON.stringify(value);
 const validId = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
@@ -90,6 +91,8 @@ export function serializeDSL(diagram: Diagram): string {
         );
     };
     lines.push('  agreement {');
+    for (const source of agreement.sources ?? [])
+      lines.push(`    ${serializeAgreementSource(source)}`);
     for (const component of agreement.components) {
       lines.push(
         `    component ${identifier(component.id)} ${encode(component.label)} role=${encode(component.role)}${component.product === undefined ? '' : ` product=${encode(component.product)}`}${component.code === undefined ? '' : ` code=${encode(component.code)}`} {`,
@@ -120,6 +123,8 @@ export function serializeDSL(diagram: Diagram): string {
               .join('')} {`,
           );
           facts(step.facts, 5);
+          if (step.trace)
+            lines.push(...serializeAgreementTrace(step.trace).map((line) => `          ${line}`));
           lines.push('        }');
         }
         lines.push('      }');
