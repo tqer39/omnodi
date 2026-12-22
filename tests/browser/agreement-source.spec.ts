@@ -1,5 +1,5 @@
 import { test, expect, type Page } from './fixtures.js';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -289,6 +289,38 @@ test('画面から印刷する場合も、非公開の対応を既定で紙面�
   await page.getByRole('checkbox', { name: '非公開のコードとの対応も含める' }).check();
   await print('beforeprint');
   await expect(panel).toContainText('startLogin');
+});
+
+test('CLI の HTML は非公開の対応を既定で残さず、明示した場合だけ内容を示して含める', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-source-html-'));
+  try {
+    const input = join(folder, 'fictional.infra');
+    const output = join(folder, 'shared.html');
+    // 部品の参照先にも非公開の値が入り得るため、一緒に取り除かれることを確かめる。
+    writeFileSync(
+      input,
+      hiddenSource.replace('role="受付と確認"', 'role="受付と確認" code=["private/module.tf"]'),
+    );
+    const run = (file: string, ...args: string[]) =>
+      spawnSync(process.execPath, ['dist/cli.js', 'html', file, ...args, '--out', output], {
+        encoding: 'utf8',
+      });
+    for (const style of [['--style', 'agreement'], []]) {
+      const normal = run(input, ...style);
+      expect(normal.status, normal.stderr).toBe(0);
+      expect(normal.stderr).toMatch(/取り除きます/);
+      const html = readFileSync(output, 'utf8');
+      for (const value of [...values, 'private/module.tf']) expect(html).not.toContain(value);
+      const full = run(input, ...style, '--include-private-source', 'true');
+      expect(full.status, full.stderr).toBe(0);
+      expect(full.stderr).toMatch(/member-site[\s\S]*startLogin/);
+      expect(readFileSync(output, 'utf8')).toContain('startLogin');
+    }
+    const plain = run('examples/agreement-branch.infra', '--style', 'agreement');
+    expect([plain.status, plain.stdout, plain.stderr]).toEqual([0, '', '']);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('CLI の SVG は既定で非公開の対応を残さず、公開の対応は文字の一覧に残す', async ({ page }) => {
