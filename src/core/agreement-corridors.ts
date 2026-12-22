@@ -260,21 +260,50 @@ function routeGrid(
     bundle.indexes.push(i);
     bundles.set(key, bundle);
   });
+  const widths = new Map(
+    [...bundles].map(([key, b]) => [key, agreementReachableBadgeWidth(map.steps, b.indexes)]),
+  );
+  const incoming = new Map<string, number>();
+  for (const { step } of bundles.values())
+    incoming.set(step.target, (incoming.get(step.target) ?? 0) + 1);
   const ordered = [...bundles].sort(
     (a, b) =>
-      agreementReachableBadgeWidth(map.steps, b[1].indexes) -
-        agreementReachableBadgeWidth(map.steps, a[1].indexes) ||
-      (Math.max(
-        ...[a[1].step.target, b[1].step.target].map(
-          (id) => [...bundles.values()].filter((x) => x.step.target === id).length,
-        ),
-      ) >= 8
-        ? [...bundles.values()].filter((x) => x.step.target === b[1].step.target).length -
-          [...bundles.values()].filter((x) => x.step.target === a[1].step.target).length
+      widths.get(b[0])! - widths.get(a[0])! ||
+      (Math.max(incoming.get(a[1].step.target)!, incoming.get(b[1].step.target)!) >= 8
+        ? incoming.get(b[1].step.target)! - incoming.get(a[1].step.target)!
         : 0),
   );
   const cache = new Map<number, boolean>(),
     fixedCache = new Map<number, boolean>();
+  const directionCache = new Map<number, typeof segments>();
+  const existingParallel = (a: AgreementPoint, b: AgreementPoint): boolean => {
+    const dx = b.x - a.x,
+      dy = b.y - a.y;
+    const direction =
+      Math.max(Math.abs(dx), Math.abs(dy)) < 1
+        ? 4
+        : dx === 0
+          ? 0
+          : dy === 0
+            ? 1
+            : dx === dy
+              ? 2
+              : dx === -dy
+                ? 3
+                : 4;
+    let candidates = directionCache.get(direction);
+    if (!candidates) {
+      // 1px以上の線分だけ単位方向で広めに取り出し、短い問い合わせは全件を検査する。
+      const x = direction === 0 ? 0 : 1,
+        y = direction === 1 ? 0 : direction === 3 ? -1 : 1;
+      candidates =
+        direction === 4
+          ? segments
+          : segments.filter((s) => Math.abs(x * (s.b.y - s.a.y) - y * (s.b.x - s.a.x)) <= 1e-6);
+      directionCache.set(direction, candidates);
+    }
+    return candidates.some((s) => parallel(a, b, s.a, s.b));
+  };
   let activeBoundary: AgreementBox | undefined;
   const within = (p: AgreementPoint) =>
     !activeBoundary ||
@@ -295,7 +324,7 @@ function routeGrid(
         basic &&
         !labels.some((r) => hits(a, b, r)) &&
         !leaderBoxes.some((r) => hits(a, b, r, 1)) &&
-        !segments.some((s) => parallel(a, b, s.a, s.b));
+        !existingParallel(a, b);
       cache.set(key, free);
     }
     return free && within(a) && within(b) && !extra.some((r) => hits(a, b, r));
@@ -338,7 +367,7 @@ function routeGrid(
       (p) =>
         inside(p.out) &&
         ![...fixed.filter((b) => b !== n), ...labels].some((r) => hits(p.end, p.out, r)) &&
-        !segments.some((s) => parallel(p.end, p.out, s.a, s.b)),
+        !existingParallel(p.end, p.out),
     );
   };
   const search = (
@@ -444,7 +473,7 @@ function routeGrid(
         (source.get(root[current.id])!.end.x !== target.end.x ||
           source.get(root[current.id])!.end.y !== target.end.y) &&
         !extra.some((b) => hits(target.end, target.out, b)) &&
-        !segments.some((s) => parallel(target.end, target.out, s.a, s.b)) &&
+        !existingParallel(target.end, target.out) &&
         !selfHits(target.out, target.end)
       ) {
         const points = [target.end];
@@ -492,6 +521,7 @@ function routeGrid(
   for (const [key, { step, indexes }] of ordered) {
     activeBoundary = undefined;
     cache.clear();
+    directionCache.clear();
     const source = map.nodes.find((n) => n.component.id === step.source)!,
       target = map.nodes.find((n) => n.component.id === step.target)!;
     let from = ports(source).filter(
@@ -573,7 +603,7 @@ function routeGrid(
     if (!from.length || !to.length) {
       return;
     }
-    const width = agreementReachableBadgeWidth(map.steps, indexes),
+    const width = widths.get(key)!,
       status = indexes.some((i) => tentative(map.steps[i].facts));
     const path = search(from, to, []);
     if (!path) {
@@ -622,75 +652,74 @@ function routeGrid(
       }
     }
     if (!found) {
-      const options: { badge: AgreementBox; x: number; y: number; leader: AgreementPoint[] }[] = [];
-      for (let i = 1; i < points.length; i++)
-        for (const t of [0.5, 0.25, 0.75]) {
-          const a = points[i - 1],
-            b = points[i],
-            anchor = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-          for (const offset of [28, -28, 44, -44, 60, -60, 84, -84, 108, -108])
-            for (const axis of ['x', 'y'] as const) {
-              const center = { ...anchor, [axis]: anchor[axis] + offset };
-              const { x, y } = center;
-              const badge = {
-                x: x - width / 2 - 2,
-                y: y - 13,
-                width: width + 4,
-                height: status ? 58 : 26,
-              };
-              if (
-                badge.x < 4 ||
-                badge.y < 4 ||
-                badge.x + badge.width > map.width - 4 ||
-                badge.y + badge.height > map.height - 4
-              )
-                continue;
-              const corridor = {
-                x: Math.min(x, anchor.x) - 0.1,
-                y: Math.min(y, anchor.y) - 0.1,
-                width: Math.abs(x - anchor.x) + 0.2,
-                height: Math.abs(y - anchor.y) + 0.2,
-              };
-              if (
-                [...fixed, ...labels].some(
-                  (r) => overlap(badge, r, 16) || hits(anchor, center, r),
-                ) ||
-                ownStops.some((r) => overlap(badge, r, 16)) ||
-                segments.some(
-                  (s) =>
-                    hits(s.a, s.b, badge) ||
-                    hits(s.a, s.b, corridor, 0) ||
-                    parallel(anchor, center, s.a, s.b),
+      // 全候補を作って距離順に並べず、同じ優先順で最初の空きを選ぶ。
+      leader: for (const distance of [28, 44, 60, 84, 108])
+        for (let i = 1; i < points.length; i++)
+          for (const t of [0.5, 0.25, 0.75]) {
+            const a = points[i - 1],
+              b = points[i],
+              anchor = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+            for (const offset of [distance, -distance])
+              for (const axis of ['x', 'y'] as const) {
+                const center = { ...anchor, [axis]: anchor[axis] + offset };
+                const { x, y } = center;
+                const badge = {
+                  x: x - width / 2 - 2,
+                  y: y - 13,
+                  width: width + 4,
+                  height: status ? 58 : 26,
+                };
+                if (
+                  badge.x < 4 ||
+                  badge.y < 4 ||
+                  badge.x + badge.width > map.width - 4 ||
+                  badge.y + badge.height > map.height - 4
                 )
-              )
-                continue;
-              if (
-                status &&
-                hits(anchor, center, { x: x - 15, y: y + 15, width: 30, height: 28 }, 4)
-              )
-                continue;
-              if (
-                points
-                  .slice(1)
-                  .some(
-                    (p, j) =>
-                      hits(points[j], p, badge, 4) ||
-                      parallel(anchor, center, points[j], p) ||
-                      (j !== i - 1 && hits(points[j], p, corridor, 0)),
+                  continue;
+                const corridor = {
+                  x: Math.min(x, anchor.x) - 0.1,
+                  y: Math.min(y, anchor.y) - 0.1,
+                  width: Math.abs(x - anchor.x) + 0.2,
+                  height: Math.abs(y - anchor.y) + 0.2,
+                };
+                if (
+                  [...fixed, ...labels].some(
+                    (r) => overlap(badge, r, 16) || hits(anchor, center, r),
+                  ) ||
+                  ownStops.some((r) => overlap(badge, r, 16)) ||
+                  segments.some(
+                    (s) =>
+                      hits(s.a, s.b, badge) ||
+                      hits(s.a, s.b, corridor, 0) ||
+                      parallel(anchor, center, s.a, s.b),
                   )
-              )
-                continue;
-              const tip = points.at(-1)!;
-              if (hits(anchor, center, { x: tip.x - 10, y: tip.y - 10, width: 20, height: 20 }, 1))
-                continue;
-              options.push({ badge, x, y, leader: [anchor, center] });
-            }
-        }
-      found = options.sort(
-        (a, b) =>
-          Math.hypot(a.leader[1].x - a.leader[0].x, a.leader[1].y - a.leader[0].y) -
-          Math.hypot(b.leader[1].x - b.leader[0].x, b.leader[1].y - b.leader[0].y),
-      )[0];
+                )
+                  continue;
+                if (
+                  status &&
+                  hits(anchor, center, { x: x - 15, y: y + 15, width: 30, height: 28 }, 4)
+                )
+                  continue;
+                if (
+                  points
+                    .slice(1)
+                    .some(
+                      (p, j) =>
+                        hits(points[j], p, badge, 4) ||
+                        parallel(anchor, center, points[j], p) ||
+                        (j !== i - 1 && hits(points[j], p, corridor, 0)),
+                    )
+                )
+                  continue;
+                const tip = points.at(-1)!;
+                if (
+                  hits(anchor, center, { x: tip.x - 10, y: tip.y - 10, width: 20, height: 20 }, 1)
+                )
+                  continue;
+                found = { badge, x, y, leader: [anchor, center] };
+                break leader;
+              }
+          }
     }
     if (!found) {
       const anchor = {
@@ -713,12 +742,6 @@ function routeGrid(
             badge.y + badge.height > map.height - 4
           )
             continue;
-          if (
-            [...fixed, ...labels, ...leaderBoxes].some((r) => overlap(badge, r, 16)) ||
-            ownStops.some((r) => overlap(badge, r, 16)) ||
-            segments.some((s) => hits(s.a, s.b, badge))
-          )
-            continue;
           candidates.push({ badge, x, y });
         }
       candidates.sort(
@@ -728,9 +751,18 @@ function routeGrid(
           Math.abs(b.x - anchor.x) -
           Math.abs(b.y - anchor.y),
       );
-      for (const candidate of candidates.slice(0, 24)) {
-        const { x, y, badge } = candidate,
-          half = Math.ceil((width / 2 + 24) / unit) * unit;
+      // 使うのは近い空き24個だけなので、重い交差検査は距離順に必要な分だけ行う。
+      let attempts = 0;
+      for (const candidate of candidates) {
+        const { x, y, badge } = candidate;
+        if (
+          [...fixed, ...labels, ...leaderBoxes].some((r) => overlap(badge, r, 16)) ||
+          ownStops.some((r) => overlap(badge, r, 16)) ||
+          segments.some((s) => hits(s.a, s.b, badge))
+        )
+          continue;
+        if (attempts++ === 24) break;
+        const half = Math.ceil((width / 2 + 24) / unit) * unit;
         let left = { x: x - half, y },
           right = { x: x + half, y };
         if (target.x < source.x) [left, right] = [right, left];
@@ -743,9 +775,11 @@ function routeGrid(
           .forEach((p, i) => segments.push({ a: compact(first)[i], b: p }));
         segments.push({ a: left, b: right });
         cache.clear();
+        directionCache.clear();
         const second = search([{ end: right, out: right }], to, [badge]);
         segments.length = size;
         cache.clear();
+        directionCache.clear();
         if (!second) continue;
         points = compact([...first, right, ...second]);
         found = candidate;
@@ -778,8 +812,10 @@ function routeGrid(
       });
     }
     cache.clear();
+    directionCache.clear();
     points.slice(1).forEach((p, i) => segments.push({ a: points[i], b: p }));
     cache.clear();
+    directionCache.clear();
   }
 
   return result;
