@@ -361,9 +361,11 @@ export function mountAgreement(
     pointsButton.setAttribute('aria-pressed', String(singlePoints));
     pointsButton.textContent = `止まる部品の印 ${singlePoints ? 'オン' : 'オフ'}`;
     const inspecting = singlePoints && perspective === 'network' && !!currentChapter();
-    const points = inspecting ? agreementSinglePoints(currentChapter()!) : undefined;
     const componentLabel = (id: string) =>
       agreement.components.find((c) => c.id === id)?.label ?? id;
+    const points = inspecting
+      ? agreementSinglePoints(currentChapter()!, componentLabel)
+      : undefined;
     const inspection = inspecting ? inspectAgreement(agreement, currentChapter()!.id) : undefined;
     const scope = el('#inspection-scope');
     scope.hidden = !inspection;
@@ -764,10 +766,15 @@ export function mountAgreement(
       svg.dataset.inspectionLegend = JSON.stringify([
         inspectionScopeLine(inspection),
         inspectionSummaryLine(inspection),
-        ...(inspection.results[0]?.note && !points?.unknown ? [inspection.results[0].note] : []),
-        points?.unknown
-          ? `判断できない：${points.unknown}`
-          : `二重枠と ${stopImpactLabels.stop.mark}：${stopImpactLabels.stop.detail}／太枠と ${stopImpactLabels.partial.mark}：${stopImpactLabels.partial.detail}`,
+        // 判断できない流れも消さずに凡例へ残す。
+        ...inspection.results
+          .filter((r) => r.note)
+          .map((r) => (r.status === 'unknown' ? `判断できない：${r.note}` : r.note!)),
+        ...(points?.unknown
+          ? []
+          : [
+              `二重枠と ${stopImpactLabels.stop.mark}：${stopImpactLabels.stop.detail}／太枠と ${stopImpactLabels.partial.mark}：${stopImpactLabels.partial.detail}`,
+            ]),
       ]);
     else delete svg.dataset.inspectionLegend;
     // OS ごとの混植フォントの上下幅を測り、箱を動かさず名前と補助行を収める。

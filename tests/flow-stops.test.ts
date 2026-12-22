@@ -21,6 +21,7 @@ import { layoutAWSBoard } from '../src/core/aws-board-layout.js';
 import { boardFailure, boardScenarios, boardSinglePoints } from '../src/core/aws-board-failure.js';
 import {
   agreementSinglePoints,
+  agreementStepFlows,
   inspectAWSBoard,
   inspectAgreement,
   inspectionExitCode,
@@ -603,29 +604,46 @@ test('合意用の図は書いた手順の順でたどり、往復の途中を�
 /**
  * docs/2d-inspection.md の合意用の図の定義をそのまま書いた総当たりの判定。
  * 手順の番号の増える並びをすべて列挙し、定義どおりの経路かを 1 つずつ確かめる。
+ * 手順がその流れでたどれるかは、それより前の手順だけで決まるので、番号の順に決める。
  */
 function stepBruteForce(entries: string[], routes: FlowLine[][]) {
+  const sequences = (route: FlowLine[], entry: string) => {
+    const inFlow = new Set<number>();
+    const valid: number[][] = [];
+    for (let k = 0; k < route.length; k++)
+      for (let mask = 0; mask < 1 << k; mask++) {
+        const seq = [...route.keys()].filter((i) => i < k && mask & (1 << i)).concat(k);
+        if (route[seq[0]].source !== entry) continue;
+        const ordered = seq.every((m, n) => {
+          if (!n) return true;
+          const i = seq[n - 1];
+          const v = route[i].target;
+          // 次の手順は受け手 v から始まり、間にこの流れでたどれる手順が v へ着いていない。
+          return (
+            route[m].source === v &&
+            ![...inFlow].some((j) => j > i && j < m && route[j].target === v)
+          );
+        });
+        if (!ordered) continue;
+        valid.push(seq);
+        inFlow.add(k);
+      }
+    return valid;
+  };
   const pathEnds = (route: FlowLine[], entry: string, removed?: string) => {
     const found = new Set<string>();
-    for (let mask = 1; mask < 1 << route.length; mask++) {
-      const seq = route.map((_, i) => i).filter((i) => mask & (1 << i));
-      if (route[seq[0]].source !== entry) continue;
+    for (const seq of sequences(route, entry)) {
       if (seq.some((i) => route[i].source === removed || route[i].target === removed)) continue;
-      const ordered = seq.every((m, k) => {
-        if (!k) return true;
-        const i = seq[k - 1];
-        const v = route[i].target;
-        // 次の手順は受け手 v から始まり、間に v へ戻る手順がない。
-        return route[m].source === v && !route.slice(i + 1, m).some((l) => l.target === v);
-      });
       const last = route[seq.at(-1)!].target;
-      if (ordered && (last === entry || !route.some((l) => l.source === last))) found.add(last);
+      // 終点は、どの手順の送り手にもならない部品か、この流れの入口へ戻った所。
+      if (last === entry || !route.some((l) => l.source === last)) found.add(last);
     }
     return found;
   };
   const ends = (entry: string, removed?: string) =>
     routes.flatMap((route, r) => [...pathEnds(route, entry, removed)].map((id) => `${r}:${id}`));
   const flows = entries.filter((e) => ends(e).length);
+  const unreached = entries.filter((e) => !ends(e).length);
   const impacts = new Map<string, { impact: string; flows: string[] }>();
   const nodes = [...new Set(routes.flat().flatMap((l) => [l.source, l.target]))];
   for (const entry of flows)
@@ -641,14 +659,35 @@ function stepBruteForce(entries: string[], routes: FlowLine[][]) {
         impacts.set(id, { impact, flows: [entry] });
       else if (known.impact === impact) known.flows.push(entry);
     }
-  return { flows, impacts };
+  return { flows, unreached, impacts };
 }
+/**
+ * 入口の定義をそのまま書いた判定。自分への手順を除き、どの手順の受け手にもならない送り手が入口。
+ * そのような送り手のない、つながった部品の組では、書いた順で最初の送り手を入口にする。
+ * 入口は、送り手として最初に書いた順に並べる。
+ */
+function bruteEntries(route: FlowLine[]): string[] {
+  const moving = route.filter((l) => l.source !== l.target);
+  const senders = [...new Set(moving.map((l) => l.source))];
+  const linked = (id: string) => {
+    const seen = new Set([id]);
+    for (let size = 0; size !== seen.size;) {
+      size = seen.size;
+      for (const l of moving)
+        if (seen.has(l.source) || seen.has(l.target)) seen.add(l.source).add(l.target);
+    }
+    return seen;
+  };
+  const result = senders.filter((id) => !moving.some((l) => l.target === id));
+  for (const id of senders) if (!result.some((e) => linked(e).has(id))) result.push(id);
+  return senders.filter((id) => result.includes(id));
+}
+const sortImpacts = (m: Map<string, { impact: string; flows: string[] }>) =>
+  [...m].map(([id, v]) => [id, v.impact, [...v.flows].sort()]).sort();
 
 test('合意用の図の判定は、小さな手順の列をたくさん作り、総当たりの判定と結果が一致する', () => {
   let seed = 41;
   const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
-  const sort = (m: Map<string, { impact: string; flows: string[] }>) =>
-    [...m].map(([id, v]) => [id, v.impact, [...v.flows].sort()]).sort();
   for (let round = 0; round < 3000; round++) {
     const nodes = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].slice(0, 5 + Math.floor(random() * 2));
     const pick = () => nodes[Math.floor(random() * nodes.length)];
@@ -664,7 +703,122 @@ test('合意用の図の判定は、小さな手順の列をたくさん作り�
     const expected = stepBruteForce(entries, routes);
     const actual = stepFlowImpacts({ entries, routes });
     const label = JSON.stringify({ entries, routes });
-    assert.deepEqual([...actual.flows].sort(), [...expected.flows].sort(), label);
-    assert.deepEqual(sort(actual.impacts), sort(expected.impacts), label);
+    assert.deepEqual(actual.flows, expected.flows, label);
+    assert.deepEqual(actual.unreached, expected.unreached, label);
+    assert.deepEqual(sortImpacts(actual.impacts), sortImpacts(expected.impacts), label);
   }
+});
+
+test('合意用の章から入口も含めて判定し、入口の決め方とも独立の総当たりの判定と一致する', () => {
+  let seed = 7;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const base = parseDSL(
+    readFileSync('examples/agreement-order.infra', 'utf8'),
+  ).diagram!.agreement!.flows[0].chapters[0].steps.find((s) => s.perspective === 'network')!;
+  let multi = 0;
+  let merged = 0;
+  for (let round = 0; round < 3000; round++) {
+    const nodes = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].slice(0, 5 + Math.floor(random() * 2));
+    const pick = () => nodes[Math.floor(random() * nodes.length)];
+    // 複数の入口が同じ部品（n1）へ合流する形を多めに作る。自己ループ・輪・近道も含む。
+    const pairs = Array.from({ length: 3 + Math.floor(random() * 6) }, () => {
+      const source = pick();
+      return [source, random() < 0.3 ? 'n1' : pick()] as const;
+    });
+    const chapter = {
+      id: 'c',
+      label: '架空の章',
+      components: nodes,
+      steps: pairs.map(([source, target], i) => ({
+        ...base,
+        id: `s${i}`,
+        source,
+        target,
+        facts: [],
+      })),
+    };
+    const route = steps(pairs.map(([a, b]) => [a, b]));
+    const entries = bruteEntries(route);
+    const input = agreementStepFlows(chapter);
+    const label = JSON.stringify(pairs);
+    assert.deepEqual(input.entries, entries, label);
+    const expected = stepBruteForce(entries, [route]);
+    const actual = stepFlowImpacts(input);
+    assert.deepEqual(actual.flows, expected.flows, label);
+    assert.deepEqual(actual.unreached, expected.unreached, label);
+    assert.deepEqual(sortImpacts(actual.impacts), sortImpacts(expected.impacts), label);
+    if (entries.length > 1) multi++;
+    if (entries.filter((e) => route.some((l) => l.source === e && l.target === 'n1')).length > 1)
+      merged++;
+  }
+  // 生成した図に、入口が複数の図と、入口が同じ部品へ合流する図が十分に含まれている。
+  assert.ok(multi > 300, String(multi));
+  assert.ok(merged > 100, String(merged));
+});
+
+test('別の入口から同じ部品へ着く手順は、帰着とみなさず、どちらの流れも判定する', () => {
+  const result = stepFlowImpacts({
+    entries: ['u', 'v'],
+    routes: [
+      steps([
+        ['u', 'api'],
+        ['v', 'api'],
+        ['api', 'db'],
+      ]),
+    ],
+  });
+  assert.deepEqual(result.flows, ['u', 'v']);
+  assert.deepEqual(result.unreached, []);
+  assert.deepEqual(result.impacts.get('api'), { impact: 'stop', flows: ['u', 'v'] });
+  assert.deepEqual(result.impacts.get('db'), { impact: 'stop', flows: ['u', 'v'] });
+  const input = 'tests/fixtures/agreement-shared-entry.infra';
+  const note = '▲止まると全体停止（利用者の流れ、本人確認の流れ）：注文 API、注文データ';
+  const report = inspectAgreement(parseDSL(readFileSync(input, 'utf8')).diagram!.agreement!);
+  assert.equal(report.results[0].note, note);
+  assert.equal(report.flows, 2);
+  assert.match(inspectionScopeLine(report), /／点検した流れ 2 本／/);
+  const cli = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'inspect', input], {
+    encoding: 'utf8',
+  });
+  assert.equal(cli.status, 2, cli.stderr);
+  assert.ok(cli.stdout.includes(note), cli.stdout);
+});
+
+test('終点までたどれない入口は消さず、判断できないとして理由を添える', () => {
+  const parsed = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8'));
+  const agreement = structuredClone(parsed.diagram!.agreement!);
+  const chapter = agreement.flows[0].chapters[0];
+  const base = chapter.steps.find((s) => s.perspective === 'network')!;
+  const step = (id: string, source: string, target: string) => ({ ...base, id, source, target });
+  // 利用者の流れは API と注文データの間を行き来するだけで、終点に着かない。
+  chapter.steps = [
+    step('s1', 'customer', 'api'),
+    step('s2', 'api', 'database'),
+    step('s3', 'database', 'api'),
+    step('s4', 'identity', 'files'),
+  ];
+  const points = agreementSinglePoints(chapter);
+  assert.deepEqual(points.unreached, ['customer']);
+  assert.equal(points.checked, 1);
+  const report = inspectAgreement(agreement, chapter.id);
+  assert.deepEqual(
+    report.results.map((r) => [r.status, r.note]),
+    [
+      ['fail', '▲止まると全体停止（本人確認の流れ）：注文書'],
+      ['unknown', '利用者の流れ：この流れの終点をたどれない'],
+    ],
+  );
+  // どの流れも終点までたどれなければ、項目そのものを判断できないにする。
+  chapter.steps = chapter.steps.slice(0, 3);
+  const only = inspectAgreement(agreement, chapter.id);
+  assert.deepEqual(
+    only.results.map((r) => [r.status, r.note]),
+    [['unknown', '利用者の流れ：この流れの終点をたどれない']],
+  );
+  assert.equal(inspectionExitCode(only), 3);
+  // 自分への手順だけの章は入口がなく、点検した流れ 0 本の問題なし。
+  chapter.steps = [step('s1', 'api', 'api')];
+  const self = inspectAgreement(agreement, chapter.id);
+  assert.equal(self.results[0].status, 'pass');
+  assert.match(inspectionScopeLine(self), /点検した流れ 0 本/);
 });

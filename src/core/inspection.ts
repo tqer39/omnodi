@@ -33,6 +33,8 @@ export interface InspectionReport {
   /** 点検に使わなかった情報の種類。 */
   unread: string[];
   results: CheckResult[];
+  /** 合意用の図で、終点までたどって判定した流れの数。 */
+  flows?: number;
 }
 export function inspectionCounts(report: InspectionReport): Record<CheckStatus, number> {
   const counts = { pass: 0, fail: 0, unknown: 0 };
@@ -41,7 +43,7 @@ export function inspectionCounts(report: InspectionReport): Record<CheckStatus, 
 }
 /** 点検の先頭に置く 1 行。どこに出しても同じ文にする。 */
 export function inspectionScopeLine(report: InspectionReport): string {
-  return `点検の範囲：${report.mode}／点検した項目 ${report.results.length} 項目／読まなかったもの：${report.unread.join('、')}`;
+  return `点検の範囲：${report.mode}／点検した項目 ${report.results.length} 項目${report.flows === undefined ? '' : `／点検した流れ ${report.flows} 本`}／読まなかったもの：${report.unread.join('、')}`;
 }
 /** 件数の単位は項目。違反の件数（部品ごと）と混ざらないよう「件」は使わない。 */
 export function inspectionSummaryLine(report: InspectionReport, results = report.results): string {
@@ -183,7 +185,9 @@ function playbackRoutes(steps: AgreementStep[]): number[][] {
 /** ネットワーク観点の許可の手順だけを、書いた順と分岐に沿って並べる。 */
 export function agreementStepFlows(chapter: AgreementChapter): StepFlows {
   const network = chapter.steps.filter((s) => s.perspective === 'network');
-  const steps = network.filter((s) => s.intent === 'allow');
+  const allowed = network.filter((s) => s.intent === 'allow');
+  // 自分への手順だけでは流れの入口にしない。
+  const steps = allowed.filter((s) => s.source !== s.target);
   const targets = new Set(steps.map((s) => s.target));
   const entries = [...new Set(steps.map((s) => s.source))].filter((id) => !targets.has(id));
   // 入口のない往復だけの流れも外さず、書いた順で最初の送り手を入口にする。
@@ -205,39 +209,56 @@ export function agreementStepFlows(chapter: AgreementChapter): StepFlows {
     ),
   };
 }
-export function agreementSinglePoints(chapter: AgreementChapter): {
+export interface AgreementPoints {
   marks: Map<string, StopImpact>;
-  /** 章に流れが 2 つ以上あるときの、部品ごとの止まる流れの入口。 */
+  /** 章に入口が 2 つ以上あるときの、部品ごとの止まる流れの入口。 */
   flows?: Map<string, string[]>;
+  /** 終点までたどって判定した流れの数。 */
+  checked: number;
+  /** 入口として認めたが、終点までたどれない流れの入口。 */
+  unreached: string[];
   unknown?: string;
-} {
+}
+/** 終点までたどれない流れの理由の 1 行。 */
+export const unreachedNote = (unreached: string[], label: (id: string) => string) =>
+  `${unreached.map((id) => `${label(id)}の流れ`).join('、')}：この流れの終点をたどれない`;
+export function agreementSinglePoints(
+  chapter: AgreementChapter,
+  label: (id: string) => string = (id) => id,
+): AgreementPoints {
   const input = agreementStepFlows(chapter);
   if (!input.routes.some((r) => r.length))
     return {
       marks: new Map(),
+      checked: 0,
+      unreached: [],
       unknown: chapter.steps.some((s) => s.perspective === 'network')
         ? 'ネットワークの手順がすべて「止める」で、通れる経路がないため範囲の外'
         : 'この章にネットワークの手順がないため範囲の外',
     };
   const analysis = stepFlowImpacts(input);
-  if (!analysis.flows.length)
-    return { marks: new Map(), unknown: '入口から終点まで続く手順がないため経路が未定' };
+  const base = { checked: analysis.flows.length, unreached: analysis.unreached };
+  if (analysis.unreached.length && !analysis.flows.length)
+    return { ...base, marks: new Map(), unknown: unreachedNote(analysis.unreached, label) };
   const marks = new Map([...analysis.impacts].map(([id, v]) => [id, v.impact]));
-  return analysis.flows.length > 1
-    ? { marks, flows: new Map([...analysis.impacts].map(([id, v]) => [id, v.flows])) }
-    : { marks };
+  return input.entries.length > 1
+    ? { ...base, marks, flows: new Map([...analysis.impacts].map(([id, v]) => [id, v.flows])) }
+    : { ...base, marks };
 }
 export function inspectAgreement(agreement: Agreement, chapterId?: string): InspectionReport {
   const chapters = agreement.flows
     .flatMap((f) => f.chapters)
     .filter((c) => chapterId === undefined || c.id === chapterId);
   const label = (id: string) => agreement.components.find((c) => c.id === id)?.label ?? id;
+  const points = chapters.map((chapter) => ({
+    chapter,
+    points: agreementSinglePoints(chapter, label),
+  }));
   return {
     mode: '合意用の図・ネットワーク',
     unread: agreementUnread,
-    results: chapters.map((chapter) => {
-      const points = agreementSinglePoints(chapter);
-      return {
+    results: points.flatMap(({ chapter, points }) => [
+      {
         id: `single-point:${chapter.id}`,
         label: `1 か所で止まる部品（章「${chapter.label}」）`,
         group: 'other' as const,
@@ -246,7 +267,20 @@ export function inspectAgreement(agreement: Agreement, chapterId?: string): Insp
           : points.marks.size
             ? { status: 'fail' as const, note: impactNote(points.marks, label, points.flows) }
             : { status: 'pass' as const }),
-      };
-    }),
+      },
+      // 入口として認めた流れは、終点までたどれなくても黙って消さず、判断できないに数える。
+      ...(points.unreached.length && !points.unknown
+        ? [
+            {
+              id: `flow-ends:${chapter.id}`,
+              label: `流れの終点（章「${chapter.label}」）`,
+              group: 'other' as const,
+              status: 'unknown' as const,
+              note: unreachedNote(points.unreached, label),
+            },
+          ]
+        : []),
+    ]),
+    flows: points.reduce((sum, p) => sum + p.points.checked, 0),
   };
 }

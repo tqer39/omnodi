@@ -106,6 +106,14 @@ for (const { input, note, stop, count, label } of [
     count: 3,
     label: '▲ 止まると全体停止（利用者の流れ）',
   },
+  {
+    // 2 つの入口が同じ部品へ着く形。別の入口からの到着を帰着とみなさず、どちらの流れも残す。
+    input: 'tests/fixtures/agreement-shared-entry.infra',
+    note: '▲止まると全体停止（利用者の流れ、本人確認の流れ）：注文 API、注文データ',
+    stop: 'database',
+    count: 2,
+    label: '▲ 止まると全体停止（利用者の流れ、本人確認の流れ）',
+  },
 ])
   test(`近道と長い経路が 1 つの終点へ合流する図では、終点が止まると全体停止（画面・CLI・書き出し）：${input}`, async ({
     page,
@@ -188,7 +196,7 @@ for (const [width, height] of [
 
         await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
         await expect(page.locator('#inspection-scope')).toHaveText(
-          /^点検の範囲：合意用の図・ネットワーク／点検した項目 1 項目／読まなかったもの：冗長化の欄の値/,
+          /^点検の範囲：合意用の図・ネットワーク／点検した項目 1 項目／点検した流れ 1 本／読まなかったもの：冗長化の欄の値/,
         );
         await expect(page.locator('.node.single-point.stop')).toHaveCount(2);
         // 全体停止は二重枠、一部停止は太枠だけにして、色に頼らず区別する。

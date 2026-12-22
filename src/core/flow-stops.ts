@@ -82,33 +82,43 @@ export interface FlowImpact {
   flows: string[];
 }
 /**
- * 手順 i の次に進める手順。受け手 v から始まる、それより後に書かれた手順のうち、
- * 間に v へ戻る手順がないものだけにする。v へ戻る手順の後の手順は、戻った後に続ける。
+ * その流れでたどれる手順と、手順ごとの次の手順。手順 i（受け手 v）の次に進めるのは、
+ * v から始まる、より後に書かれた手順のうち、間にこの流れでたどれる手順が v へ着いていないものだけ。
+ * v へ着く手順の後は、着いた後に続ける。別の流れの手順が v へ着いても区切りにしない。
  */
-function nextSteps(route: FlowLine[], i: number): number[] {
-  const v = route[i].target;
-  const result: number[] = [];
-  for (let m = i + 1; m < route.length; m++) {
-    if (route[m].source === v) result.push(m);
-    if (route[m].target === v) break;
+function stepTransitions(route: FlowLine[], entry: string): Map<number, number[]> {
+  const next = new Map<number, number[]>();
+  for (let m = 0; m < route.length; m++) {
+    const from = [...next.keys()].filter((i) => {
+      const v = route[i].target;
+      return (
+        v === route[m].source &&
+        ![...next.keys()].some((k) => k > i && k < m && route[k].target === v)
+      );
+    });
+    if (route[m].source !== entry && !from.length) continue;
+    for (const i of from) next.get(i)!.push(m);
+    next.set(m, []);
   }
-  return result;
+  return next;
 }
 /**
  * 入口から書いた順に進んで着く終点と、終点までの経路にある手順。
- * 終点は、どの手順の送り手にもならない部品か、往復して戻った入口。
+ * 終点は、どの手順の送り手にもならない部品か、往復してこの流れの入口へ戻った所。
+ * 止めた部品に触れる手順は通れない。
  */
 function stepPaths(
   route: FlowLine[],
   entry: string,
   removed?: string,
 ): { ends: Set<string>; steps: number[] } {
+  const next = stepTransitions(route, entry);
   const usable = (i: number) => route[i].source !== removed && route[i].target !== removed;
   const forward = new Set<number>();
-  const queue = route.flatMap((l, i) => (l.source === entry && usable(i) ? [i] : []));
+  const queue = [...next.keys()].filter((i) => route[i].source === entry && usable(i));
   for (const i of queue) forward.add(i);
   while (queue.length)
-    for (const m of nextSteps(route, queue.shift()!))
+    for (const m of next.get(queue.shift()!)!)
       if (usable(m) && !forward.has(m)) {
         forward.add(m);
         queue.push(m);
@@ -119,7 +129,7 @@ function stepPaths(
   for (let size = -1; size !== onPath.size;) {
     size = onPath.size;
     for (const i of forward)
-      if (!onPath.has(i) && nextSteps(route, i).some((m) => onPath.has(m))) onPath.add(i);
+      if (!onPath.has(i) && next.get(i)!.some((m) => onPath.has(m))) onPath.add(i);
   }
   return {
     ends: new Set([...forward].filter(end).map((i) => route[i].target)),
@@ -130,12 +140,15 @@ function stepPaths(
  * 流れ（入口）ごとに、部品を止めると、その流れのどの終点にも届かなくなれば全体停止、
  * 届かなくなる終点が一部だけなら一部停止とする。分岐の結果ごとの終点は別に数える。
  * 部品が複数の流れに出るときは重いほうの影響と、その影響が出る流れを返す。
+ * 終点までたどれない入口は消さずに unreached に返す。
  */
 export function stepFlowImpacts(input: StepFlows): {
   flows: string[];
+  unreached: string[];
   impacts: Map<string, FlowImpact>;
 } {
   const flows: string[] = [];
+  const unreached: string[] = [];
   const impacts = new Map<string, FlowImpact>();
   const ends = (entry: string, removed?: string) =>
     input.routes.flatMap((route, r) =>
@@ -143,7 +156,10 @@ export function stepFlowImpacts(input: StepFlows): {
     );
   for (const entry of input.entries) {
     const all = ends(entry);
-    if (!all.length) continue;
+    if (!all.length) {
+      unreached.push(entry);
+      continue;
+    }
     flows.push(entry);
     const parts = new Set(
       input.routes.flatMap((route) =>
@@ -162,7 +178,7 @@ export function stepFlowImpacts(input: StepFlows): {
       else if (known.impact === impact) known.flows.push(entry);
     }
   }
-  return { flows, impacts };
+  return { flows, unreached, impacts };
 }
 
 export interface FlowFailure {
