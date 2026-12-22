@@ -7,6 +7,7 @@ import {
   agreementSpacingViolations,
   agreementTextLines,
   routeAgreement,
+  agreementLineKey,
 } from '../src/core/agreement-view.js';
 
 for (const fixture of [
@@ -75,6 +76,22 @@ test('探索を使わない割り当ても、二次元の部品と札・停止�
       assert.ok(performance.now() - start < 100, '決まった割り当ては100ms未満');
       if (map.nodes.length > 2) assert.ok(new Set(map.nodes.map((n) => n.x)).size >= 2);
       assert.deepEqual(agreementSpacingViolations(map), []);
+      for (const node of map.nodes) {
+        const outgoing = [
+          ...new Map(
+            map.steps
+              .filter((step) => step.source === node.component.id)
+              .map((step) => [agreementLineKey(step), routeAgreement(map, step, 0)]),
+          ).values(),
+        ];
+        for (const [i, line] of outgoing.entries())
+          for (const other of outgoing.slice(i + 1)) {
+            assert.ok(
+              Math.abs(line.points[1].y - other.points[1].y) >= 24,
+              '同じ端点から分かれる出口も24pxの行へ開く',
+            );
+          }
+      }
       for (const [i, step] of map.steps.entries())
         if (step.source === step.target && step.intent !== 'block') {
           const line = routeAgreement(map, step, i);
