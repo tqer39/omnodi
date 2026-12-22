@@ -51,6 +51,19 @@ for (const surface of ['本体', '共有 HTML'])
         );
         expect(orthogonal).toBe(true);
         await expectAgreementGeometry(page);
+        const scroll = await page.locator('.canvas').evaluate((canvas) => {
+          canvas.scrollTop = canvas.scrollHeight;
+          canvas.scrollLeft = canvas.scrollWidth;
+          const band = document.querySelector('.playback-panel')!.getBoundingClientRect();
+          window.scrollBy(0, canvas.getBoundingClientRect().bottom - band.top + 20);
+          return {
+            horizontal: canvas.scrollWidth > canvas.clientWidth + 1,
+            bottom: canvas.querySelector('svg')!.getBoundingClientRect().bottom,
+            band: document.querySelector('.playback-panel')!.getBoundingClientRect().top,
+          };
+        });
+        expect(scroll.bottom).toBeLessThanOrEqual(scroll.band);
+        if (scroll.horizontal) await expect(page.locator('.map-scroll-note')).toBeVisible();
         await page.getByRole('button', { name: '次のステップ', exact: true }).click();
         await expectAgreementGeometry(page);
         expect(

@@ -390,7 +390,6 @@ export function mountAgreement(
       };
       return { group, heading: agreementHeading(group) };
     });
-    const fullHeadings = headings.filter(({ heading }) => heading.shortened);
     let content = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">${escape([...headings.map(({ group }) => group.label), description || 'この観点のステップはありません。'].join('。'))}</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
     content += layout.groups
       .map(
@@ -466,23 +465,30 @@ export function mountAgreement(
             length: Math.hypot(p.x - line.points[j].x, p.y - line.points[j].y),
           }))
           .sort((a, b) => b.length - a.length)
+          .flatMap((segment) =>
+            [0.5, 0.25, 0.75].map((t) => ({
+              ...segment,
+              x: segment.a.x + (segment.b.x - segment.a.x) * t,
+              y: segment.a.y + (segment.b.y - segment.a.y) * t,
+              room: Math.min(t, 1 - t) * segment.length,
+            })),
+          )
           .find(
-            ({ a, b, length }) =>
-              length > 20 &&
+            ({ x, y, room }) =>
+              room >= 10 &&
+              Math.hypot(x - line.endX, y - line.endY) >= 20 &&
               !(
-                (a.x + b.x) / 2 > line.badge.x - 10 &&
-                (a.x + b.x) / 2 < line.badge.x + line.badge.width + 10 &&
-                (a.y + b.y) / 2 > line.badge.y - 10 &&
-                (a.y + b.y) / 2 < line.badge.y + line.badge.height + 10
+                x > line.badge.x - 10 &&
+                x < line.badge.x + line.badge.width + 10 &&
+                y > line.badge.y - 10 &&
+                y < line.badge.y + line.badge.height + 10
               ),
           );
         const directionArrow =
           active && reduced.matches && s.intent === 'block' && arrowSegment
             ? (() => {
-                const { a, b, length } = arrowSegment;
-                const x = (a.x + b.x) / 2,
-                  y = (a.y + b.y) / 2,
-                  dx = (b.x - a.x) / length,
+                const { a, b, length, x, y } = arrowSegment;
+                const dx = (b.x - a.x) / length,
                   dy = (b.y - a.y) / length;
                 return `<g mask="url(#flow-mask)"><path class="flow-direction" d="M ${x + dx * 6} ${y + dy * 6} L ${x - dx * 5 + dy * 4} ${y - dy * 5 - dx * 4} L ${x - dx * 5 - dy * 4} ${y - dy * 5 + dx * 4} Z"/></g>`;
               })()
@@ -750,11 +756,7 @@ export function mountAgreement(
       );
     }
     const fullNotes = [
-      ...new Set([
-        ...fullHeadings.map(({ group }) => group.label),
-        ...overflowDetails.map((r) => r.fullText ?? r.text),
-        ...omittedSubtitles,
-      ]),
+      ...new Set([...overflowDetails.map((r) => r.fullText ?? r.text), ...omittedSubtitles]),
     ];
     if (fullNotes.length) svg.dataset.annotationLegend = JSON.stringify(fullNotes);
     else delete svg.dataset.annotationLegend;
@@ -1070,7 +1072,7 @@ export function mountAgreement(
     }
     el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
     el('.details').innerHTML =
-      `<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${fullHeadings.length ? `<section class="heading-details" aria-label="見出しの全文"><p><strong>見出しの全文</strong></p><ul>${fullHeadings.map(({ group }) => `<li>${escape(group.label)}</li>`).join('')}</ul></section>` : ''}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
+      `<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
     const newListKey = `${cachedKey}:${detailed}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;

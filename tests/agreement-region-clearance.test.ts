@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { assignedAgreement } from '../src/core/agreement-assigned.js';
+import { agreementAnnotations } from '../src/core/agreement-details.js';
 import { parseDSL } from '../src/core/parser.js';
 import {
   layoutAgreement,
@@ -143,4 +145,78 @@ test('送り手と受け手の区画を出入りする横断は妨げない', ()
     undecided: false,
   }));
   assert.deepEqual(agreementSpacingViolations(map), []);
+});
+
+for (const perspective of ['network', 'security'] as const)
+  for (const assigned of [false, true])
+    test(`複数区画の仮と停止でも枠・札・線の間隔を保つ ${perspective}/${assigned}`, () => {
+      const data = fixture(),
+        chapter = data.flows[0].chapters[0];
+      for (const component of data.components) {
+        const zone = component.facts.find((f) => f.key === 'zone')!;
+        component.facts.push({ ...zone, key: 'trust' });
+      }
+      chapter.steps.forEach((step, i) => {
+        step.perspective = perspective;
+        if (i === 1) step.intent = 'block';
+        if (i === 2)
+          step.facts.push({ key: 'permission', state: 'tentative', value: '資料の受け渡し' });
+      });
+      const initial = layoutAgreement(data, chapter, perspective, true);
+      const map = assigned ? assignedAgreement(initial) : initial;
+      assert.deepEqual(agreementSpacingViolations(map), []);
+      for (const [i, step] of map.steps.entries()) {
+        const line = routeAgreement(map, step, i);
+        if (line.leader) {
+          const anchor = line.leader[0];
+          assert.ok(
+            line.points
+              .slice(1)
+              .some((p, j) =>
+                agreementSegmentIntersects(
+                  line.points[j],
+                  p,
+                  { ...anchor, width: 0, height: 0 },
+                  0.01,
+                ),
+              ),
+            '引き出し線の始点を自分の主線に載せる',
+          );
+        } else if (!step.facts.length) assert.equal(line.leader, undefined);
+        if (step.intent === 'block') {
+          const target = map.nodes.find((n) => n.component.id === step.target)!;
+          assert.ok(
+            line.endX < target.x ||
+              line.endX > target.x + target.width ||
+              line.endY < target.y ||
+              line.endY > target.y + target.height,
+          );
+        }
+      }
+    });
+
+test('くわしい注記は区画の枠を覆わない', () => {
+  const data = fixture(),
+    map = layoutAgreement(data, data.flows[0].chapters[0], 'network');
+  const notes = agreementAnnotations(
+    map,
+    map.steps.map((s, i) => ({
+      id: s.id,
+      text: '通信の条件を確認します',
+      provisional: false,
+      anchor: routeAgreement(map, s, i),
+    })),
+  );
+  assert.ok(notes.length > 0);
+  for (const box of notes)
+    for (const g of map.groups) {
+      const corners = [
+        { x: g.x, y: g.y },
+        { x: g.x + g.width, y: g.y },
+        { x: g.x + g.width, y: g.y + g.height },
+        { x: g.x, y: g.y + g.height },
+      ];
+      for (const [i, p] of corners.entries())
+        assert.equal(agreementSegmentIntersects(p, corners[(i + 1) % 4], box, 3), false);
+    }
 });

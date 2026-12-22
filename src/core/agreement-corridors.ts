@@ -15,6 +15,7 @@ import {
   agreementSpacingViolations,
   agreementGroupSegmentAllowed,
   agreementHeading,
+  agreementGroupBorders,
   tentative,
 } from './agreement-view.js';
 
@@ -22,7 +23,7 @@ export const agreementClearance = 16;
 export const agreementLanePitch = 24;
 const unit = 12;
 // 枠の外側に複数の24px通路を残し、隣の区画の縁へ押し付けない。
-const regionMargin = agreementLanePitch * 5;
+const regionMargin = agreementLanePitch * 2 + unit;
 const regionSeparation = agreementLanePitch * 3;
 /** 隣接する格子辺の候補を分類する。0は交差検査が必要、1は部品内、2は空き。 */
 export function agreementGridOccupancy(
@@ -101,13 +102,16 @@ function grid(base: AgreementMap, width: number, expansion = 0): AgreementMap {
     : [{ id: '', label: '', x: 0, y: 0, width: 0, height: 0, tentative: false, undecided: true }];
   const entries = grouped.map((g) => ({ g, nodes: base.nodes.filter((n) => n.group === g.id) }));
   const regional = base.groups.length > 0;
+  const outerMargin = regionMargin + Math.min(2, expansion) * agreementLanePitch;
+  const preferredGap = 96 + expansion * agreementLanePitch;
+  const regionCapacity = 3 * 180 + 2 * preferredGap + 48 <= width - outerMargin * 2 ? 3 : 2;
   const slots = entries.map((e) =>
     regional
-      ? Math.min(2, Math.ceil(e.nodes.length / 2))
+      ? Math.min(regionCapacity, Math.ceil(e.nodes.length / 2))
       : Math.ceil(e.nodes.length / (e.nodes.length > 10 ? 3 : 2)),
   );
   const columns = Math.min(
-    regional ? 2 : 6,
+    regional ? regionCapacity : 6,
     Math.max(
       2,
       slots.reduce((a, b) => a + b, 0),
@@ -124,25 +128,29 @@ function grid(base: AgreementMap, width: number, expansion = 0): AgreementMap {
     regional ? 96 : 48,
     Math.floor(
       (regional
-        ? (width - regionMargin * 2 - regionSeparation) / columns - nodeWidth
+        ? (width - outerMargin * 2 - 48 - columns * nodeWidth) / Math.max(1, columns - 1)
         : (width - 96 - columns * nodeWidth - Math.max(0, entries.length - 1) * 24) /
           Math.max(1, columns - 1)) / unit,
     ) * unit,
   );
-  const cell = nodeWidth + Math.min((regional ? 96 : 60) + expansion * 24, maxGap);
+  const cell = nodeWidth + Math.min(regional ? preferredGap : 60 + expansion * 24, maxGap);
+  const regionWidths = slots.map((count) =>
+    regional ? nodeWidth + (count - 1) * cell + 48 : count * cell,
+  );
   const bands: number[][] = [[]];
-  let occupied = 0;
+  let occupied = 0,
+    occupiedWidth = 0;
   entries.forEach((_, i) => {
     if (
       occupied &&
       (occupied + slots[i] > columns ||
-        (regional &&
-          (occupied + slots[i]) * cell + bands.at(-1)!.length * regionSeparation >
-            width - regionMargin * 2))
+        (regional && occupiedWidth + regionSeparation + regionWidths[i] > width - outerMargin * 2))
     ) {
       bands.push([]);
       occupied = 0;
+      occupiedWidth = 0;
     }
+    occupiedWidth += (bands.at(-1)!.length ? regionSeparation : 0) + regionWidths[i];
     bands.at(-1)!.push(i);
     occupied += slots[i];
   });
@@ -150,17 +158,30 @@ function grid(base: AgreementMap, width: number, expansion = 0): AgreementMap {
     72 + Math.ceil(new Set(base.steps.map(agreementLineKey)).size / 3) * 12 + expansion * 24;
   const nodes: AgreementMap['nodes'] = [],
     groups: AgreementMap['groups'] = [];
-  let top = regional ? regionMargin + agreementLanePitch : 24;
+  let top = regional ? outerMargin + agreementLanePitch : 24;
   for (const band of bands) {
-    let left = regional ? regionMargin + agreementLanePitch : 48;
+    let left = regional ? outerMargin + agreementLanePitch : 48;
     let bottom = top;
     for (const index of band) {
       const { g, nodes: members } = entries[index];
       const count = slots[index],
-        headingWidth = count * cell,
+        headingWidth = regionWidths[index],
+        crossingStops = new Set(
+          base.steps
+            .filter(
+              (s) =>
+                s.intent === 'block' &&
+                members.some((n) => n.component.id === s.source) &&
+                !members.some((n) => n.component.id === s.target),
+            )
+            .map(agreementLineKey),
+        ).size,
+        headingInset = crossingStops
+          ? Math.min(headingWidth / 3, 24 + Math.ceil(crossingStops / 2) * 48)
+          : 10,
         headingHeight =
-          agreementHeading({ ...g, width: headingWidth, headingWidth, fullHeading: true }).lines
-            .length * 19,
+          agreementHeading({ ...g, width: headingWidth, headingWidth, headingInset }).lines.length *
+          19,
         header =
           Math.ceil(
             Math.max(
@@ -225,14 +246,13 @@ function grid(base: AgreementMap, width: number, expansion = 0): AgreementMap {
         ...g,
         x: left - (regional ? 24 : 12),
         y: top - (regional ? 24 : 12),
-        width: count * cell,
+        width: regionWidths[index],
         height: height + (regional ? 24 : 12),
         headingWidth,
-        fullHeading: true,
-        headingInset: undefined,
+        headingInset,
       });
       bottom = Math.max(bottom, top + height);
-      left += count * cell + (regional ? regionSeparation : 24);
+      left += regionWidths[index] + (regional ? regionSeparation : 24);
     }
     top = bottom + (regional ? regionSeparation + agreementLanePitch : 72);
   }
@@ -309,12 +329,7 @@ function routeGrid(
     width: (g.headingWidth ?? g.width) - 2 * ((g.headingInset ?? 10) - 2),
     height: agreementHeading(g).lines.length * 19,
   }));
-  const frames = map.groups.flatMap((g) => [
-    { x: g.x, y: g.y, width: g.width, height: 0 },
-    { x: g.x, y: g.y + g.height, width: g.width, height: 0 },
-    { x: g.x, y: g.y, width: 0, height: g.height },
-    { x: g.x + g.width, y: g.y, width: 0, height: g.height },
-  ]);
+  const frames = agreementGroupBorders(map.groups);
   const nodeMarks = map.nodes.filter((n) => tentative(n.component.facts)).map(agreementNodeBadge);
   const fixed = [...map.nodes, ...headings, ...nodeMarks];
   const result = new Map<string, AgreementLine>();
@@ -607,6 +622,7 @@ function routeGrid(
         target &&
         (source.get(root[current.id])!.end.x !== target.end.x ||
           source.get(root[current.id])!.end.y !== target.end.y) &&
+        groupAllowed(target.out, target.end) &&
         !extra.some((b) => hits(target.end, target.out, b)) &&
         !existingParallel(target.end, target.out) &&
         !selfHits(target.out, target.end)
@@ -722,6 +738,7 @@ function routeGrid(
         const box = { x: p.end.x - 9, y: p.end.y - 9, width: 18, height: 18 };
         return (
           inside(p.end) &&
+          groupAllowed(p.out, p.end) &&
           ![...fixed, ...labels].some((r) => overlap(box, r, 16)) &&
           !segments.some((s) => hits(s.a, s.b, box)) &&
           !fixed.some((r) => hits(p.end, p.out, r))

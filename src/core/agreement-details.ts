@@ -4,6 +4,7 @@ import {
   factText,
   agreementNodeBadge,
   agreementHeading,
+  agreementGroupBorders,
   agreementLineKey,
   agreementSegmentIntersects,
   agreementTextLines,
@@ -83,6 +84,7 @@ export function agreementAnnotations(
     ...map.nodes,
     ...routes.map((r) => r.badge),
     ...routes.map((r) => ({ x: r.endX - 11, y: r.endY - 11, width: 22, height: 22 })),
+    ...agreementGroupBorders(map.groups),
     ...map.groups.map((g) => ({
       x: g.x + (g.headingInset ?? 10) - 2,
       y: g.y + 6,

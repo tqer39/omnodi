@@ -465,9 +465,6 @@ nav button {
   }
 }
 
-.heading-details {
-  overflow-wrap: anywhere;
-}
 .diagram-layout {
   display: grid;
   min-width: 0;

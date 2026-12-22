@@ -670,7 +670,17 @@ test('止める線は送り手の境界で終わり、機密の部品に到達�
       line.endY === boundary.y ||
       line.endY === boundary.y + boundary.height,
   );
-  assert.ok(line.endX < target.x);
+  const dx = target.x - source.x,
+    dy = target.y - source.y;
+  assert.ok(
+    Math.abs(dx) > Math.abs(dy)
+      ? dx > 0
+        ? line.endX < target.x
+        : line.endX > target.x + target.width
+      : dy > 0
+        ? line.endY < target.y
+        : line.endY > target.y + target.height,
+  );
 });
 
 test('境界を示せる停止線は受け手がある側へ向ける', () => {
@@ -1006,7 +1016,7 @@ test('区画内で三部品が続いても途中の送り手と受け手の枠�
   assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
-test('既存の短縮表示を保ち、配置では長い見出しの全文と状態を残す', () => {
+test('長い見出しは全文と仮・未定の印を折り返して残す', () => {
   for (const state of [
     { tentative: true, undecided: false, suffix: '（仮）' },
     { tentative: false, undecided: true, suffix: '未定' },
@@ -1017,9 +1027,9 @@ test('既存の短縮表示を保ち、配置では長い見出しの全文と�
       width: 68,
       ...state,
     });
-    assert.ok(heading.shortened);
-    assert.ok(heading.lines.length <= 2);
-    assert.ok(heading.text.endsWith('…' + state.suffix));
+    assert.equal(heading.shortened, false);
+    assert.equal(heading.lines.join(''), '長'.repeat(120) + state.suffix);
+    assert.ok(heading.text.endsWith(state.suffix));
   }
   const data = structuredClone(agreement);
   const before = layoutAgreement(data, data.flows[0].chapters[0], 'network');
