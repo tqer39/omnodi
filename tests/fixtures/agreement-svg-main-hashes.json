@@ -1,0 +1,236 @@
+[
+  {
+    "input": "examples/agreement-order.infra",
+    "perspective": "process",
+    "detail": "simple",
+    "sha256": "f9a25d24bee373c4569c1c94e1a35cd11b2465098dc8ce6f071e2aa1bef9c9cc"
+  },
+  {
+    "input": "examples/agreement-order.infra",
+    "perspective": "process",
+    "detail": "full",
+    "sha256": "03dbcd3c86188303c971fbbd96c9703afc34752122255e0fc6626b4885cbcf35"
+  },
+  {
+    "input": "examples/agreement-order.infra",
+    "perspective": "network",
+    "detail": "simple",
+    "sha256": "e6b6275a74951e5397a68a93d33c1022a2d9e1b92dca6455ef65a89e7a96f9e1"
+  },
+  {
+    "input": "examples/agreement-order.infra",
+    "perspective": "network",
+    "detail": "full",
+    "sha256": "25b0c3a36051a008743888505c579010de0caf7ecf41e38d324576ef3927682b"
+  },
+  {
+    "input": "examples/agreement-order.infra",
+    "perspective": "authentication",
+    "detail": "simple",
+    "sha256": "47df6908af4d6e364182325d585b5745981f74919ada7406afdb26c14b53a411"
+  },
+  {
+    "input": "examples/agreement-order.infra",
+    "perspective": "authentication",
+    "detail": "full",
+    "sha256": "3265e5a6c14bca8026b3afc3f1ba7f0b31844365a93286001dec40847c862e49"
+  },
+  {
+    "input": "examples/agreement-order.infra",
+    "perspective": "security",
+    "detail": "simple",
+    "sha256": "5170eefadb7cdfa4ca79192818542e0678496f4d4d75e093a12a8afb75a37848"
+  },
+  {
+    "input": "examples/agreement-order.infra",
+    "perspective": "security",
+    "detail": "full",
+    "sha256": "6ba40b6bd9a347f6e09c35214a0d3b12707f3dc8ae9275cffaeedaefe4a92af1"
+  },
+  {
+    "input": "examples/agreement-source.infra",
+    "perspective": "process",
+    "detail": "simple",
+    "sha256": "0e4d522a706633457c53304cbf521622da70e8e976514d0d3839ecaf62124ee3"
+  },
+  {
+    "input": "examples/agreement-source.infra",
+    "perspective": "process",
+    "detail": "full",
+    "sha256": "1dd620e4e832dc5317ebb8fda4945016ad2efb226574539d7eb6c5c2d59c48cd"
+  },
+  {
+    "input": "examples/agreement-source.infra",
+    "perspective": "process",
+    "detail": "source",
+    "sha256": "d3fa529e0be8e48d2f2d5bdbbe5094ceba13a76d756261d32dd09faa43091d28"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/boundary-long-stops.infra",
+    "perspective": "network",
+    "detail": "simple",
+    "sha256": "1a5a04a4b9c81a91a49ec5f71b767b8f1c56b1a20cbd8fcb72686a9b470a6572"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/boundary-long-stops.infra",
+    "perspective": "network",
+    "detail": "full",
+    "sha256": "7c5b5d9067d34f9990a3c746469a12fec81668610cd1b9fc243403a01947fa5b"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/boundary-stops.infra",
+    "perspective": "network",
+    "detail": "simple",
+    "sha256": "216ca9d677492b58a580343f8af015d6c9b7ddeb81989ce70db31d8d6c793eed"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/boundary-stops.infra",
+    "perspective": "network",
+    "detail": "full",
+    "sha256": "0f0d151b2fe0a83b246b7445482b2b7745a7b1345be2b66a691f15b8ad662189"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/branch-width.infra",
+    "perspective": "process",
+    "detail": "simple",
+    "sha256": "67ac33087496a14b131dd6deaf2ebb3dfc9779eac44d6ea316b1b7a7139b4fbb"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/branch-width.infra",
+    "perspective": "process",
+    "detail": "full",
+    "sha256": "b9dfce0cfd69e16a71b8bba3f9dab665c917d7866dfdbd270ec39813ce92e9b8"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/network-12-chain.infra",
+    "perspective": "network",
+    "detail": "simple",
+    "sha256": "ab3bb531aa7d9b62f2778cc8a5083a74ee98754cb69626a08990c61ae3ecda04"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/network-12-chain.infra",
+    "perspective": "network",
+    "detail": "full",
+    "sha256": "8adc2106a7585436a182d6cc373e6eecf0143560cd41232a6aa71c168b542b5f"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/network-3-return.infra",
+    "perspective": "network",
+    "detail": "simple",
+    "sha256": "09e9662539b993a3e3749ae7b408f220eb8511ead809973bf4c3da331cfe86b9"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/network-3-return.infra",
+    "perspective": "network",
+    "detail": "full",
+    "sha256": "fc677594c00b55b95fe3f3d0124d1a59c6811adb0e89b1b17f5e5de39547655c"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/network-9-return.infra",
+    "perspective": "network",
+    "detail": "simple",
+    "sha256": "3731f28c957c555ef8798b89e83a86768c9bbbec84b7aff7aaf3d76c067d0486"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/network-9-return.infra",
+    "perspective": "network",
+    "detail": "full",
+    "sha256": "0952bb0486f6af2ad482cb1d2e37a8f9f3b71e9139647c7eeb3a622d09d530a9"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/self-column.infra",
+    "perspective": "process",
+    "detail": "simple",
+    "sha256": "7f0c9eaeea20b06799376ce5eec6b31e8bacdab820f06c5f9d76036938bcf04a"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/self-column.infra",
+    "perspective": "process",
+    "detail": "full",
+    "sha256": "4ee1046e427b3dd7bde2b793b41de70c2f77351b56a58b8ab23784a091e98d6a"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-dense.infra",
+    "perspective": "process",
+    "detail": "simple",
+    "sha256": "9d232cac88a8641c6df5ec0178871cfa57d42e92986b4aceadd42c8bb6554c49"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-dense.infra",
+    "perspective": "process",
+    "detail": "full",
+    "sha256": "685998c3791c5b17b4a0b2bdcdba20fbcd59b88ef299db2edb5d2d4359575e2c"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-roadmap.infra",
+    "perspective": "process",
+    "detail": "simple",
+    "sha256": "6e519b381c3d363981e7f5a4d45d8c445f0683ade0553c84958e4e53b2070cc7"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-roadmap.infra",
+    "perspective": "process",
+    "detail": "full",
+    "sha256": "4d772c3a637767697466ed2ce5548e8d8350e44c88d1f6201166007d98ef4548"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-roadmap.infra",
+    "perspective": "network",
+    "detail": "simple",
+    "sha256": "6f61071a82102574468f5a1553c264b03d3523c9c58a9222ac87a7e25f5493b5"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-roadmap.infra",
+    "perspective": "network",
+    "detail": "full",
+    "sha256": "50bc3589d0cbdfd015053e43be5c9c3236e377cc2e6ad6bffea86d74cd79722e"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-roadmap.infra",
+    "perspective": "authentication",
+    "detail": "simple",
+    "sha256": "d9f39e572edf16593230c0414772694829b0479f334fd2c8ff54802e8533b6d4"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-roadmap.infra",
+    "perspective": "authentication",
+    "detail": "full",
+    "sha256": "455291dc5518b3ee187b8657b9e70627fe734de4f209aacb61ebda74ea2bb2dd"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-roadmap.infra",
+    "perspective": "security",
+    "detail": "simple",
+    "sha256": "d7ad5bedab8d870f3516d89d242e23f7acdb4391ce78831f3e40f6124b37b89f"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-roadmap.infra",
+    "perspective": "security",
+    "detail": "full",
+    "sha256": "1372e6207c5d0c2e011da18240d3afdccad2d3b0deda5c0900b66c6e3611c4fc"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-signin.infra",
+    "perspective": "authentication",
+    "detail": "simple",
+    "sha256": "9b7ff4fd3dbe6cf89c6f3f677cc67a9a59554629321f1d34820022e2af17bfb6"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/spacing-signin.infra",
+    "perspective": "authentication",
+    "detail": "full",
+    "sha256": "1250114a535df81bf3918272a1a9f69a00d13303ca989c9f467c50d9e7c4f2b6"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/tentative-routes.infra",
+    "perspective": "process",
+    "detail": "simple",
+    "sha256": "72e64501a8d5eb18e7d7d3b51c0d61bea3128aa0e5ef62c98879f866cae9dd2e"
+  },
+  {
+    "input": "tests/fixtures/agreement-review/tentative-routes.infra",
+    "perspective": "process",
+    "detail": "full",
+    "sha256": "9a338d2f6a2782f9232b74d379c55d56dbb552ad6d2f0f3b9996f649503dc668"
+  }
+]

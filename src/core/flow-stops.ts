@@ -107,34 +107,38 @@ export function stepReached(route: FlowLine[], entry: string): Set<string> {
 /**
  * 入口から書いた順に進んで着く終点と、終点までの経路にある手順。
  * 終点は、どの手順の送り手にもならない部品か、往復してこの流れの入口へ戻った所。
- * 止めた部品に触れる手順は通れない。
+ * 終点ごとに、そこへ着くどの経路にも出る部品（止めるとその終点へ届かなくなる部品）を返す。
+ * 各手順はひとつ前の手順 1 つから続き、入口から始まる手順は直接たどれるので、経路は手順の木の
+ * 根（入口から始まる手順）からの道筋になる。部品を止めた後に届く手順は、道筋にその部品が出ない手順だけ。
  */
 function stepPaths(
   route: FlowLine[],
   entry: string,
-  removed?: string,
-): { ends: Set<string>; steps: number[] } {
+  budget: { used: number; limit: number },
+): { ends: Map<string, Set<string>>; steps: number[] } | undefined {
   const next = stepTransitions(route, entry);
-  const usable = (i: number) => route[i].source !== removed && route[i].target !== removed;
-  const forward = new Set<number>();
-  const queue = [...next.keys()].filter((i) => route[i].source === entry && usable(i));
-  for (const i of queue) forward.add(i);
-  while (queue.length)
-    for (const m of next.get(queue.shift()!)!)
-      if (usable(m) && !forward.has(m)) {
-        forward.add(m);
-        queue.push(m);
-      }
-  const end = (i: number) =>
-    route[i].target === entry || !route.some((l) => l.source === route[i].target);
+  const parent = new Map<number, number>();
+  for (const [from, list] of next) for (const m of list) parent.set(m, from);
+  const senders = new Set(route.map((l) => l.source));
+  const end = (i: number) => route[i].target === entry || !senders.has(route[i].target);
   // 次の手順はいつも後に書かれているので、後ろから 1 度たどれば終点へ続く手順が決まる。
   const onPath = new Set<number>();
-  for (const i of [...forward].sort((x, y) => y - x))
+  for (const i of [...next.keys()].sort((x, y) => y - x))
     if (end(i) || next.get(i)!.some((m) => onPath.has(m))) onPath.add(i);
-  return {
-    ends: new Set([...forward].filter(end).map((i) => route[i].target)),
-    steps: [...onPath].sort((x, y) => x - y),
-  };
+  const ends = new Map<string, Set<string>>();
+  for (const i of next.keys()) {
+    if (!end(i)) continue;
+    const parts = new Set<string>();
+    // 入口から始まる手順は、前の手順を通らずに直接たどれるので、そこで道筋の根とする。
+    for (let j: number | undefined = i; j !== undefined;) {
+      if (++budget.used > budget.limit) return undefined;
+      parts.add(route[j].source).add(route[j].target);
+      j = route[j].source === entry ? undefined : parent.get(j);
+    }
+    const known = ends.get(route[i].target);
+    ends.set(route[i].target, known ? new Set([...known].filter((id) => parts.has(id))) : parts);
+  }
+  return { ends, steps: [...onPath].sort((x, y) => x - y) };
 }
 /**
  * 流れ（入口）ごとに、部品を止めると、その流れのどの終点にも届かなくなれば全体停止、
@@ -142,38 +146,53 @@ function stepPaths(
  * 部品が複数の流れに出るときは重いほうの影響と、その影響が出る流れを返す。
  * 終点までたどれない入口は消さずに unreached に返す。
  */
-export function stepFlowImpacts(input: StepFlows): {
+/**
+ * 終点からさかのぼってたどる手順の数の上限。手順が長く、分岐の列も多い図で固まらないよう、
+ * 超えたら一部の列だけで判定せず、tooLarge を返して判断できないとする。
+ */
+export const stepWalkLimit = 20_000_000;
+export function stepFlowImpacts(
+  input: StepFlows,
+  limit = stepWalkLimit,
+): {
   flows: string[];
   unreached: string[];
   impacts: Map<string, FlowImpact>;
+  tooLarge?: true;
 } {
   const flows: string[] = [];
   const unreached: string[] = [];
   const impacts = new Map<string, FlowImpact>();
   // 自分への手順はどこへも進まず、入口への帰着にもしない。
   const routes = input.routes.map((route) => route.filter((l) => l.source !== l.target));
-  const ends = (entry: string, removed?: string) =>
-    routes.flatMap((route, r) =>
-      [...stepPaths(route, entry, removed).ends].map((id) => `${r}:${id}`),
-    );
+  const budget = { used: 0, limit };
   for (const entry of input.entries) {
-    const all = ends(entry);
-    if (!all.length) {
+    const found = routes.map((route) => stepPaths(route, entry, budget));
+    if (found.some((p) => !p))
+      return { flows: [], unreached: [], impacts: new Map(), tooLarge: true };
+    const paths = found as NonNullable<(typeof found)[number]>[];
+    const all = paths.reduce((sum, p) => sum + p.ends.size, 0);
+    if (!all) {
       unreached.push(entry);
       continue;
     }
     flows.push(entry);
+    // 部品ごとに、止めると届かなくなる終点（分岐の結果ごとに別に数える）の数。
+    const lostEnds = new Map<string, number>();
+    for (const p of paths)
+      for (const parts of p.ends.values())
+        for (const id of parts) lostEnds.set(id, (lostEnds.get(id) ?? 0) + 1);
     const parts = new Set(
-      routes.flatMap((route) =>
-        stepPaths(route, entry).steps.flatMap((i) => [route[i].source, route[i].target]),
+      routes.flatMap((route, r) =>
+        paths[r].steps.flatMap((i) => [route[i].source, route[i].target]),
       ),
     );
     for (const id of parts) {
-      if (input.entries.includes(id)) continue;
-      const left = new Set(ends(entry, id));
-      const lost = all.filter((e) => !left.has(e)).length;
+      // 入口を外すのは、その入口が起点の流れだけ。別の流れの入口でも、この流れの途中なら止まる対象として数える。
+      if (id === entry) continue;
+      const lost = lostEnds.get(id) ?? 0;
       if (!lost) continue;
-      const impact: StopImpact = lost === all.length ? 'stop' : 'partial';
+      const impact: StopImpact = lost === all ? 'stop' : 'partial';
       const known = impacts.get(id);
       if (!known || (known.impact === 'partial' && impact === 'stop'))
         impacts.set(id, { impact, flows: [entry] });

@@ -601,3 +601,44 @@ test('止まる部品の印とアプリの処理を同じ SVG に書き出して
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+test('別の流れの入口でも、ある流れの途中で通るなら、その流れの印と説明に出す（画面・書き出し）', async ({
+  page,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-entry-crossing-'));
+  const input = 'tests/fixtures/agreement-entry-crossing.infra';
+  const run = (format: string, output: string) =>
+    execFileSync(process.execPath, [
+      'dist/cli.js',
+      format,
+      input,
+      '--style',
+      'agreement',
+      '--perspective',
+      'network',
+      '--single-points',
+      'true',
+      '--out',
+      output,
+    ]);
+  try {
+    const html = join(folder, 'crossing.html');
+    run('html', html);
+    await page.goto(pathToFileURL(html).href);
+    // 注文 API は自分の流れの入口だが、本人確認の流れでは注文データへ届く唯一の経路の途中にある。
+    const api = page.locator('.node[data-component="api"]');
+    await expect(api).toHaveClass(/single-point stop/);
+    await expect(api.locator('> title')).toContainText('（本人確認の流れ）');
+    await expect(page.locator('.node[data-component="database"]')).toHaveClass(/stop/);
+    await expect(
+      page.locator('.diagram-annotation[data-point="api"], [data-detail-full="point api"]').first(),
+    ).toContainText('▲ 止まると全体停止（本人確認の流れ）');
+    for (const gap of await pointNoteGaps(page)) expect(gap).toBeGreaterThanOrEqual(16 - 1e-6);
+    for (const size of await renderedNoteSizes(page)) expect(size).toBeGreaterThanOrEqual(14);
+    const svg = join(folder, 'crossing.svg');
+    run('svg', svg);
+    expect(readFileSync(svg, 'utf8')).toContain('▲止まると全体停止（本人確認の流れ）：注文 API');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

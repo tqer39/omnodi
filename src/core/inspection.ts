@@ -172,18 +172,27 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
 const agreementUnread = ['冗長化の欄の値', 'IAM の中身', '実際の設定', '通信の成立'];
 /** 分岐の結果の組み合わせの上限。超える図は、一部の列だけで判定せず「判断できない」とする。 */
 export const agreementRouteLimit = 512;
-/** 判定の結果ごとに、再生と同じ順で手順の列を作る。上限を超えたら undefined を返す。 */
+/**
+ * 判定の結果ごとに、再生と同じ順で手順の列を作る。上限を超えたら undefined を返す。
+ * 判定には 2 つ以上の結果があり、残りの展開はどれも 1 本以上の列になるので、
+ * できた列とまだ展開していない選び方の合計が上限を超えた時点で打ち切る。
+ * 判定が長く続いても積み上げないよう、再帰ではなく手元の一覧で展開する。
+ */
 function playbackRoutes(steps: AgreementStep[]): number[][] | undefined {
   const routes: number[][] = [];
-  const walk = (choices: Record<string, string>): boolean => {
+  const pending: Record<string, string>[] = [{}];
+  while (pending.length) {
+    const choices = pending.pop()!;
     const route = agreementPlayback(steps, choices);
     const last = steps[route.at(-1)! - 1];
     if (last?.decision && !Object.hasOwn(choices, last.id))
-      return last.outcomes!.every((outcome) => walk({ ...choices, [last.id]: outcome }));
-    routes.push(route);
-    return routes.length <= agreementRouteLimit;
-  };
-  return walk({}) ? routes : undefined;
+      // 再生と同じ順に並べるため、最後の結果から積む。
+      for (const outcome of [...last.outcomes!].reverse())
+        pending.push({ ...choices, [last.id]: outcome });
+    else routes.push(route);
+    if (routes.length + pending.length > agreementRouteLimit) return undefined;
+  }
+  return routes;
 }
 /**
  * ネットワーク観点の許可の手順だけを、書いた順と分岐に沿って並べる。
@@ -257,6 +266,14 @@ export function agreementSinglePoints(
         : 'この章にネットワークの手順がないため範囲の外',
     };
   const analysis = stepFlowImpacts(input);
+  if (analysis.tooLarge)
+    return {
+      marks: new Map(),
+      checked: 0,
+      unreached: [],
+      unknown:
+        '手順が長く分岐の列も多いため、終点までたどる量が上限を超えて判断できない（図が大きすぎる）',
+    };
   const base = { checked: analysis.flows.length, unreached: analysis.unreached };
   if (analysis.unreached.length && !analysis.flows.length)
     return { ...base, marks: new Map(), unknown: unreachedNote(analysis.unreached, label) };

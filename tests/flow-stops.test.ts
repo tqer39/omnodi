@@ -651,7 +651,8 @@ function stepBruteForce(entries: string[], input: FlowLine[][]) {
   const nodes = [...new Set(routes.flat().flatMap((l) => [l.source, l.target]))];
   for (const entry of flows)
     for (const id of nodes) {
-      if (entries.includes(id)) continue;
+      // 入口を外すのは、その入口が起点の流れだけ。
+      if (id === entry) continue;
       const all = ends(entry);
       const left = new Set(ends(entry, id));
       const lost = all.filter((e) => !left.has(e)).length;
@@ -791,11 +792,22 @@ test('合意用の章から入口と分岐も含めて判定し、独立の総�
   let multi = 0;
   let merged = 0;
   let branched = 0;
+  let crossing = 0;
   for (let round = 0; round < 3000; round++) {
     const nodes = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'].slice(0, 5 + Math.floor(random() * 2));
     const pick = () => nodes[Math.floor(random() * nodes.length)];
     // 複数の入口が同じ部品（n1）へ合流する形、自己ループ・輪・近道・止める手順・分岐・終了を含む。
-    const list: BruteStep[] = [];
+    // 4 回に 1 回は、先に入口になる n2 を、n4 の流れが途中で必ず通る形から始める。
+    const list: BruteStep[] =
+      random() < 0.25
+        ? plain([
+            ['n2', 'n3'],
+            ['n4', 'n2'],
+            ['n2', 'n3'],
+            ['n0', 'n4'],
+            ['n4', 'n0'],
+          ]).map((s) => ({ ...s, id: `p${s.id}` }))
+        : [];
     const count = 3 + Math.floor(random() * 6);
     for (let i = 0; i < count; i++) {
       const decisions = list.filter((s) => s.decision);
@@ -813,8 +825,13 @@ test('合意用の章から入口と分岐も含めて判定し、独立の総�
       else if (random() < 0.08) step.terminal = true;
       list.push(step);
     }
-    const { entries } = compareWithBrute(list);
+    const { entries, actual } = compareWithBrute(list);
     if (entries.length > 1) multi++;
+    // 別の流れの入口が、ある流れの途中で止まる部品になる形。
+    if (
+      [...actual.impacts].some(([id, v]) => entries.includes(id) && v.flows.some((f) => f !== id))
+    )
+      crossing++;
     if (entries.filter((e) => list.some((l) => l.source === e && l.target === 'n1')).length > 1)
       merged++;
     if (list.some((s) => s.branch)) branched++;
@@ -823,6 +840,7 @@ test('合意用の章から入口と分岐も含めて判定し、独立の総�
   assert.ok(multi > 300, String(multi));
   assert.ok(merged > 100, String(merged));
   assert.ok(branched > 500, String(branched));
+  assert.ok(crossing > 150, String(crossing));
 });
 
 test('入口は向きのある手順で補い、自分への手順は帰着にしない（総当たりとも一致）', () => {
@@ -891,6 +909,84 @@ test('分岐が多すぎる図は、一部の列だけで判定せず、時間�
   assert.match(over.points.unknown ?? '', /512 通りを超える/);
 });
 
+test('長い流れ（手順 2000 程度）と分岐の多い図でも、固まらず、落ちずに判定するか判断できないとする', () => {
+  const timed = (list: BruteStep[]) => {
+    const started = performance.now();
+    const points = agreementSinglePoints(chapterOf(list));
+    const time = performance.now() - started;
+    assert.ok(time < 3000, `${time}ms`);
+    return points;
+  };
+  // 200 部品を 10 周してから終点へ着く 2001 手順の一本道は、最後の部品と終点が全体停止。
+  const chain: BruteStep[] = [{ id: 'start', source: 'u', target: 'c0', allow: true }];
+  for (let i = 1; i < 2000; i++)
+    chain.push({ id: `s${i}`, source: `c${(i - 1) % 200}`, target: `c${i % 200}`, allow: true });
+  chain.push({ id: 'end', source: 'c199', target: 'z', allow: true });
+  const long = timed(chain);
+  assert.equal(long.unknown, undefined);
+  assert.equal(long.marks.get('z'), 'stop');
+  // 1 つの部品から 650 の終点へ分かれる 1951 手順の流れも、すべての終点で判定する。
+  const hub: BruteStep[] = [{ id: 'start', source: 'u', target: 'api', allow: true }];
+  for (let k = 0; k < 650; k++)
+    hub.push(
+      { id: `p${k}`, source: 'api', target: 'db', allow: true },
+      { id: `q${k}`, source: 'db', target: 'api', allow: true },
+      { id: `r${k}`, source: 'api', target: `s${k}`, allow: true },
+    );
+  const many = timed(hub);
+  assert.equal(many.marks.get('api'), 'stop');
+  assert.equal(many.marks.get('s0'), 'partial');
+  // 終了の分岐が 500 続く 1501 手順の図（501 通り）は、上限以内なのですべての列で判定する。
+  const deep = (count: number) => {
+    const list: BruteStep[] = [{ id: 'start', source: 'u', target: 'c0', allow: true }];
+    for (let k = 0; k < count; k++)
+      list.push(
+        { id: `d${k}`, source: `c${k}`, target: `x${k}`, allow: true, decision: true },
+        {
+          id: `t${k}`,
+          source: `x${k}`,
+          target: 'u',
+          allow: true,
+          branch: `d${k}`,
+          outcome: 'b',
+          terminal: true,
+        },
+        {
+          id: `a${k}`,
+          source: `x${k}`,
+          target: `c${k + 1}`,
+          allow: true,
+          branch: `d${k}`,
+          outcome: 'a',
+        },
+      );
+    return list;
+  };
+  const within = timed(deep(500));
+  assert.equal(within.unknown, undefined);
+  assert.equal(within.marks.get('c0'), 'stop');
+  // 判定が 2000 近く続く図も、展開を手元の一覧で行うので落ちず、上限で判断できないとする。
+  assert.match(timed(deep(666)).unknown ?? '', /512 通りを超える/);
+  // 512 通りの列それぞれが 2000 手順近くあり、終点も多い図は、たどる量の上限で判断できないとする。
+  const wide: BruteStep[] = [{ id: 'start', source: 'u', target: 'c0', allow: true }];
+  for (let k = 0; k < 9; k++)
+    wide.push(
+      { id: `d${k}`, source: 'c0', target: 'c0x', allow: true, decision: true },
+      { id: `a${k}`, source: 'c0x', target: 'c0', allow: true, branch: `d${k}`, outcome: 'a' },
+      { id: `b${k}`, source: 'c0x', target: 'c0', allow: true, branch: `d${k}`, outcome: 'b' },
+    );
+  for (let k = 0; k < 1000; k++)
+    wide.push(
+      { id: `p${k}`, source: `c${k}`, target: `c${k + 1}`, allow: true },
+      { id: `r${k}`, source: `c${k + 1}`, target: `z${k}`, allow: true },
+    );
+  const large = timed(wide);
+  assert.match(large.unknown ?? '', /図が大きすぎる/);
+  assert.equal(large.marks.size, 0);
+  // 上限は一部の列だけで判定しないためのもので、上限を下げると同じ判断できないになる。
+  assert.equal(stepFlowImpacts(agreementStepFlows(chapterOf(hub)), 10).tooLarge, true);
+});
+
 test('別の入口から同じ部品へ着く手順は、帰着とみなさず、どちらの流れも判定する', () => {
   const result = stepFlowImpacts({
     entries: ['u', 'v'],
@@ -912,6 +1008,35 @@ test('別の入口から同じ部品へ着く手順は、帰着とみなさず�
   assert.equal(report.results[0].note, note);
   assert.equal(report.flows, 2);
   assert.match(inspectionScopeLine(report), /／点検した流れ 2 本／/);
+  const cli = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'inspect', input], {
+    encoding: 'utf8',
+  });
+  assert.equal(cli.status, 2, cli.stderr);
+  assert.ok(cli.stdout.includes(note), cli.stdout);
+});
+
+test('別の流れの入口でも、ある流れの途中で通るなら、その流れでは止まる部品として数える', () => {
+  // 注文 API は先に入口になるが、本人確認の流れが注文データへ届く唯一の経路の途中にもある。
+  const result = stepFlowImpacts({
+    entries: ['api', 'identity'],
+    routes: [
+      steps([
+        ['api', 'database'],
+        ['identity', 'api'],
+        ['api', 'database'],
+        ['customer', 'identity'],
+        ['identity', 'customer'],
+      ]),
+    ],
+  });
+  assert.deepEqual(result.flows, ['api', 'identity']);
+  assert.deepEqual(result.impacts.get('api'), { impact: 'stop', flows: ['identity'] });
+  assert.deepEqual(result.impacts.get('database'), { impact: 'stop', flows: ['api', 'identity'] });
+  const input = 'tests/fixtures/agreement-entry-crossing.infra';
+  const note =
+    '▲止まると全体停止（注文 APIの流れ、本人確認の流れ）：注文データ／▲止まると全体停止（本人確認の流れ）：注文 API';
+  const report = inspectAgreement(parseDSL(readFileSync(input, 'utf8')).diagram!.agreement!);
+  assert.equal(report.results[0].note, note);
   const cli = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'inspect', input], {
     encoding: 'utf8',
   });
