@@ -171,6 +171,75 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
       )
         failures.push('受け手の枠の外から接続していない');
     }
+    const regions = [...world.querySelectorAll('.region rect')].filter(visible);
+    const onNode = (p: Point, n: Box) =>
+      ((Math.abs(p.x - n.x) < 1e-6 || Math.abs(p.x - n.x - n.width) < 1e-6) &&
+        p.y >= n.y &&
+        p.y <= n.y + n.height) ||
+      ((Math.abs(p.y - n.y) < 1e-6 || Math.abs(p.y - n.y - n.height) < 1e-6) &&
+        p.x >= n.x &&
+        p.x <= n.x + n.width);
+    for (const [i, line] of paths.entries())
+      for (const other of paths.slice(i + 1)) {
+        const gap = Math.max(
+          24,
+          16 +
+            (parseFloat(getComputedStyle(line.element).strokeWidth) +
+              parseFloat(getComputedStyle(other.element).strokeWidth)) /
+              2,
+        );
+        for (const a of line.points)
+          for (const b of other.points)
+            if (
+              Math.hypot(a.x - b.x, a.y - b.y) < gap - 0.01 &&
+              !nodes.some((n) => onNode(a, box(n)) && onNode(b, box(n)))
+            )
+              failures.push('別の線の端・曲がり角が中心24pxまたは外縁の空き16px未満');
+      }
+    for (const segment of segments) {
+      const line = paths[segment.owner];
+      if (!line) continue;
+      const componentGroup = (id: string | null) =>
+        nodes
+          .find((n) => n.closest('[data-component]')?.getAttribute('data-component') === id)
+          ?.closest('[data-group]')
+          ?.getAttribute('data-group');
+      const sourceGroup = componentGroup(line.edge.getAttribute('data-source'));
+      const targetGroup = line.edge.classList.contains('blocked')
+        ? undefined
+        : componentGroup(line.edge.getAttribute('data-target'));
+      for (const region of regions) {
+        const bounds = box(region);
+        const own = [sourceGroup, targetGroup].includes(
+          region.closest('[data-group]')?.getAttribute('data-group'),
+        );
+        const required = 16 + segment.margin + parseFloat(getComputedStyle(region).strokeWidth) / 2;
+        if (!own) {
+          if (segmentHits(segment.a, segment.b, bounds, required))
+            failures.push('関係のない区画と線の空きが16px未満');
+          continue;
+        }
+        for (const border of [
+          { x: bounds.x, y: bounds.y, width: 0, height: bounds.height },
+          { x: bounds.x + bounds.width, y: bounds.y, width: 0, height: bounds.height },
+          { x: bounds.x, y: bounds.y, width: bounds.width, height: 0 },
+          { x: bounds.x, y: bounds.y + bounds.height, width: bounds.width, height: 0 },
+        ]) {
+          if (!segmentHits(segment.a, segment.b, border, required)) continue;
+          const vertical = border.width === 0;
+          const a = vertical ? segment.a.x - border.x : segment.a.y - border.y;
+          const b = vertical ? segment.b.x - border.x : segment.b.y - border.y;
+          const t = a / (a - b);
+          const cross = vertical
+            ? segment.a.y + (segment.b.y - segment.a.y) * t
+            : segment.a.x + (segment.b.x - segment.a.x) * t;
+          const start = vertical ? border.y : border.x;
+          const extent = vertical ? border.height : border.width;
+          if (Math.abs(a - b) < 1e-6 || a * b > 0 || cross < start || cross > start + extent)
+            failures.push('区画枠に沿う線の空きが16px未満');
+        }
+      }
+    }
     const badgeGroups = paths
       .map((line) =>
         [...line.edge.querySelectorAll<SVGGraphicsElement>('.step-badge,.provisional')]
