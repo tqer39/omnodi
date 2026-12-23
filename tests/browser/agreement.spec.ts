@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { expectAgreementGeometry } from './agreement-geometry.js';
 import { mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -225,43 +225,53 @@ function twelveComponentsBundle(): Promise<string> {
   return twelveBundle;
 }
 
+/** 12 部品の図を開く。 */
+async function openTwelveComponents(page: Page): Promise<void> {
+  const bundle = await twelveComponentsBundle();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.setContent(
+    `<html lang="ja"><head><style>${await readFile('src/agreement/style.css', 'utf8')}</style></head><body><main id="agreement-root"></main></body></html>`,
+  );
+  await page.addScriptTag({ content: bundle });
+}
+
+/** 部品名が 14px 以上で図の中に収まり、線・札の間隔を保つことを確かめる。 */
+async function expectTwelveComponents(page: Page): Promise<void> {
+  await expect(page.locator('.node')).toHaveCount(12);
+  const metrics = await page.locator('.node-label').evaluateAll((nodes) =>
+    nodes.map((n) => {
+      const e = n as SVGGraphicsElement;
+      const box = e.getBoundingClientRect();
+      return {
+        font: parseFloat(getComputedStyle(e).fontSize) * (e.getScreenCTM()?.a ?? 1),
+        x: box.x,
+        y: box.y,
+        right: box.right,
+        bottom: box.bottom,
+      };
+    }),
+  );
+  for (const metric of metrics) {
+    expect(metric.font).toBeGreaterThanOrEqual(14);
+    expect(metric.x).toBeGreaterThan(0);
+    expect(metric.right).toBeLessThanOrEqual(
+      await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
+    );
+    expect(metric.bottom).toBeLessThanOrEqual(
+      await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+    );
+  }
+  await expectAgreementGeometry(page);
+}
+
 // 1 件で 4 観点を回すと遅い環境で上限の 30 秒に近づくため、観点ごとに分ける。検査の内容は変えない。
 for (const view of views)
   test(`12 部品と戻り線・複数章・未知の値でも部品名と全体を維持する（${view}）`, async ({
     page,
   }) => {
-    const bundle = await twelveComponentsBundle();
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await page.setContent(
-      `<html lang="ja"><head><style>${await readFile('src/agreement/style.css', 'utf8')}</style></head><body><main id="agreement-root"></main></body></html>`,
-    );
-    await page.addScriptTag({ content: bundle });
+    await openTwelveComponents(page);
     await page.getByRole('button', { name: view, exact: true }).click();
-    await expect(page.locator('.node')).toHaveCount(12);
-    const metrics = await page.locator('.node-label').evaluateAll((nodes) =>
-      nodes.map((n) => {
-        const e = n as SVGGraphicsElement;
-        const box = e.getBoundingClientRect();
-        return {
-          font: parseFloat(getComputedStyle(e).fontSize) * (e.getScreenCTM()?.a ?? 1),
-          x: box.x,
-          y: box.y,
-          right: box.right,
-          bottom: box.bottom,
-        };
-      }),
-    );
-    for (const metric of metrics) {
-      expect(metric.font).toBeGreaterThanOrEqual(14);
-      expect(metric.x).toBeGreaterThan(0);
-      expect(metric.right).toBeLessThanOrEqual(
-        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
-      );
-      expect(metric.bottom).toBeLessThanOrEqual(
-        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
-      );
-    }
-    await expectAgreementGeometry(page);
+    await expectTwelveComponents(page);
     await page.screenshot({ path: `${shots}/twelve-components-${views.indexOf(view)}.png` });
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
     await expectAgreementGeometry(page);
@@ -287,6 +297,26 @@ for (const view of views)
     await expect(page.locator('.node')).toHaveCount(2);
     await expect(page.locator('#progress')).toHaveText('0 / 1');
   });
+
+// 観点ごとの検査はどれも「やさしく」から始まるため、「くわしく」のまま続けて切り替える経路を別に確かめる。
+test('12 部品で「くわしく」のまま観点を続けて切り替えても、部品名と全体を維持する', async ({
+  page,
+}) => {
+  await openTwelveComponents(page);
+  await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+  for (const view of views) {
+    await page.getByRole('button', { name: view, exact: true }).click();
+    await expect(page.getByRole('button', { name: view, exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByRole('button', { name: 'くわしく', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expectTwelveComponents(page);
+  }
+});
 
 test('単一 HTML は外部通信を試みず、file URL でも再生できる', async ({ page }) => {
   const html = await readFile('artifacts/agreement/order.html', 'utf8');
