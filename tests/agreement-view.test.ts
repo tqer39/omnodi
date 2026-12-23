@@ -706,8 +706,17 @@ test('境界を示せる停止線は受け手がある側へ向ける', () => {
     },
   ];
   const map = layoutAgreement(data, c, 'security');
-  assert.equal(routeAgreement(map, map.steps[0], 0).boundarySide, 'left');
-  assert.equal(routeAgreement(map, map.steps[1], 1).boundarySide, 'right');
+  assert.ok(map.width <= 960, `横幅: ${map.width}`);
+  // 配置で決まった受け手の位置から、横と縦の差が大きい方の辺で止まることを確かめる。
+  for (const [i, step] of map.steps.entries()) {
+    const source = map.nodes.find((n) => n.component.id === step.source)!,
+      target = map.nodes.find((n) => n.component.id === step.target)!;
+    const dx = target.x + target.width / 2 - source.x - source.width / 2,
+      dy = target.y + target.height / 2 - source.y - source.height / 2;
+    const expected =
+      Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'top' : 'bottom';
+    assert.equal(routeAgreement(map, step, i).boundarySide, expected);
+  }
 });
 
 test('375px 用の停止線も送り手の区画内に収まり、隣の信頼段階へ踏み込まない', () => {
@@ -1027,7 +1036,6 @@ test('長い見出しは全文と仮・未定の印を折り返して残す', ()
       width: 68,
       ...state,
     });
-    assert.equal(heading.shortened, false);
     assert.equal(heading.lines.join(''), '長'.repeat(120) + state.suffix);
     assert.ok(heading.text.endsWith(state.suffix));
   }
@@ -1046,7 +1054,6 @@ test('長い見出しは全文と仮・未定の印を折り返して残す', ()
   assert.ok(after.nodes.every((n) => n.fontSize >= 14));
   for (const group of after.groups) {
     assert.equal(agreementHeading(group).text, group.label);
-    assert.equal(agreementHeading(group).shortened, false);
   }
   assert.deepEqual(agreementSpacingViolations(after), []);
 });
@@ -1095,11 +1102,7 @@ test('12区画の120文字の見出しは高さを広げ、文字サイズと間
   const geometry = (map: typeof before) =>
     map.nodes.map(({ x, width, height, fontSize }) => ({ x, width, height, fontSize }));
   assert.deepEqual(geometry(after), geometry(before));
-  assert.ok(
-    after.groups.every(
-      (g) => agreementHeading(g).text === g.label && !agreementHeading(g).shortened,
-    ),
-  );
+  assert.ok(after.groups.every((g) => agreementHeading(g).lines.join('') === g.label));
   assert.deepEqual(agreementSpacingViolations(after), []);
 });
 

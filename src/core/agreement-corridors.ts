@@ -15,6 +15,7 @@ import {
   agreementSpacingViolations,
   agreementGroupSegmentAllowed,
   agreementHeading,
+  agreementRegionPassageAllowed,
   agreementHeadingBounds,
   agreementGroupBorders,
   agreementVerticesSeparated,
@@ -103,31 +104,37 @@ function grid(
   width: number,
   expansion = 0,
   regionGap = regionSeparation,
+  variant = 0,
 ): AgreementMap {
   const grouped = base.groups.length
     ? base.groups
     : [{ id: '', label: '', x: 0, y: 0, width: 0, height: 0, tentative: false, undecided: true }];
-  const entries = grouped.map((g) => ({ g, nodes: base.nodes.filter((n) => n.group === g.id) }));
+  const entries = grouped.map((g) => {
+    const nodes = base.nodes.filter((n) => n.group === g.id);
+    return { g, nodes: variant === 2 ? nodes.reverse() : nodes };
+  });
   const regional = base.groups.length > 0;
   const outerMargin = regionMargin + Math.min(2, expansion) * agreementLanePitch;
   const preferredGap = 96 + expansion * agreementLanePitch;
   const regionCapacity = 3 * 180 + 2 * preferredGap + 48 <= width - outerMargin * 2 ? 3 : 2;
   // 外へつながる密な区画は二列にし、中央の部品も横から出入りできるようにする。
-  const slots = entries.map((e) =>
-    regional
-      ? Math.min(
-          e.nodes.length > 6 &&
-            base.steps.some(
-              (s) =>
-                e.nodes.some((n) => n.component.id === s.source) !==
-                e.nodes.some((n) => n.component.id === s.target),
-            )
-            ? 2
-            : regionCapacity,
-          Math.ceil(e.nodes.length / 2),
-        )
-      : Math.ceil(e.nodes.length / (e.nodes.length > 10 ? 3 : 2)),
-  );
+  const slots = entries
+    .map((e) =>
+      regional
+        ? Math.min(
+            e.nodes.length > 6 &&
+              base.steps.some(
+                (s) =>
+                  e.nodes.some((n) => n.component.id === s.source) !==
+                  e.nodes.some((n) => n.component.id === s.target),
+              )
+              ? 2
+              : regionCapacity,
+            Math.ceil(e.nodes.length / 2),
+          )
+        : Math.ceil(e.nodes.length / (e.nodes.length > 10 ? 3 : 2)),
+    )
+    .map((count) => (variant === 1 ? Math.max(1, count - 1) : count));
   const columns = Math.min(
     regional ? regionCapacity : 6,
     Math.max(
@@ -309,21 +316,33 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
   );
   // 束が多いと格子の候補検査が増えるため、初めから本数で決まる通路へ割り当てる。
   if (bundleCount > 32) return assignedAgreement(grid(base, 960, 0, regionGap));
-  const budget = { remaining: 120_000 };
-  for (
-    let expansion = Math.max(
-      bundleCount > 16 ? 4 : 0,
-      new Set(base.steps.filter((s) => tentative(s.facts)).map(agreementLineKey)).size > 2
-        ? Math.ceil(
-            new Set(base.steps.filter((s) => tentative(s.facts)).map(agreementLineKey)).size / 3,
-          )
-        : 0,
-    );
-    expansion < 12 && budget.remaining > 0;
-    expansion++
-  ) {
+  const tentativeBundles = new Set(
+    base.steps.filter((s) => tentative(s.facts)).map(agreementLineKey),
+  ).size;
+  const start = Math.max(
+    bundleCount > 16 ? 4 : 0,
+    tentativeBundles > 2 ? Math.ceil(tentativeBundles / 3) : 0,
+  );
+  // 横へ広がる退避配置の前に、列を減らして行を足す配置を試す。それでも通らなければ、
+  // 最後に区画内の部品の順を逆にした配置も試す。記述順と列数を保つ配置を優先する。
+  // どの配置も同じ間隔の検査で確かめる。
+  const attempts = [
+    ...Array.from({ length: 4 }, (_, i) => [start + i, 0]),
+    ...Array.from({ length: 4 }, (_, i) => [start + i, 1]),
+    ...Array.from({ length: Math.max(0, 8 - start) }, (_, i) => [start + 4 + i, 0]),
+    ...Array.from({ length: 4 }, (_, i) => [start + i, 2]),
+  ].filter(([expansion]) => expansion < 12);
+  const budget = { remaining: 240_000 };
+  for (const [expansion, variant] of attempts) {
+    if (budget.remaining <= 0) break;
     const crowded = bundleCount > 16;
-    const original = grid(base, crowded ? 960 + expansion * 96 : 960, expansion, regionGap);
+    const original = grid(
+      base,
+      crowded ? 960 + expansion * 96 : 960,
+      expansion,
+      regionGap,
+      variant,
+    );
     const map = {
       ...original,
       width: original.width,
@@ -508,7 +527,8 @@ function routeGrid(
       (r) =>
         r.height >= 0 &&
         [a, b].every(
-          (p) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height,
+          // 左右の枠は含めない。帯から横へ出て同じ区画へ入り直す線を作らないため。
+          (p) => p.x > r.x && p.x < r.x + r.width && p.y >= r.y && p.y <= r.y + r.height,
         ),
     );
   const extraAllowed = (a: AgreementPoint, b: AgreementPoint, extra: AgreementBox[]): boolean => {
@@ -826,26 +846,63 @@ function routeGrid(
           target.component.facts.find(
             (f) => f.key === (step.perspective === 'network' ? 'zone' : 'trustLevel'),
           )?.value;
-      activeBoundary = boundary ? group : undefined;
+      // 同じ区画の別の部品へ向けて止める線も区画の外へ出さない。外へ出ると区画への再進入になる。
+      // 自分自身への停止は区画の外で止まってもよいため、制限しない。
+      activeBoundary =
+        boundary || (group && group.id === other?.id && !group.undecided && source !== target)
+          ? group
+          : undefined;
       const candidates: Port[] = [];
       const dx = target.x + target.width / 2 - source.x - source.width / 2,
         dy = target.y + target.height / 2 - source.y - source.height / 2;
+      const usable = (p: Port) => {
+        const box = { x: p.end.x - 9, y: p.end.y - 9, width: 18, height: 18 };
+        return (
+          inside(p.end) &&
+          (p.out.x === p.end.x && p.out.y === p.end.y
+            ? agreementGroupSegmentAllowed(map.groups, source.group, undefined, p.out, p.end)
+            : groupAllowed(p.out, p.end)) &&
+          ![...fixed, ...labels].some((r) => overlap(box, r, 16)) &&
+          !segments.some((s) => hits(s.a, s.b, box)) &&
+          !fixed.some((r) => hits(p.end, p.out, r))
+        );
+      };
       if (boundary) {
-        const side =
+        const primary =
           Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'top' : 'bottom';
+        // 受け手の方向の辺が区画名や他の線でふさがれていれば、もう一方の軸の辺で止める。
+        const secondary =
+          primary === 'left' || primary === 'right'
+            ? dy < 0
+              ? 'top'
+              : 'bottom'
+            : dx < 0
+              ? 'left'
+              : 'right';
         const box = group!;
-        if (side === 'top' || side === 'bottom')
-          for (let x = box.x + 12; x < box.x + box.width; x += 12) {
-            const y = side === 'top' ? box.y : box.y + box.height;
-            candidates.push({ end: { x, y }, out: { x, y: y + (side === 'top' ? 24 : -24) } });
-            sides.set(`${x},${y}`, side);
-          }
-        else
-          for (let y = box.y + 12; y < box.y + box.height; y += 12) {
-            const x = side === 'left' ? box.x : box.x + box.width;
-            candidates.push({ end: { x, y }, out: { x: x + (side === 'left' ? 24 : -24), y } });
-            sides.set(`${x},${y}`, side);
-          }
+        for (const side of [primary, secondary] as const) {
+          const sideCandidates: Port[] = [];
+          if (side === 'top' || side === 'bottom')
+            for (let x = box.x + 12; x < box.x + box.width; x += 12) {
+              const y = side === 'top' ? box.y : box.y + box.height;
+              sideCandidates.push({
+                end: { x, y },
+                out: { x, y: y + (side === 'top' ? 24 : -24) },
+              });
+              sides.set(`${x},${y}`, side);
+            }
+          else
+            for (let y = box.y + 12; y < box.y + box.height; y += 12) {
+              const x = side === 'left' ? box.x : box.x + box.width;
+              sideCandidates.push({
+                end: { x, y },
+                out: { x: x + (side === 'left' ? 24 : -24), y },
+              });
+              sides.set(`${x},${y}`, side);
+            }
+          to = sideCandidates.filter(usable);
+          if (to.length) break;
+        }
       } else {
         for (let y = 24; y < map.height - 24; y += 24)
           for (let x = 24; x < map.width - 24; x += 24) {
@@ -859,19 +916,8 @@ function routeGrid(
             )
               candidates.push({ end: { x, y }, out: { x, y } });
           }
+        to = candidates.filter(usable);
       }
-      to = candidates.filter((p) => {
-        const box = { x: p.end.x - 9, y: p.end.y - 9, width: 18, height: 18 };
-        return (
-          inside(p.end) &&
-          (p.out.x === p.end.x && p.out.y === p.end.y
-            ? agreementGroupSegmentAllowed(map.groups, source.group, undefined, p.out, p.end)
-            : groupAllowed(p.out, p.end)) &&
-          ![...fixed, ...labels].some((r) => overlap(box, r, 16)) &&
-          !segments.some((s) => hits(s.a, s.b, box)) &&
-          !fixed.some((r) => hits(p.end, p.out, r))
-        );
-      });
     }
     if (!from.length || !to.length) {
       return;
@@ -922,7 +968,14 @@ function routeGrid(
       for (let i = 1; i < points.length && !found; i++) {
         const a = points[i - 1],
           b = points[i];
-        for (const t of [0.5, 1 / 3, 2 / 3, 0.25, 0.75]) {
+        const length = Math.hypot(b.x - a.x, b.y - a.y);
+        // 短い区間では決まった割合の点がどれも空きを満たさないことがあるため、
+        // 中央に近い順に 6px 刻みでも探す。
+        const fine = Array.from(
+          { length: Math.max(0, Math.floor(length / 6) - 1) },
+          (_, k) => ((k + 1) * 6) / length,
+        ).sort((p, q) => Math.abs(p - 0.5) - Math.abs(q - 0.5));
+        for (const t of [0.5, 1 / 3, 2 / 3, 0.25, 0.75, ...fine]) {
           const x = a.x + (b.x - a.x) * t,
             y = a.y + (b.y - a.y) * t;
           const badge = {
@@ -1030,10 +1083,23 @@ function routeGrid(
       }
       // 直結で札を置けなければ、札を通す専用の迂回より先に通常の経路を試す。
       if (!found && !straight) {
-        const anchor = {
-          x: (source.x + target.x + source.width) / 2,
-          y: (source.y + target.y + source.height) / 2,
-        };
+        // 停止線は受け手まで行かないため、送り手と最も近い止まり位置の中間に札を探す。
+        const center = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
+        const stop =
+          step.intent === 'block'
+            ? to.reduce((best, p) =>
+                Math.hypot(p.end.x - center.x, p.end.y - center.y) <
+                Math.hypot(best.end.x - center.x, best.end.y - center.y)
+                  ? p
+                  : best,
+              ).end
+            : undefined;
+        const anchor = stop
+          ? { x: (center.x + stop.x) / 2, y: (center.y + stop.y) / 2 }
+          : {
+              x: (source.x + target.x + source.width) / 2,
+              y: (source.y + target.y + source.height) / 2,
+            };
         const candidates: { badge: AgreementBox; x: number; y: number }[] = [];
         for (let y = 24; y < map.height - 24; y += unit)
           for (let x = 24; x < map.width - 24; x += unit) {
@@ -1090,6 +1156,14 @@ function routeGrid(
           if (!second) continue;
           const candidatePoints = compact([...first, right, ...second]);
           if (!separated(candidatePoints)) continue;
+          // 札を先に決めた経路は、後から決まる停止印と区画の出入りもここで確かめる。
+          const stop = candidatePoints.at(-1)!;
+          if (
+            (step.intent === 'block' &&
+              overlap(badge, { x: stop.x - 9, y: stop.y - 9, width: 18, height: 18 }, 16)) ||
+            !agreementRegionPassageAllowed(map, step, candidatePoints)
+          )
+            continue;
           points = candidatePoints;
           found = candidate;
           break;

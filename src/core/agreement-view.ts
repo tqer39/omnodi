@@ -282,7 +282,7 @@ export function agreementHeading(
     line = pieces.at(-1) ?? '';
   }
   if (line) lines.push(line);
-  return { text: group.label, lines, shortened: false };
+  return { text: group.label, lines };
 }
 /** 区画の中身を障害物にせず、枠の四辺だけを検査や注記配置で共有する。 */
 export function agreementGroupBorders(groups: AgreementGroup[]): AgreementBox[] {
