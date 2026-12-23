@@ -1,0 +1,20 @@
+{
+  "agreement-audience/receive/process/wide": "430ec783334d7d141a1f85e820c6011de2d4d15abeaf70307aed7c9a07596985",
+  "agreement-audience/receive/process/compact": "aa13c98874386489027ebf6985aad47a5a711da6f5db1c1d012f65e17b80d408",
+  "agreement-audience/receive/network/wide": "53192406869bf21c23e107a08f1761953fadeee9a3a5bba8c8a828d2dcb820f7",
+  "agreement-audience/receive/network/compact": "53192406869bf21c23e107a08f1761953fadeee9a3a5bba8c8a828d2dcb820f7",
+  "agreement-audience/receive/authentication/wide": "20f51ac7041079a1e3ae24cadf64749ae170ffeba2e58db7bfe22da3e4c94eed",
+  "agreement-audience/receive/authentication/compact": "5642608535b623ae0bf23fb3e488bc71b06217e1b08faca8a419617661a3ac1d",
+  "agreement-audience/receive/security/wide": "f94a16702d55856ce1ac4732a8152fcb153bf6e704c88e22e07391ccc6f0638c",
+  "agreement-audience/receive/security/compact": "f94a16702d55856ce1ac4732a8152fcb153bf6e704c88e22e07391ccc6f0638c",
+  "agreement-branch/reception/process/wide": "9b7fecaac09fa5d82418b9f2758c58c835d9e3b3746b7b126b203cd71d5bfbab",
+  "agreement-branch/reception/process/compact": "9b7fecaac09fa5d82418b9f2758c58c835d9e3b3746b7b126b203cd71d5bfbab",
+  "agreement-order/submit/process/wide": "7027c25c5fffb190d45110241b57d19ae45cd6cd6df9fd9314c0a7e529c314a3",
+  "agreement-order/submit/process/compact": "7027c25c5fffb190d45110241b57d19ae45cd6cd6df9fd9314c0a7e529c314a3",
+  "agreement-order/submit/network/wide": "7050ea2e48f4b3fa0ca5cda57668d3c6e33dbc7afbe3ab1b1ba6907b55918af9",
+  "agreement-order/submit/network/compact": "7050ea2e48f4b3fa0ca5cda57668d3c6e33dbc7afbe3ab1b1ba6907b55918af9",
+  "agreement-order/submit/authentication/wide": "b5a1ab5ab9ac16928371fe039133a83261565e1a2664136a810d0fe6b641b2d1",
+  "agreement-order/submit/authentication/compact": "b5a1ab5ab9ac16928371fe039133a83261565e1a2664136a810d0fe6b641b2d1",
+  "agreement-order/submit/security/wide": "c6d7f28a5702a5345bcfa2f3b8bd8aed1696109090430350c7f825cc9dede75d",
+  "agreement-order/submit/security/compact": "c6d7f28a5702a5345bcfa2f3b8bd8aed1696109090430350c7f825cc9dede75d"
+}

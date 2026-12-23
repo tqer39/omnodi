@@ -2,6 +2,7 @@ import { agreementPerspectives } from './model.js';
 import type { AgreementStep, Diagnostic, SourceLocation } from './model.js';
 import { agreementSourceIds, validateAgreementTrace } from './agreement-source.js';
 import { unreachableAgreementSteps } from './agreement-playback.js';
+import { isAgreementIconType } from './agreement-icons.js';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -90,7 +91,7 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
   const sourceIds = agreementSourceIds(value.sources, validator);
   const componentIds = new Set<string>();
   for (const component of value.components) {
-    if (!shape(component, ['id', 'label', 'role', 'product', 'code', 'facts'])) continue;
+    if (!shape(component, ['id', 'label', 'role', 'product', 'icon', 'code', 'facts'])) continue;
     register(component);
     if (id(component.id)) componentIds.add(component.id);
     if (
@@ -116,6 +117,15 @@ export function agreementDiagnostics(value: unknown): Diagnostic[] {
         'component.product',
         '決定した product と fact product は同時に指定できません。',
       );
+    // 仮の製品にアイコンを付けると、決まった製品に見えてしまう。
+    if (component.icon !== undefined && !isAgreementIconType(component.icon))
+      report(
+        component,
+        'icon',
+        'icon には同梱した AWS サービスのアイコン名（例: aws.lambda）を指定してください。',
+      );
+    else if (component.icon !== undefined && component.product === undefined)
+      report(component, 'icon', 'icon は製品を決めた部品（product を指定）にだけ付けられます。');
   }
   for (const flow of value.flows) {
     if (!shape(flow, ['id', 'label', 'chapters'])) continue;

@@ -27,7 +27,16 @@ import {
   agreementNodeBadge,
   agreementDescription,
   chapterPerspective,
+  agreementPermissionKeys,
+  agreementParameterBlock,
+  agreementParameterRows,
+  agreementParameterSubtitle,
+  agreementNodeSubtitle,
+  agreementIconSize,
+  hasAgreementParameters,
 } from '../core/agreement-view.js';
+import { isAgreementIconType } from '../core/agreement-icons.js';
+import { agreementIcon } from './icon-store.js';
 import {
   agreementPlayback,
   agreementLoopStart,
@@ -83,6 +92,8 @@ export interface AgreementViewState {
   detailed: boolean;
   /** コードとの対応がない章では「くわしく」で表示し、対応がある章へ戻ると復元する。 */
   sourceView?: boolean;
+  /** 「詳細」。設定値とアイコンを部品の中に出す。既存の保存状態には現れない。 */
+  parameterView?: boolean;
   loop?: boolean;
   wideSteps?: boolean;
   /** ネットワーク観点で、1 か所で止まる部品に印を付ける。 */
@@ -115,7 +126,9 @@ export function mountAgreement(
   );
   const traceable = hasAgreementTrace(chapters.flatMap(({ chapter }) => chapter.steps));
   let sourceView = traceable && (initial?.sourceView ?? false);
-  let detailed = sourceView || (initial?.detailed ?? false);
+  const parameterable = hasAgreementParameters(agreement);
+  let parameterView = parameterable && !sourceView && (initial?.parameterView ?? false);
+  let detailed = sourceView || parameterView || (initial?.detailed ?? false);
   const sourceShown = () => sourceView && hasAgreementTrace(currentChapter()?.steps ?? []);
   const factLabel = (key: string): string => {
     const labels = detailed ? factLabels : simpleFactLabels;
@@ -170,7 +183,7 @@ export function mountAgreement(
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><button id="single-points" aria-pressed="false" title="ネットワークの観点で、図の線だけから判定します">止まる部品の印 オフ</button><span id="tentative-count"></span></div>
       <p class="emphasis-key"><span class="current-key">太線：現在の手順</span><span class="preview-key" id="preview-status">点線：一覧で確認中（手順 —）</span></p>
       <p class="inspection-scope" id="inspection-scope" hidden></p>
-      <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け。説明が1つなら共通表示。</p>
+      <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け${parameterable ? '、「詳細」は設定値と AWS のアイコンも表示' : ''}。説明が1つなら共通表示。</p>
       <div class="diagram-layout"><div class="diagram-main"><p class="map-scroll-note"><span></span> <button id="locate-step" type="button" disabled>いまの手順へ</button></p><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動、Shiftと矢印キーでスクロールできます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
       <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><div class="step-heading"><h3 aria-live="polite" aria-atomic="true">手順の説明</h3><button id="reading-width" aria-controls="agreement-steps">最大幅で読む</button></div><ol id="agreement-steps" class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
       <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button><button id="loop" aria-pressed="false" title="選んだ経路で、この章を繰り返します">ループ オフ</button></nav></footer>
@@ -291,12 +304,18 @@ export function mountAgreement(
   let cachedMap: ReturnType<typeof layoutAgreement> | undefined;
   let mapError = false;
   const map = () => {
-    const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}`;
+    const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}:${parameterView}`;
     if (!cachedMap || cachedKey !== key) {
       mapError = false;
       try {
         cachedMap = currentChapter()
-          ? layoutAgreement(agreement, currentChapter()!, perspective, window.innerWidth <= 700)
+          ? layoutAgreement(
+              agreement,
+              currentChapter()!,
+              perspective,
+              window.innerWidth <= 700,
+              parameterView,
+            )
           : { width: 960, height: 420, nodes: [], groups: [], steps: [] };
       } catch {
         mapError = true;
@@ -407,13 +426,17 @@ export function mountAgreement(
       'detail',
       [
         ['simple', 'やさしく', !detailed],
-        ['full', 'くわしく', detailed && !sourceShown()],
+        ['full', 'くわしく', detailed && !sourceShown() && !parameterView],
+        ...(parameterable
+          ? [['parameters', '詳細', parameterView] as [string, string, boolean]]
+          : []),
         ...(traceable
           ? [['source', 'アプリの処理', sourceShown()] as [string, string, boolean]]
           : []),
       ],
       (value) => {
         sourceView = value === 'source';
+        parameterView = value === 'parameters';
         detailed = value !== 'simple';
       },
       (value) => value === 'source' && !hasAgreementTrace(currentChapter()?.steps ?? []),
@@ -653,6 +676,9 @@ export function mountAgreement(
           return values.map((value) => `${label}：${value}`);
         })
         .join('／');
+    // 「詳細」では観点ごとの項目に加え、書かれた設定値をすべて出す。
+    const withAll = (keys: string[], facts: AgreementFact[]) =>
+      parameterView ? [...new Set([...keys, ...facts.map((f) => f.key)])] : keys;
     const requests: Parameters<typeof agreementAnnotations>[1] = [];
     if (detailed) {
       for (const { s, indexes } of bundles.values()) {
@@ -666,16 +692,27 @@ export function mountAgreement(
         const actualFacts = current
           ? step.facts
           : shownIndexes.flatMap((i) => layout.steps[i].facts);
-        const text = diagramFacts(actualFacts, edgeKeys, current);
+        const lineKeys = withAll(edgeKeys, actualFacts);
+        const text = diagramFacts(actualFacts, lineKeys, current);
         if (text) {
           const line = routeAgreement(layout, s, indexes[0]);
           requests.push({
             id: current ? step.id : s.id,
             text: `${current ? displayedPosition : agreementStepLabel(shownIndexes)} ${text}`,
             provisional: actualFacts.some(
-              (f) => edgeKeys.includes(f.key) && f.state === 'tentative',
+              (f) => lineKeys.includes(f.key) && f.state === 'tentative',
             ),
             anchor: { x: line.x, y: line.y },
+            // 「詳細」の長い設定値も、狭い図では線と部品の間の空きに入る幅で折り返す。
+            ...(parameterView
+              ? {
+                  words: true,
+                  maxDistance: layout.width < 700 ? 110 : 200,
+                  ...(layout.width < 700
+                    ? { columns: Math.floor((layout.width / 2 - 60) / 14), maxLines: 4 }
+                    : {}),
+                }
+              : {}),
           });
         }
       }
@@ -774,21 +811,30 @@ export function mountAgreement(
       (a, b) =>
         Number(priority(b)) - Number(priority(a)) || Number(!!b.bounds) - Number(!!a.bounds),
     );
+    // 区画の枠線も線として扱い、注記を枠線に重ねない。icon や設定値を書いていない図は
+    // 「詳細」を足す前と同じ置き方のまま変えない。
+    const borders = (parameterable ? layout.groups : []).flatMap((g) => [
+      { x: g.x, y: g.y, width: g.width, height: 1 },
+      { x: g.x, y: g.y + g.height - 1, width: g.width, height: 1 },
+      { x: g.x, y: g.y, width: 1, height: g.height },
+      { x: g.x + g.width - 1, y: g.y, width: 1, height: g.height },
+    ]);
+    // 「詳細」は周りの描画と外側の縁どうしで 16px を空け、空けられない注記は全文欄に回す。
+    if (parameterView) for (const r of requests) r.clearance = 16;
+    // 枠線を避けて置けない注記だけは、図の外へ追い出さずに枠線を避けない置き方へ戻す。
+    const placeAll = (list: typeof requests) => {
+      const placed = agreementAnnotations(layout, list, borders);
+      const missing = list.filter(
+        (r) => r.clearance === undefined && !placed.some((a) => a.id === r.id),
+      );
+      return missing.length && borders.length
+        ? [...placed, ...agreementAnnotations(layout, missing, placed)]
+        : placed;
+    };
     const place = () => {
-      let placed = agreementAnnotations(layout, requests);
-      if (layout.nodes.length > 8 && placed.length < requests.length) {
-        placed = agreementAnnotations(
-          layout,
-          requests.filter(
-            (r) =>
-              r.point !== undefined ||
-              r.id === step?.id ||
-              currentGroups.has(r.id) ||
-              r.id === `node:${step?.source}` ||
-              r.id === `node:${step?.target}`,
-          ),
-        );
-      }
+      let placed = placeAll(requests);
+      if (layout.nodes.length > 8 && placed.length < requests.length)
+        placed = placeAll(requests.filter(priority));
       return placed;
     };
     let annotations = place();
@@ -849,11 +895,7 @@ export function mountAgreement(
         const labelChars = Math.max(2, (n.width - 16) / n.fontSize);
         const labelLines = wrap(c.label, labelChars);
         const product = c.facts.find((f) => f.key === 'product');
-        const subtitle = product
-          ? product.state === 'undecided'
-            ? c.role
-            : agreementFactDetail(product)
-          : c.product || c.role;
+        const subtitle = agreementNodeSubtitle(c);
         const nodeCurrent = !!step && (step.source === c.id || step.target === c.id);
         const subFull = subtitle;
         const subLines = shortAgreementText(
@@ -864,10 +906,49 @@ export function mountAgreement(
         );
         const subFont = 14;
         const subGap = n.height >= 60 ? 18 : n.fontSize >= 20 ? 17 : 14;
+        const impact = points?.marks.get(c.id);
+        const nodeTitle = `<title>${escape(c.label)}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title>`;
+        const nodeClass = `node${impact ? ` single-point ${impact}` : ''} ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}`;
+        const nodeInner =
+          impact === 'stop'
+            ? `<rect class="single-point-inner" x="${n.x + 4}" y="${n.y + 4}" width="${n.width - 8}" height="${n.height - 8}" rx="4"/>`
+            : '';
+        const nodeBadge = provisional
+          ? (() => {
+              const b = agreementNodeBadge(n);
+              return `<text class="node-badge" x="${b.x + b.width / 2}" y="${b.y + b.height / 2}" dominant-baseline="central">仮</text>`;
+            })()
+          : '';
+        if (parameterView) {
+          // 配置で確保した高さの中へ、アイコン・名前・製品・設定値を上から決まった間隔で積む。
+          const block = agreementParameterBlock(c, labelLines.length, n.fontSize, n.width);
+          const top = n.y + (n.height - block.height) / 2 + 10;
+          const center = n.x + n.width / 2;
+          const rows = agreementParameterRows(c, n.width);
+          const sub = agreementParameterSubtitle(c, n.width);
+          if (visible(c.id))
+            omittedSubtitles.push(
+              ...[...(sub.shortened ? [sub] : []), ...rows.filter((r) => r.shortened)].map(
+                (r) => `${c.label}：${r.full}`,
+              ),
+            );
+          const icon =
+            c.icon && isAgreementIconType(c.icon) && agreementIcon(c.icon)
+              ? `<image class="node-icon" href="${escape(agreementIcon(c.icon)!)}" x="${center - agreementIconSize / 2}" y="${top}" width="${agreementIconSize}" height="${agreementIconSize}" preserveAspectRatio="xMidYMid meet"/>`
+              : '';
+          const labelTop = top + block.icon;
+          const subtitleY = labelTop + block.label + 15;
+          return `<g class="${nodeClass}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" data-parameters="true" ${visible(c.id) ? '' : 'visibility="hidden"'}>${nodeTitle}<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${nodeInner}${icon}${svgText(c.label, center, labelTop + n.fontSize, labelChars, 'node-label', n.fontSize)}${sub.lines.map((line, i) => `<text class="node-subtitle" style="font-size:${subFont}px" x="${center}" y="${subtitleY + i * 18}"><title>${escape(sub.full)}</title>${escape(line)}</text>`).join('')}${rows
+            .flatMap((r) => r.lines.map((line) => ({ ...r, line })))
+            .map(
+              (r, i) =>
+                `<text class="node-parameter ${r.tentative ? 'tentative' : ''}" x="${center}" y="${subtitleY + block.subtitle + 2 + i * 18}"><title>${escape(r.full)}</title>${escape(r.line)}</text>`,
+            )
+            .join('')}${nodeBadge}</g>`;
+        }
         const showSubtitle = detailed && (!crowded || nodeCurrent);
         if (detailed && (!showSubtitle || subLines.join('') !== subFull) && visible(c.id))
           omittedSubtitles.push(`${c.label}：${subFull}`);
-        const badge = agreementNodeBadge(n);
         const labelY = layout.corridors
           ? n.y + n.fontSize + 8
           : showSubtitle
@@ -884,8 +965,7 @@ export function mountAgreement(
           n.y + n.height - 3,
           labelY + (labelLines.length - 1) * (n.fontSize + 5) + subGap,
         );
-        const impact = points?.marks.get(c.id);
-        return `<g class="node${impact ? ` single-point ${impact}` : ''} ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${impact === 'stop' ? `<rect class="single-point-inner" x="${n.x + 4}" y="${n.y + 4}" width="${n.width - 8}" height="${n.height - 8}" rx="4"/>` : ''}${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${provisional ? `<text class="node-badge" x="${badge.x + badge.width / 2}" y="${badge.y + badge.height / 2}" dominant-baseline="central">仮</text>` : ''}</g>`;
+        return `<g class="${nodeClass}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" ${visible(c.id) ? '' : 'visibility="hidden"'}>${nodeTitle}<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${nodeInner}${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${nodeBadge}</g>`;
       })
       .join('');
     content += '</g>';
@@ -913,7 +993,7 @@ export function mountAgreement(
     // OS ごとの混植フォントの上下幅を測り、箱を動かさず名前と補助行を収める。
     for (const node of svg.querySelectorAll<SVGGElement>('.node')) {
       const subtitle = node.querySelector<SVGTextElement>('.node-subtitle');
-      if (!subtitle) continue;
+      if (!subtitle || node.dataset.parameters) continue;
       const name = node.querySelector<SVGTextElement>('.node-label')!;
       const frame = node.querySelector<SVGRectElement>('rect')!.getBBox();
       const labelBox = name.getBBox();
@@ -1108,7 +1188,7 @@ export function mountAgreement(
         ? '描き足し：次へ進むと図が増えます'
         : `${perspectiveLabels[perspective]}の全体像`;
     el('#explanation').textContent = step
-      ? `${agreementDescription(step, detailed)}${step.intent === 'block' ? (routeAgreement(layout, step, displayedPosition - 1).boundary ? ` 境界で止める設計です${layout.groups.some((g) => [layout.nodes.find((n) => n.component.id === step.source)?.group, layout.nodes.find((n) => n.component.id === step.target)?.group].includes(g.id) && g.tentative) ? '（仮）' : ''}。` : ' 止める設計です。停止する境界は未定です。') : ''}${step.facts.some((f) => f.state === 'tentative' && ['permission', 'permissionScope'].includes(f.key)) ? ' 許可が必要（仮）。' : ''}`
+      ? `${agreementDescription(step, detailed)}${step.intent === 'block' ? (routeAgreement(layout, step, displayedPosition - 1).boundary ? ` 境界で止める設計です${layout.groups.some((g) => [layout.nodes.find((n) => n.component.id === step.source)?.group, layout.nodes.find((n) => n.component.id === step.target)?.group].includes(g.id) && g.tentative) ? '（仮）' : ''}。` : ' 止める設計です。停止する境界は未定です。') : ''}${step.facts.some((f) => f.state === 'tentative' && agreementPermissionKeys.includes(f.key)) ? ' 許可が必要（仮）。' : ''}`
       : !layout.steps.length
         ? 'この章には、この観点のステップがありません。'
         : perspective === 'process'
@@ -1267,13 +1347,14 @@ export function mountAgreement(
           window.innerWidth <= 700;
       }
     }
-    el('#current-facts').innerHTML = detailed && step ? factList(step.facts, keys) : '';
+    el('#current-facts').innerHTML =
+      detailed && step ? factList(step.facts, withAll(keys, step.facts)) : '';
     if (sourceShown() && step)
       el('#current-facts').insertAdjacentHTML('afterbegin', agreementSourceBadge(step));
     renderSource(layout.steps, step);
     el('.details').innerHTML =
-      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}</section>` : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
-    const newListKey = `${cachedKey}:${detailed}:${sourceShown()}:${route.join(',')}`;
+      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}</section>` : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], withAll([...new Set([...componentKeys, 'product'])], n.component.facts))}</p>`).join('')}</div>` : ''}`;
+    const newListKey = `${cachedKey}:${detailed}:${sourceShown()}:${parameterView}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;
       rebuildingList = true;
@@ -1283,7 +1364,7 @@ export function mountAgreement(
           (s) =>
             `<li role="option" tabindex="-1" data-position="${layout.steps.indexOf(s) + 1}" value="${layout.steps.indexOf(s) + 1}" class="${tentative(s.facts) ? 'tentative' : ''}"><span class="step-indicator" aria-hidden="true">▶</span><strong>${escape(s.action)}</strong>${tentative(s.facts) ? '（仮）' : ''}：${escape(agreementDescription(s, detailed))} ${s.intent === 'block' ? '<b class="block-label">止める設計</b>' : ''}${sourceShown() ? agreementSourceBadge(s) : ''}${
               detailed
-                ? factList(s.facts, keys)
+                ? factList(s.facts, withAll(keys, s.facts))
                 : factList(
                     s.facts,
                     keys.filter(
@@ -1292,9 +1373,7 @@ export function mountAgreement(
                   ) +
                   s.facts
                     .filter(
-                      (f) =>
-                        ['permission', 'permissionScope'].includes(f.key) &&
-                        f.state === 'tentative',
+                      (f) => agreementPermissionKeys.includes(f.key) && f.state === 'tentative',
                     )
                     .map(() => '<span class="fact tentative">許可が必要（仮）</span>')
                     .join('')
@@ -1925,6 +2004,7 @@ export function mountAgreement(
         preferredPerspective,
         detailed,
         ...(sourceView ? { sourceView } : {}),
+        ...(parameterView ? { parameterView } : {}),
         loop,
         wideSteps,
         ...(singlePoints ? { singlePoints } : {}),

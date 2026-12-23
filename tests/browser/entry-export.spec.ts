@@ -76,9 +76,14 @@ for (const [width, height] of [
     );
     await expect(page.getByRole('button', { name: '自由に動かす', exact: true })).toHaveCount(0);
     await expect(page.locator('.node.tentative')).toHaveCount(4);
-    expect(await page.locator('body').textContent()).not.toMatch(
-      /\b(?:443|5432|10\.\d+\.\d+\.\d+)\b/,
-    );
+    // 埋め込みデータと画面の文は確かめ、同梱アイコンの座標を含むプログラム本体は除く。
+    expect(
+      await page.evaluate(() => {
+        const body = document.body.cloneNode(true) as HTMLElement;
+        body.querySelectorAll('script:not([type="application/json"])').forEach((s) => s.remove());
+        return body.textContent;
+      }),
+    ).not.toMatch(/\b(?:443|5432|10\.\d+\.\d+\.\d+)\b/);
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
     await page.getByRole('button', { name: '次のステップ', exact: true }).click();
     await expect(page.locator('.caption')).toContainText('申し込む');

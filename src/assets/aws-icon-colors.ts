@@ -7,7 +7,11 @@
  */
 export const awsIconColors: Record<string, { color: string; tile: boolean }> = {
   'aws.alb': { color: '#8C4FFF', tile: true },
+  'aws.api-gateway': { color: '#8C4FFF', tile: true },
   'aws.beanstalk-version': { color: '#ED7100', tile: false },
+  'aws.cloudfront': { color: '#8C4FFF', tile: true },
+  'aws.cloudwatch': { color: '#E7157B', tile: true },
+  'aws.cognito': { color: '#DD344C', tile: true },
   'aws.control-tower': { color: '#E7157B', tile: true },
   'aws.customer-gateway': { color: '#8C4FFF', tile: false },
   'aws.direct-connect': { color: '#8C4FFF', tile: true },
@@ -18,8 +22,10 @@ export const awsIconColors: Record<string, { color: string; tile: boolean }> = {
   'aws.eks-access-entry': { color: '#DD344C', tile: true },
   'aws.eks-access-policy': { color: '#DD344C', tile: true },
   'aws.eks-pod-identity-association': { color: '#DD344C', tile: true },
+  'aws.elasticache': { color: '#C925D1', tile: true },
   'aws.iam': { color: '#DD344C', tile: true },
   'aws.identity-center': { color: '#DD344C', tile: true },
+  'aws.kms': { color: '#DD344C', tile: true },
   'aws.lambda': { color: '#ED7100', tile: true },
   'aws.organization-policy': { color: '#E7157B', tile: true },
   'aws.organization-policy-attachment': { color: '#E7157B', tile: true },
@@ -30,6 +36,9 @@ export const awsIconColors: Record<string, { color: string; tile: boolean }> = {
   'aws.rds': { color: '#C925D1', tile: true },
   'aws.route53': { color: '#8C4FFF', tile: true },
   'aws.s3': { color: '#7AA116', tile: true },
+  'aws.secrets-manager': { color: '#DD344C', tile: true },
+  'aws.sns': { color: '#E7157B', tile: true },
+  'aws.sqs': { color: '#E7157B', tile: true },
   'aws.tgw-attachment': { color: '#8C4FFF', tile: false },
   'aws.tgw-route-association': { color: '#8C4FFF', tile: false },
   'aws.tgw-route-propagation': { color: '#8C4FFF', tile: false },
@@ -37,4 +46,5 @@ export const awsIconColors: Record<string, { color: string; tile: boolean }> = {
   'aws.transit-gateway': { color: '#8C4FFF', tile: true },
   'aws.vpc-lattice': { color: '#8C4FFF', tile: true },
   'aws.vpn-connection': { color: '#8C4FFF', tile: true },
+  'aws.waf': { color: '#DD344C', tile: true },
 };

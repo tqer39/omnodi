@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { agreementPerspectives } from './core/model.js';
 import type { Diagram, AgreementPerspective } from './core/model.js';
 import { hasAgreementTrace, prepareAgreementShare } from './core/agreement-source.js';
-import { embedAgreement } from './agreement/share.js';
+import { hasAgreementParameters } from './core/agreement-view.js';
+import { embedAgreement, usedAgreementIcons } from './agreement/share.js';
 
 export class AgreementSVGUnavailableError extends Error {}
 const unavailableSVG =
@@ -46,13 +47,17 @@ export async function exportAgreementFile(
       `章「${chapter.id}」では ${perspective} は選べません。選べる観点: ${available.join(', ') || 'なし'}。`,
     );
 
-  if (options.detail && !['simple', 'full', 'source'].includes(options.detail))
-    throw new Error('詳しさは simple/full/source を指定してください。');
+  if (options.detail && !['simple', 'full', 'parameters', 'source'].includes(options.detail))
+    throw new Error('詳しさは simple/full/parameters/source を指定してください。');
   const share = prepareAgreementShare(
     diagram.agreement,
     includesPrivateSource(options.includePrivateSource),
     diagram.title,
   );
+  if (options.detail === 'parameters' && !hasAgreementParameters(share.agreement))
+    throw new Error(
+      '詳細で出すアイコンや設定値がありません。部品に icon か、instanceType・memory・timeout・runtime・iamPermission の fact を書いてください。',
+    );
   if (
     options.detail === 'source' &&
     !hasAgreementTrace(share.agreement.flows.flatMap((f) => f.chapters)[chapterIndex].steps)
@@ -72,22 +77,38 @@ export async function exportAgreementFile(
   ).catch(() => {
     throw new Error('共有用テンプレートを読み込めません。mise run build を実行してください。');
   });
-  const html = embedAgreement(template, {
-    agreement: share.agreement,
-    title: diagram.title,
-    allowFree: options.allowFree === 'true',
-    initial: {
-      chapterIndex,
-      perspective: perspective as AgreementPerspective,
-      detailed: options.detail === 'full' || options.detail === 'source',
-      ...(options.detail === 'source' ? { sourceView: true } : {}),
-      ...(options.singlePoints === 'true' ? { singlePoints: true } : {}),
-      position: 0,
-      build: false,
-      free: false,
-      camera: { x: 0, y: 0, scale: 1 },
+  // 図で使うアイコンだけを、ビルドで書き出した一覧から読む。
+  const icons: Record<string, string> = usedAgreementIcons(share.agreement).length
+    ? JSON.parse(
+        await readFile(
+          fileURLToPath(new URL('../dist/agreement-icons.json', import.meta.url)),
+          'utf8',
+        ).catch(() => {
+          throw new Error('アイコンを読み込めません。mise run build を実行してください。');
+        }),
+      )
+    : {};
+  const html = embedAgreement(
+    template,
+    {
+      agreement: share.agreement,
+      title: diagram.title,
+      allowFree: options.allowFree === 'true',
+      initial: {
+        chapterIndex,
+        perspective: perspective as AgreementPerspective,
+        detailed: ['full', 'parameters', 'source'].includes(options.detail ?? ''),
+        ...(options.detail === 'source' ? { sourceView: true } : {}),
+        ...(options.detail === 'parameters' ? { parameterView: true } : {}),
+        ...(options.singlePoints === 'true' ? { singlePoints: true } : {}),
+        position: 0,
+        build: false,
+        free: false,
+        camera: { x: 0, y: 0, scale: 1 },
+      },
     },
-  });
+    (type) => (Object.hasOwn(icons, type) ? icons[type] : undefined),
+  );
   if (share.notice.length) options.notify?.(share.notice);
   if (format === 'html') {
     await writeFile(output, html);

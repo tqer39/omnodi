@@ -7,6 +7,9 @@ import type {
 } from './agreement-view.js';
 import {
   agreementLineKey,
+  agreementParameterBlock,
+  agreementParameterColumnGap,
+  agreementParameterWidth,
   agreementReachableBadgeWidth,
   agreementTextLines,
   agreementTextWidth,
@@ -158,9 +161,22 @@ function grid(
           Math.max(1, columns - 1)) / unit,
     ) * unit,
   );
-  const cell = nodeWidth + Math.min(regional ? preferredGap : 60 + expansion * 24, maxGap);
+  // 「詳細」は語を切らない幅まで部品を広げ、列の間も線・番号札・注記が入る分だけ空ける。
+  // 図は横に広がり、画面では縦横にスクロールして読む。
+  const parameterWidth = base.parameters
+    ? Math.ceil(
+        Math.max(...base.nodes.map((n) => agreementParameterWidth(n.component, nodeWidth))) / unit,
+      ) * unit
+    : nodeWidth;
+  const cell = base.parameters
+    ? parameterWidth +
+      Math.ceil(
+        Math.max(agreementParameterColumnGap, regional ? preferredGap : 60 + expansion * 24) / unit,
+      ) *
+        unit
+    : nodeWidth + Math.min(regional ? preferredGap : 60 + expansion * 24, maxGap);
   const regionWidths = slots.map((count) =>
-    regional ? nodeWidth + (count - 1) * cell + 48 : count * cell,
+    regional ? parameterWidth + (count - 1) * cell + 48 : count * cell,
   );
   const bands: number[][] = [[]];
   let occupied = 0,
@@ -179,8 +195,12 @@ function grid(
     bands.at(-1)!.push(i);
     occupied += slots[i];
   });
+  // 「詳細」は上下の間にも、線のそばの注記（数行）が部品に挟まれずに入る分を空ける。
   const gap =
-    72 + Math.ceil(new Set(base.steps.map(agreementLineKey)).size / 3) * 12 + expansion * 24;
+    72 +
+    Math.ceil(new Set(base.steps.map(agreementLineKey)).size / 3) * 12 +
+    expansion * 24 +
+    (base.parameters ? 72 : 0);
   const nodes: AgreementMap['nodes'] = [],
     groups: AgreementMap['groups'] = [];
   let top = regional ? outerMargin + agreementLanePitch : 24;
@@ -214,17 +234,19 @@ function grid(
           Math.max(14, (nodeWidth - 16) / Math.min(7, agreementTextWidth(n.component.label))),
         ),
       );
-      const sizes = members.map((n, i) =>
-        Math.max(
+      const sizes = members.map((n, i) => {
+        const lines = agreementTextLines(
+          n.component.label,
+          (parameterWidth - 16) / fonts[i],
+        ).length;
+        const parameter = base.parameters
+          ? agreementParameterBlock(n.component, lines, fonts[i], parameterWidth).height
+          : 0;
+        return Math.max(
           48,
-          Math.ceil(
-            (agreementTextLines(n.component.label, (nodeWidth - 16) / fonts[i]).length *
-              (fonts[i] + 5) +
-              24) /
-              unit,
-          ) * unit,
-        ),
-      );
+          Math.ceil(Math.max(lines * (fonts[i] + 5) + 24, parameter) / unit) * unit,
+        );
+      });
       const rowHeight = Math.max(36, ...sizes);
       const incoming = members.map(
         (n) =>
@@ -243,7 +265,7 @@ function grid(
           ...n,
           x: left + (positions[i] % count) * cell,
           y: top + header + Math.floor(positions[i] / count) * (rowHeight + gap),
-          width: nodeWidth,
+          width: parameterWidth,
           height: sizes[i],
           fontSize: fonts[i],
           badgeSide: 'top',
@@ -294,7 +316,12 @@ function grid(
     nodes,
     groups: base.groups.length ? groups : [],
     steps: base.steps,
-    width: Math.max(width, ...nodes.map((n) => n.x + n.width + 48)),
+    // 「詳細」は列の間を広げるので、区画の右の枠まで図に入れる。
+    width: Math.max(
+      width,
+      ...nodes.map((n) => n.x + n.width + 48),
+      ...(base.parameters && base.groups.length ? groups.map((g) => g.x + g.width + 24) : []),
+    ),
     height: Math.max(312, top - 48),
   };
 }

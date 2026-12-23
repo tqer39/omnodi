@@ -16,7 +16,8 @@ import type { EditorOptions } from '../core/agreement-editor.js';
 import { perspectiveLabels, factLabels, factText } from '../core/agreement-view.js';
 import { mountAgreement } from './view.js';
 import type { AgreementViewState } from './view.js';
-import { downloadFile, sharedHTML, standaloneSVG } from './share.js';
+import { downloadFile, sharedHTML, standaloneSVG, usedAgreementIcons } from './share.js';
+import { agreementIconsReady } from './icon-store.js';
 import { hasAgreementSource, prepareAgreementShare } from '../core/agreement-source.js';
 import { parseDSL } from '../core/parser.js';
 import { serializeDSL } from '../core/serialize.js';
@@ -160,9 +161,11 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       error(cause);
     }
   });
-  el('#export-html').addEventListener('click', () => {
+  el('#export-html').addEventListener('click', async () => {
     try {
       requireAppliedDSL();
+      // アイコンを使う図だけが読み込みを待つ。使わない図は読み込みに失敗しても書き出せる。
+      if (usedAgreementIcons(share().agreement).length) await agreementIconsReady();
       if (!agreement.flows.length) throw new Error('流れを書いてから書き出してください。');
       downloadFile(
         sharedHTML({
@@ -178,7 +181,7 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       error(cause);
     }
   });
-  el('#export-svg').addEventListener('click', () => {
+  el('#export-svg').addEventListener('click', async () => {
     if (!dispose) {
       error(new Error('流れを書いてから書き出してください。'));
       return;
@@ -189,7 +192,9 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
     let release: ReturnType<typeof mountAgreement> | undefined;
     try {
       requireAppliedDSL();
-      const state = dispose.getState();
+      // アイコンを使う図だけが読み込みを待つ。使わない図は読み込みに失敗しても書き出せる。
+      if (usedAgreementIcons(share().agreement).length) await agreementIconsReady();
+      const state = dispose!.getState();
       release = mountAgreement(holder, share().agreement, '合意用の設計', {
         ...state,
         position: 0,

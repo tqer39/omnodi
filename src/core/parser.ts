@@ -463,7 +463,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
           });
         } else if (at.value === 'component') {
           const name = named();
-          const attributes = fields(['role', 'product', 'code']);
+          const attributes = fields(['role', 'product', 'icon', 'code']);
           components.push({ ...name, ...attributes, facts: facts(), location: at });
         } else if (at.value === 'flow') {
           const name = named();

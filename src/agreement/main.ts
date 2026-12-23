@@ -2,6 +2,7 @@ import sample from '../../examples/agreement-order.infra?raw';
 import { parseDSL } from '../core/parser.js';
 import { mountAgreement } from './view.js';
 import './style.css';
+import './icons.js';
 
 const model = parseDSL(sample).diagram;
 const root = document.querySelector<HTMLElement>('#agreement-root');
