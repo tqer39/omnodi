@@ -153,7 +153,8 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
   };
   /**
    * git の診断にはパスなどが入り得るため、ないかどうかだけを返す。
-   * 時間切れなどで止まった場合は、ないと区別できないため照合をやめる。
+   * ないオブジェクトは fatal だけを出す。読めない・壊れたオブジェクトや時間切れは、
+   * ないと区別できるが内容は分からないため照合をやめる（LC_ALL=C で文言を固定している）。
    */
   const run = (args: string[]): Promise<Buffer | undefined> =>
     new Promise((resolve, reject) => {
@@ -161,16 +162,21 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
         'git',
         args,
         { cwd: temporary, env, encoding: 'buffer', maxBuffer: maxBlob + 1024, timeout: 30_000 },
-        (error, stdout) => {
+        (error, stdout, stderr) => {
           if (!error) resolve(stdout);
           else if (error.code === 'ENOENT')
             reject(new Error('git が見つかりません。git を入れてから実行してください。'));
-          else if (typeof error.code === 'number' && !error.killed && !error.signal)
+          else if (
+            typeof error.code === 'number' &&
+            !error.killed &&
+            !error.signal &&
+            !/^error:/m.test(stderr.toString('latin1'))
+          )
             resolve(undefined);
           else
             reject(
               new Error(
-                'git の読み取りに失敗しました（時間切れ・出力の上限超過など）。clone にないとは判断していません。',
+                'git の読み取りに失敗しました（読めない・壊れたデータ、時間切れ、出力の上限超過など）。clone にないとは判断していません。',
               ),
             );
         },
@@ -282,7 +288,10 @@ export async function checkAgreementSource(
     );
   if (!targets.length) throw new Error('照合する call・check が図にありません。');
 
-  const temporary = await mkdtemp(join(tmpdir(), 'omnodi-trace-check-'));
+  // ファイル操作の例外の文には手元の絶対パスが入るため、そのまま出さない。
+  const temporary = await mkdtemp(join(tmpdir(), 'omnodi-trace-check-')).catch(() => {
+    throw new Error('照合用の一時フォルダーを作れません。一時フォルダーの権限を確かめてください。');
+  });
   try {
     const lines = ['ローカルの clone との照合（コードは実行せず、未コミットの変更は見ません）', ''];
     let matched = 0;
@@ -294,7 +303,6 @@ export async function checkAgreementSource(
         path === undefined
           ? undefined
           : await openClone(path, join(temporary, String(index))).catch((error: unknown) => {
-              // ファイル操作の例外の文には手元の絶対パスが入るため、そのまま出さない。
               const message = (error as NodeJS.ErrnoException).syscall
                 ? 'clone の中に読めないファイルかフォルダーがあります。権限を確かめてください。'
                 : (error as Error).message;
@@ -324,6 +332,8 @@ export async function checkAgreementSource(
     );
     return { lines, matched, unverified };
   } finally {
-    await rm(temporary, { recursive: true, force: true });
+    await rm(temporary, { recursive: true, force: true }).catch(() => {
+      throw new Error('照合用の一時フォルダーを消せませんでした。');
+    });
   }
 }

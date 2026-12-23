@@ -250,23 +250,53 @@ test('大文字小文字の違う alternates も、別の場所のオブジェ�
 });
 
 const cannotChmod = process.platform === 'win32' || process.getuid?.() === 0;
+/** 権限を戻してから、照合不可の文に手元のパスがないことを確かめる。 */
+const rejectsWithoutPath = async (run: Promise<unknown>, restore: () => void, paths: string[]) => {
+  // 一時フォルダーを消す後処理より先に、権限を戻す。
+  const error = await run
+    .then(
+      () => assert.fail('照合できない状態を受け付けた'),
+      (error: Error) => error,
+    )
+    .finally(restore);
+  for (const path of paths) assert(!error.message.includes(path), error.message);
+  return error.message;
+};
 test(
-  'clone の中に読めないフォルダーがあっても、手元のパスを出さずに照合不可にする',
+  '読めないフォルダー・読めないオブジェクト・一時フォルダーの失敗を、手元のパスを出さずに照合不可にする',
   { skip: cannotChmod && '権限で読めない状態を作れない環境' },
   async (t) => {
-    const { clone, commit } = setup(t);
+    const { base, clone, commit } = setup(t);
     const text = design(commit());
     const info = join(clone, '.git/objects/info');
     chmodSync(info, 0o000);
-    // 一時フォルダーを消す後処理より先に、権限を戻す。
-    const error = await check(clone, text)
-      .then(
-        () => assert.fail('照合できない clone を受け付けた'),
-        (error: Error) => error,
-      )
-      .finally(() => chmodSync(info, 0o755));
-    assert.match(error.message, /読めないファイルかフォルダー/);
-    assert(!error.message.includes(clone), error.message);
+    assert.match(
+      await rejectsWithoutPath(check(clone, text), () => chmodSync(info, 0o755), [clone]),
+      /読めないファイルかフォルダー/,
+    );
+
+    // ないオブジェクトと違い、読めないオブジェクトは「clone にない」としない。
+    const blob = git(clone, 'rev-parse', `HEAD:${file}`);
+    const object = join(clone, '.git/objects', blob.slice(0, 2), blob.slice(2));
+    chmodSync(object, 0o000);
+    assert.match(
+      await rejectsWithoutPath(check(clone, text), () => chmodSync(object, 0o444), [clone]),
+      /git の読み取りに失敗/,
+    );
+
+    const locked = join(base, 'locked');
+    mkdirSync(locked, { mode: 0o500 });
+    const previous = process.env.TMPDIR;
+    process.env.TMPDIR = locked;
+    const restore = () => {
+      if (previous === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previous;
+      chmodSync(locked, 0o755);
+    };
+    assert.match(
+      await rejectsWithoutPath(check(clone, text), restore, [clone, locked]),
+      /一時フォルダー/,
+    );
   },
 );
 

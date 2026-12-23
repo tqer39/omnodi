@@ -357,7 +357,8 @@ test('図全体の書き出しは、診断と位置のパスだけを除き、�
     id: 'web',
     type: 'compute',
     label: 'web',
-    attributes: {},
+    // 構成の属性の location は位置ではないため、そのまま残す。
+    attributes: { location: ['tokyo', 'osaka'] },
     location: { file: '/home/example/private/design.infra', line: 3, column: 1 },
     provenance: { kind: 'design', file: 'infra/main.tf', line: 12 },
   });
@@ -374,6 +375,7 @@ test('図全体の書き出しは、診断と位置のパスだけを除き、�
   const shared = withoutSourcePaths(diagram);
   assert(!JSON.stringify(shared).includes('/home/example'));
   assert.deepEqual(shared.resources.at(-1)!.location, { line: 3, column: 1 });
+  assert.deepEqual(shared.resources.at(-1)!.attributes, { location: ['tokyo', 'osaka'] });
   assert.deepEqual(shared.diagnostics[0], {
     line: 2,
     column: 1,

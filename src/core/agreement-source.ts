@@ -328,7 +328,8 @@ const withoutLocation = (agreement: Agreement): Agreement =>
   ) as Agreement;
 
 const withoutFile = (value: unknown): unknown => {
-  if (!value || typeof value !== 'object') return value;
+  // 構成の属性にも location という名前の配列があり得るため、位置の形だけを扱う。
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   const { file: _, ...rest } = value as { file?: unknown };
   return rest;
 };
