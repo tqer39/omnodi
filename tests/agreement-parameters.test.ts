@@ -486,6 +486,30 @@ test('検査用の agreementHTML も、icon のある図に使うアイコンだ
   ]);
 });
 
+test('詳細で 4 行に入らない切れ目のない値も、入る所まで出して末尾を「…」で切る', async () => {
+  const { agreementParameterWidth, agreementTextWidth } =
+    await import('../src/core/agreement-view.js');
+  const value = `https://example.invalid/${'a'.repeat(200)}`;
+  const component = {
+    id: 'store',
+    label: '記録',
+    role: 'store',
+    facts: [{ key: 'memory', state: 'tentative' as const, value }],
+  };
+  const width = agreementParameterWidth(component, 120);
+  const [row] = agreementParameterRows(component, width);
+  assert.equal(row.shortened, true);
+  assert.equal(row.lines.length, 4);
+  assert.match(row.lines.at(-1)!, /…（仮）$/);
+  const shown = row.lines.join('');
+  // 値が丸ごと消えず、4 行目まで値の続きで埋める。
+  assert.ok(shown.startsWith('メモリ：https://example.invalid/aaa'), shown);
+  assert.ok(shown.length > 40, shown);
+  for (const line of row.lines) assert.ok(agreementTextWidth(line) * 14 + 16 <= width, line);
+  // 全文は行の外（title と図の下の一覧）に残す。
+  assert.equal(row.full, `メモリ：${value}（仮）`);
+});
+
 test('詳細はアイコンか詳細用の設定値を書いた図だけで選べ、書いていない図の書き出しは断る', async () => {
   const { hasAgreementParameters } = await import('../src/core/agreement-view.js');
   assert.equal(hasAgreementParameters(sample().agreement!), true);

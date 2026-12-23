@@ -235,12 +235,22 @@ export function shortAgreementWords(
   if (full.length <= maxLines) return full;
   const suffix = provisional ? '（仮）' : '';
   const words = agreementWords(text);
+  const fit = (head: string) => {
+    const lines = agreementWordLines(head.trimEnd() + '…' + suffix, columns);
+    return lines.length <= maxLines ? lines : undefined;
+  };
   for (let count = words.length - 1; count > 0; count--) {
-    const lines = agreementWordLines(
-      words.slice(0, count).join('').trimEnd() + '…' + suffix,
-      columns,
-    );
-    if (lines.length <= maxLines) return lines;
+    const head = words.slice(0, count).join('');
+    const lines = fit(head);
+    if (!lines) continue;
+    // 次の語が 1 行にも入らない長さ（切れ目のない値や URL）なら、語の途中でも入る所まで出す。
+    const next = [...graphemes.segment(words[count])].map((g) => g.segment);
+    if (agreementTextWidth(words[count]) > columns)
+      for (let k = next.length - 1; k > 0; k--) {
+        const longer = fit(head + next.slice(0, k).join(''));
+        if (longer) return longer;
+      }
+    return lines;
   }
   return shortAgreementText(text, columns, maxLines, provisional);
 }
