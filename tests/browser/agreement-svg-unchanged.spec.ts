@@ -6,10 +6,10 @@ import { join, resolve } from 'node:path';
 
 /**
  * 止まる部品の印を使わない書き出しは、印を足す前の main と同じバイト列にする。
- * 書き出しの文字の幅などは環境で変わるので、記録した値ではなく、印を足す前の main（0eca456）を
+ * 書き出しの文字の幅などは環境で変わるので、記録した値ではなく、取り込んだ main（de48956）を
  * 同じ環境でビルドし、例とレビュー用の図から書き出せる組み合わせをすべて比べる。
  */
-const base = '0eca456';
+const base = 'de48956';
 const inputs = [
   'examples/agreement-order.infra',
   'examples/agreement-source.infra',
@@ -20,6 +20,7 @@ const inputs = [
     'network-12-chain',
     'network-3-return',
     'network-9-return',
+    'region-corridors',
     'self-column',
     'spacing-dense',
     'spacing-roadmap',
