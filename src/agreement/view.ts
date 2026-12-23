@@ -459,7 +459,10 @@ export function mountAgreement(
     const points = inspecting
       ? agreementSinglePoints(currentChapter()!, componentLabel)
       : undefined;
-    const inspection = inspecting ? inspectAgreement(agreement, currentChapter()!.id) : undefined;
+    // 印に使った判定をそのまま渡し、再描画のたびに同じ判定を 2 回しない。
+    const inspection = inspecting
+      ? inspectAgreement(agreement, currentChapter()!.id, points)
+      : undefined;
     const scope = el('#inspection-scope');
     scope.hidden = !inspection;
     // 図を下へ押し出さないよう、決まった場所には範囲の 1 行だけを置き、件数と印の説明は title に持たせる。

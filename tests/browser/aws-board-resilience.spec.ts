@@ -175,3 +175,35 @@ test('要件の耐えたい障害を、そのまま筋書きとして選べる',
   await expect(group).toHaveAttribute('label', '要件の耐えたい障害：1 つの AZ');
   await expect(group.locator('option')).toHaveCount(2);
 });
+
+test('印がオンのとき、印の行が入らなくなる編集も捨てずに反映し、印をオフにする', async ({
+  page,
+}) => {
+  // 58 台の ECS の一本道は印を付けて置けるが、ECS を 1 台足すと印の行が入らなくなる。
+  let b = addBoardNode(emptyAWSBoard(), 'user', 'external', 'both');
+  let previous = 'user1';
+  for (let i = 1; i <= 58; i++) {
+    b = addBoardNode(b, 'ecs', 'application', 'a');
+    b = connectBoardNodes(b, previous, `ecs${i}`);
+    previous = `ecs${i}`;
+  }
+  await page.goto(offline);
+  await page.locator('#board-open').setInputFiles({
+    name: 'long.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(writeAWSBoard(b)),
+  });
+  await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
+  await expect(page.getByRole('button', { name: '止まる部品の印 オン' })).toBeVisible();
+  await expect(page.locator('.node-mark').first()).toBeVisible();
+  await page.getByRole('button', { name: 'ECS', exact: true }).click();
+  await page
+    .locator('[data-action="place:application"][data-az="a"]')
+    .first()
+    .click({ position: { x: 8, y: 8 } });
+  // 部品は増え、印はオフになり、理由を知らせる。
+  await expect(page.locator('.board-node .node-box')).toHaveCount(60);
+  await expect(page.getByRole('button', { name: '止まる部品の印 オフ' })).toBeVisible();
+  await expect(page.locator('.node-mark')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toContainText('印をオフにしました');
+});

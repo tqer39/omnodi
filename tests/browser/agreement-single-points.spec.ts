@@ -358,14 +358,27 @@ for (const [width, height] of [
         // 印を付けても部品と番号札は動かさない。
         expect(await boxes(page)).toEqual(before);
         if (width === 1280) {
-          // 1280×720 では、どの注記も再生の欄に隠れず、地図の枠の中に見える。
+          // 1280×720 では、部品が再生の欄の上に見えているなら、その注記も欄に隠れず、地図の枠の中に見える。
+          // 区画と線端の間隔を守る配置では、部品そのものが欄の下へ続くことがあり、その部品の注記は対象にしない。
           const panel = await page.locator('.playback-panel').boundingBox();
           const canvas = await page.locator('.canvas').boundingBox();
-          for (const box of await notes.evaluateAll((items) =>
-            items.map((n) => n.getBoundingClientRect().toJSON()),
-          )) {
-            expect(box.bottom).toBeLessThanOrEqual(panel!.y);
-            expect(box.top).toBeGreaterThanOrEqual(canvas!.y);
+          const placed = await notes.evaluateAll((items) =>
+            items.map((n) => {
+              const id = n.getAttribute('data-point')!;
+              const node = document.querySelector(
+                `.node[data-component="${CSS.escape(id)}"] > rect`,
+              )!;
+              return {
+                note: n.getBoundingClientRect().toJSON(),
+                node: node.getBoundingClientRect().toJSON(),
+              };
+            }),
+          );
+          const visible = placed.filter(({ node }) => node.bottom <= panel!.y);
+          expect(visible.length).toBeGreaterThan(0);
+          for (const { note } of visible) {
+            expect(note.bottom).toBeLessThanOrEqual(panel!.y);
+            expect(note.top).toBeGreaterThanOrEqual(canvas!.y);
           }
           // 部品のすぐ上に置けた注記は部品名をくり返さず、読み上げ用の title には残す。
           const entry = page.locator('.diagram-annotation[data-point="entry"]');

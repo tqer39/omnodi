@@ -79,7 +79,7 @@ test('別の経路が残る部品は一部停止、並列の部品は印を付�
   assert.equal(impacts.has('y'), false);
 });
 
-test('線から判定する AWS 構成図では、行き止まりのない往復だけの流れは入口へ戻ることを終点にする', () => {
+test('線から判定する AWS 構成図では、往復の先も終点にし、止まると届かなくなる', () => {
   const g = graph(
     ['u'],
     [
@@ -90,10 +90,99 @@ test('線から判定する AWS 構成図では、行き止まりのない往復
     ],
   );
   const { impacts, paths } = flowStopImpacts(g, ['api', 'db']);
+  // db→api と api→u は、先に着いた部品へ戻る応答。応答のほかに線が出ない db が終点になる。
   assert.equal(paths, 1);
   assert.equal(impacts.get('api'), 'stop');
-  // 手順の順がない線だけの判定では、u→api→u が db を通らずに入口へ戻る。手順の順で判定する合意用の図とは異なる。
-  assert.equal(impacts.has('db'), false);
+  assert.equal(impacts.get('db'), 'stop');
+  // 終点のない入口だけの往復（距離が同じ部品どうしの往復は応答にしない）は、入口へ戻ることを終点にする。
+  const same = graph(
+    ['u'],
+    [
+      ['u', 'a'],
+      ['u', 'b'],
+      ['a', 'b'],
+      ['b', 'a'],
+      ['a', 'u'],
+      ['b', 'u'],
+    ],
+  );
+  const loop = flowStopImpacts(same, ['a', 'b']);
+  assert.equal(loop.paths, 1);
+  assert.equal(loop.impacts.size, 0);
+});
+
+test('応答の線を描いた往復の先（データベース）は終点で、止めると機能を落として続く', () => {
+  // 再現 1：user→alb→ecs→rds→ecs→s3。rds は ecs への応答のほかに線が出ないので終点。
+  const one = graph(
+    ['user'],
+    [
+      ['user', 'alb'],
+      ['alb', 'ecs'],
+      ['ecs', 'rds'],
+      ['rds', 'ecs'],
+      ['ecs', 's3'],
+    ],
+  );
+  const first = flowStopImpacts(one, ['alb', 'ecs', 'rds', 's3']);
+  assert.equal(first.paths, 2);
+  assert.equal(first.impacts.get('rds'), 'partial');
+  assert.equal(first.impacts.get('ecs'), 'stop');
+  assert.equal(flowFailure(one, new Set(['rds'])).outcome, 'degraded');
+  // 再現 2：ecs→s3 を alb→s3 にした形。ecs を止めると rds に届かず、ecs も一部停止。
+  const two = graph(
+    ['user'],
+    [
+      ['user', 'alb'],
+      ['alb', 'ecs'],
+      ['ecs', 'rds'],
+      ['rds', 'ecs'],
+      ['alb', 's3'],
+    ],
+  );
+  const second = flowStopImpacts(two, ['alb', 'ecs', 'rds', 's3']);
+  assert.equal(second.impacts.get('ecs'), 'partial');
+  assert.equal(second.impacts.get('rds'), 'partial');
+  assert.equal(flowFailure(two, new Set(['ecs'])).outcome, 'degraded');
+  // 往復だけの図：user→alb→ecs⇄rds。rds が終点で、ecs も rds も全体停止。
+  const round = graph(
+    ['user'],
+    [
+      ['user', 'alb'],
+      ['alb', 'ecs'],
+      ['ecs', 'rds'],
+      ['rds', 'ecs'],
+    ],
+  );
+  const only = flowStopImpacts(round, ['alb', 'ecs', 'rds']);
+  assert.equal(only.paths, 1);
+  assert.equal(only.impacts.get('ecs'), 'stop');
+  assert.equal(only.impacts.get('rds'), 'stop');
+  assert.equal(flowFailure(round, new Set(['rds'])).outcome, 'stop');
+  // 線の書き順を変えても同じ。
+  const reversed = { entries: round.entries, lines: [...round.lines].reverse() };
+  assert.deepEqual(
+    [...flowStopImpacts(reversed, ['alb', 'ecs', 'rds']).impacts].sort(),
+    [...only.impacts].sort(),
+  );
+});
+
+test('入口が 2 つある図では、距離と終点を入口ごとに決める', () => {
+  // u から見ると b は a より先に着くので a→b は呼び出しで、b→a は応答。v から見ると逆になる。
+  const g = graph(
+    ['u', 'v'],
+    [
+      ['u', 'b'],
+      ['b', 'a'],
+      ['a', 'b'],
+      ['v', 'a'],
+    ],
+  );
+  const { impacts, paths } = flowStopImpacts(g, ['a', 'b']);
+  // u の流れの終点は a、v の流れの終点は b。合わせて 2 つ。
+  assert.equal(paths, 2);
+  assert.equal(impacts.get('a'), 'stop');
+  assert.equal(impacts.get('b'), 'stop');
+  assert.equal(flowFailure(g, new Set(['a'])).outcome, 'stop');
 });
 
 test('止めた部品の線を通れなくし、残る経路だけを数える', () => {
@@ -148,6 +237,30 @@ test('AWS 構成図では 1 つの AZ だけの部品を線から判定する', 
   );
   assert.equal(boardSinglePoints(twice).marks.size, 0);
   assert.match(boardSinglePoints(emptyAWSBoard()).unknown!, /利用者/);
+});
+
+test('盤面でも、応答の線を描いたデータベースは終点で、1 つの AZ の ECS に一部停止の印を付ける', () => {
+  // 再現 2 の形：利用者→ALB→ECS⇄RDS、ALB→S3。
+  let b = emptyAWSBoard();
+  for (const [kind, zone, az] of [
+    ['user', 'external', 'both'],
+    ['alb', 'public', 'both'],
+    ['ecs', 'application', 'a'],
+    ['rds', 'data', 'both'],
+    ['s3', 'service', 'both'],
+  ] as const)
+    b = addBoardNode(b, kind, zone, az);
+  for (const [from, to] of [
+    ['user1', 'alb1'],
+    ['alb1', 'ecs1'],
+    ['ecs1', 'rds1'],
+    ['rds1', 'ecs1'],
+    ['alb1', 's31'],
+  ])
+    b = connectBoardNodes(b, from, to);
+  assert.deepEqual([...boardSinglePoints(b).marks], [['ecs1', 'partial']]);
+  assert.equal(boardFailure(b, 'node:rds1').outcome, 'degraded');
+  assert.equal(boardFailure(b, 'node:ecs1').outcome, 'degraded');
 });
 
 test('AZ が止まる筋書きは、1 つの AZ の部品を止め、またがる部品は続ける', () => {
@@ -439,7 +552,8 @@ test('戻り線のある近道と長い経路の合流でも、唯一の終点�
 
 /**
  * docs/2d-inspection.md の定義をそのまま書いた総当たりの判定。
- * 自分へ戻る線を除き、入口から始まる単純な道をすべて列挙して、止めた部品を通らずに元の終点へ届くかを見る。
+ * 自分へ戻る線を除き、入口から始まる単純な道をすべて列挙して、距離と終点を決め、
+ * 止めた部品を通らずに、その入口から元の終点へ届くかを見る。
  */
 function bruteForce(g: FlowGraph, nodes: string[]) {
   const lines = g.lines.filter((l) => l.source !== l.target);
@@ -455,21 +569,43 @@ function bruteForce(g: FlowGraph, nodes: string[]) {
     for (const e of starts) if (e !== removed) go(e, new Set([e]));
     return hit;
   };
-  const all = walk(g.entries);
-  const sinks = nodes.filter(
-    (n) => all.has(n) && !g.entries.includes(n) && !lines.some((l) => l.source === n),
-  );
-  const returns = g.entries.filter((e) => {
-    const hit = walk([e]);
-    return hit.has(e) && !sinks.some((s) => hit.has(s));
+  // 入口から線の数で測った距離は、単純な道の長さの最小値。
+  const distance = (entry: string) => {
+    const dist = new Map([[entry, 0]]);
+    const go = (at: string, visited: string[]) => {
+      for (const l of lines)
+        if (l.source === at && !visited.includes(l.target)) {
+          const d = visited.length;
+          if (!dist.has(l.target) || dist.get(l.target)! > d) dist.set(l.target, d);
+          go(l.target, [...visited, l.target]);
+        }
+    };
+    go(entry, [entry]);
+    return dist;
+  };
+  // 終点は入口ごとに、応答（先に着いた部品への逆向きの線）のほかに線が出ない部品。
+  const ends = g.entries.flatMap((entry) => {
+    const dist = distance(entry);
+    const found = nodes.filter(
+      (n) =>
+        dist.has(n) &&
+        !g.entries.includes(n) &&
+        lines
+          .filter((l) => l.source === n)
+          .every(
+            (l) =>
+              dist.get(l.target)! < dist.get(n)! &&
+              lines.some((x) => x.source === l.target && x.target === n),
+          ),
+    );
+    if (found.length) return found.map((id) => [entry, id] as const);
+    return walk([entry]).has(entry) ? [[entry, entry] as const] : [];
   });
-  const ends = [...sinks, ...returns];
   const impacts = new Map<string, string>();
   if (ends.length)
     for (const n of nodes) {
       if (g.entries.includes(n)) continue;
-      const reached = walk(g.entries, n);
-      const lost = ends.filter((t) => !reached.has(t)).length;
+      const lost = ends.filter(([entry, id]) => !walk([entry], n).has(id)).length;
       if (lost === ends.length) impacts.set(n, 'stop');
       else if (lost) impacts.set(n, 'partial');
     }
@@ -983,8 +1119,54 @@ test('長い流れ（手順 2000 程度）と分岐の多い図でも、固ま�
   const large = timed(wide);
   assert.match(large.unknown ?? '', /図が大きすぎる/);
   assert.equal(large.marks.size, 0);
+  // 往復 500 組と判定 8 個（256 通り）の約 1000 手順は、入口が 1 つなら判定する。
+  // 入口が 20 あると、入口ごと・列ごとの走査が上限を超えるので、判断できないとする。
+  const roundTrips = (entries: number) => {
+    const list: BruteStep[] = [];
+    for (let e = 0; e < entries; e++)
+      list.push({ id: `in${e}`, source: `u${e}`, target: 'api', allow: true });
+    for (let k = 0; k < 8; k++)
+      list.push(
+        { id: `d${k}`, source: 'api', target: 'chk', allow: true, decision: true },
+        { id: `a${k}`, source: 'chk', target: 'api', allow: true, branch: `d${k}`, outcome: 'a' },
+        { id: `b${k}`, source: 'chk', target: 'api', allow: true, branch: `d${k}`, outcome: 'b' },
+      );
+    for (let k = 0; k < 500; k++)
+      list.push(
+        { id: `p${k}`, source: 'api', target: `db${k}`, allow: true },
+        { id: `q${k}`, source: `db${k}`, target: 'api', allow: true },
+      );
+    list.push({ id: 'end', source: 'api', target: 'z', allow: true });
+    return list;
+  };
+  const single = timed(roundTrips(1));
+  assert.equal(single.unknown, undefined);
+  assert.equal(single.marks.get('api'), 'stop');
+  const crowded = timed(roundTrips(20));
+  assert.match(crowded.unknown ?? '', /図が大きすぎる/);
+  assert.equal(crowded.marks.size, 0);
   // 上限は一部の列だけで判定しないためのもので、上限を下げると同じ判断できないになる。
   assert.equal(stepFlowImpacts(agreementStepFlows(chapterOf(hub)), 10).tooLarge, true);
+});
+
+test('画面で求めた章の判定を渡すと、点検の結果は同じ判定から作り、もう一度判定しない', () => {
+  const agreement = parseDSL(readFileSync('tests/fixtures/agreement-shared-entry.infra', 'utf8'))
+    .diagram!.agreement!;
+  const chapter = agreement.flows[0].chapters[0];
+  const label = (id: string) => agreement.components.find((c) => c.id === id)?.label ?? id;
+  const points = agreementSinglePoints(chapter, label);
+  assert.deepEqual(
+    inspectAgreement(agreement, chapter.id, points),
+    inspectAgreement(agreement, chapter.id),
+  );
+  // 渡した判定を使うことを、目印の判定で確かめる。
+  const marked = inspectAgreement(agreement, chapter.id, {
+    marks: new Map(),
+    checked: 0,
+    unreached: [],
+    unknown: '架空の理由',
+  });
+  assert.equal(marked.results[0].note, '架空の理由');
 });
 
 test('別の入口から同じ部品へ着く手順は、帰着とみなさず、どちらの流れも判定する', () => {

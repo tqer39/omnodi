@@ -3,6 +3,7 @@ import { boardSinglePoints } from './aws-board-failure.js';
 import {
   stepFlowImpacts,
   stepReached,
+  stepWalkLimit,
   stopImpactLabels,
   type StepFlows,
   type StopImpact,
@@ -199,7 +200,9 @@ function playbackRoutes(steps: AgreementStep[]): number[][] | undefined {
  * 入口は、自分への手順を除き、どの手順の受け手にもならない送り手。
  * そこから書いた順にたどって着かない送り手が残れば、書いた順で最初のものを入口に足し、なくなるまで続ける。
  */
-export function agreementStepFlows(chapter: AgreementChapter): StepFlows & { tooMany?: true } {
+export function agreementStepFlows(
+  chapter: AgreementChapter,
+): StepFlows & { tooMany?: true; tooLarge?: true } {
   const network = chapter.steps.filter((s) => s.perspective === 'network');
   const order = playbackRoutes(network);
   if (!order) return { entries: [], routes: [], tooMany: true };
@@ -213,17 +216,29 @@ export function agreementStepFlows(chapter: AgreementChapter): StepFlows & { too
   const senders = [...new Set(steps.map((s) => s.source))];
   const entries = senders.filter((id) => !steps.some((s) => s.target === id));
   const reached = new Set<string>();
+  // 入口ごとに分岐の列を順に見る走査も、判定のたどる量の上限に数える。
+  let spent = 0;
   const add = (entry: string) => {
     reached.add(entry);
-    for (const route of routes) for (const id of stepReached(route, entry)) reached.add(id);
+    for (const route of routes) {
+      spent += route.length;
+      if (spent > stepWalkLimit) return false;
+      for (const id of stepReached(route, entry)) reached.add(id);
+    }
+    return true;
   };
-  entries.forEach(add);
+  const tooLarge = (): StepFlows & { tooLarge: true } => ({
+    entries: [],
+    routes: [],
+    tooLarge: true,
+  });
+  for (const entry of [...entries]) if (!add(entry)) return tooLarge();
   for (const id of senders)
     if (!reached.has(id)) {
       entries.push(id);
-      add(id);
+      if (!add(id)) return tooLarge();
     }
-  return { entries: senders.filter((id) => entries.includes(id)), routes };
+  return { entries: senders.filter((id) => entries.includes(id)), routes, spent };
 }
 export interface AgreementPoints {
   marks: Map<string, StopImpact>;
@@ -238,6 +253,14 @@ export interface AgreementPoints {
 /** 終点までたどれない流れの理由の 1 行。 */
 export const unreachedNote = (unreached: string[], label: (id: string) => string) =>
   `${unreached.map((id) => `${label(id)}の流れ`).join('、')}：この流れの終点をたどれない`;
+/** 呼び出し側が結果の Map を書き換えても共有しないよう、毎回作る。 */
+const tooLargePoints = (): AgreementPoints => ({
+  marks: new Map(),
+  checked: 0,
+  unreached: [],
+  unknown:
+    '手順・入口・分岐の列が多く、終点までたどる量が上限を超えるため判断できない（図が大きすぎる）',
+});
 export function agreementSinglePoints(
   chapter: AgreementChapter,
   label: (id: string) => string = (id) => id,
@@ -250,6 +273,7 @@ export function agreementSinglePoints(
       unreached: [],
       unknown: `分岐の結果の組み合わせが ${agreementRouteLimit} 通りを超えるため判断できない（分岐が多すぎる）`,
     };
+  if (input.tooLarge) return tooLargePoints();
   // 自分への手順だけの章には入口がなく、点検する流れはない。
   if (
     input.routes.some((r) => r.length) &&
@@ -266,14 +290,7 @@ export function agreementSinglePoints(
         : 'この章にネットワークの手順がないため範囲の外',
     };
   const analysis = stepFlowImpacts(input);
-  if (analysis.tooLarge)
-    return {
-      marks: new Map(),
-      checked: 0,
-      unreached: [],
-      unknown:
-        '手順が長く分岐の列も多いため、終点までたどる量が上限を超えて判断できない（図が大きすぎる）',
-    };
+  if (analysis.tooLarge) return tooLargePoints();
   const base = { checked: analysis.flows.length, unreached: analysis.unreached };
   if (analysis.unreached.length && !analysis.flows.length)
     return { ...base, marks: new Map(), unknown: unreachedNote(analysis.unreached, label) };
@@ -282,14 +299,22 @@ export function agreementSinglePoints(
     ? { ...base, marks, flows: new Map([...analysis.impacts].map(([id, v]) => [id, v.flows])) }
     : { ...base, marks };
 }
-export function inspectAgreement(agreement: Agreement, chapterId?: string): InspectionReport {
+/**
+ * known は、画面ですでに求めた章の判定。同じ判定を 2 回しないよう、章を 1 つ選んだときに渡す。
+ * 部品名で書いた判定（agreementSinglePoints の label に部品名を渡したもの）であること。
+ */
+export function inspectAgreement(
+  agreement: Agreement,
+  chapterId?: string,
+  known?: AgreementPoints,
+): InspectionReport {
   const chapters = agreement.flows
     .flatMap((f) => f.chapters)
     .filter((c) => chapterId === undefined || c.id === chapterId);
   const label = (id: string) => agreement.components.find((c) => c.id === id)?.label ?? id;
   const points = chapters.map((chapter) => ({
     chapter,
-    points: agreementSinglePoints(chapter, label),
+    points: known && chapterId !== undefined ? known : agreementSinglePoints(chapter, label),
   }));
   return {
     mode: '合意用の図・ネットワーク',

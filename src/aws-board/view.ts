@@ -85,6 +85,22 @@ export function mountAWSBoard(root: HTMLElement): void {
   let scenario = '';
   const layoutFor = (b: AWSBoard) =>
     layoutAWSBoard(b, showPoints ? new Set(boardSinglePoints(b).marks.keys()) : undefined);
+  /**
+   * 編集や元に戻すときの配置。印の行が入らないだけなら編集は捨てず、印をオフにした配置にして理由を返す。
+   * 印がなくても置けない図は、これまでどおり例外にして元の図を保つ。
+   */
+  const layoutKeepingEdit = (b: AWSBoard): { layout: BoardLayout; pointsOff?: string } => {
+    try {
+      return { layout: layoutFor(b) };
+    } catch (error) {
+      if (!showPoints) throw error;
+      const plain = layoutAWSBoard(b);
+      return {
+        layout: plain,
+        pointsOff: `${error instanceof Error ? error.message : '印を付けられませんでした。'}図の変更は反映し、止まる部品の印をオフにしました。`,
+      };
+    }
+  };
   let layout = layoutFor(board);
   let selected: string | undefined,
     picked: BoardKind | undefined,
@@ -163,13 +179,14 @@ export function mountAWSBoard(root: HTMLElement): void {
         render(focus);
         return true;
       }
-      const candidateLayout = layoutFor(candidate);
+      const candidateLayout = layoutKeepingEdit(candidate);
       history.push(board);
       board = candidate;
-      layout = candidateLayout;
+      layout = candidateLayout.layout;
+      if (candidateLayout.pointsOff) showPoints = false;
       revision++;
       after?.();
-      report('');
+      report(candidateLayout.pointsOff ?? '');
       render(focus);
       return true;
     } catch (error) {
@@ -517,8 +534,9 @@ export function mountAWSBoard(root: HTMLElement): void {
       );
     else if (action === 'undo' && history.length) {
       let restored: BoardLayout;
+      let pointsOff: string | undefined;
       try {
-        restored = layoutFor(history.at(-1)!);
+        ({ layout: restored, pointsOff } = layoutKeepingEdit(history.at(-1)!));
       } catch (error) {
         report(error instanceof Error ? error.message : '元に戻せませんでした。');
         return;
@@ -528,8 +546,9 @@ export function mountAWSBoard(root: HTMLElement): void {
       if (JSON.stringify(board.requirements?.answers) !== previousAnswers)
         answers = structuredClone(board.requirements?.answers ?? initialAnswers());
       layout = restored;
+      if (pointsOff) showPoints = false;
       revision++;
-      report('');
+      report(pointsOff ?? '');
       selected = picked = linking = selectedEdge = exceptionKey = undefined;
       render('undo');
     } else if (action === 'clear') apply(() => emptyAWSBoard(), undefined, resetInteraction);

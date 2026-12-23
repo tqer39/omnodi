@@ -1,57 +1,36 @@
 import { test, expect } from '@playwright/test';
-import { execFileSync, execSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 
 /**
- * 止まる部品の印を使わない書き出しは、印を足す前の main と同じバイト列にする。
- * 書き出しの文字の幅などは環境で変わるので、記録した値ではなく、取り込んだ main（de48956）を
- * 同じ環境でビルドし、例とレビュー用の図から書き出せる組み合わせをすべて比べる。
+ * 止まる部品の印を使わない書き出しは、印の処理を通しても変わらない。
+ * 印を指定しない書き出しと、--single-points false を指定した書き出しを、同じ木の中でバイト単位で比べ、
+ * 印の class・注記・凡例が入らないことも確かめる。比べる相手を固定の版にしないので、
+ * 今後 SVG を意図して変える変更でも、印の処理が書き出しを変えない限り落ちない。
  */
-const base = 'de48956';
 const inputs = [
   'examples/agreement-order.infra',
   'examples/agreement-source.infra',
-  ...[
-    'boundary-long-stops',
-    'boundary-stops',
-    'branch-width',
-    'network-12-chain',
-    'network-3-return',
-    'network-9-return',
-    'region-corridors',
-    'self-column',
-    'spacing-dense',
-    'spacing-roadmap',
-    'spacing-signin',
-    'tentative-routes',
-  ].map((name) => `tests/fixtures/agreement-review/${name}.infra`),
+  ...readdirSync('tests/fixtures/agreement-review')
+    .filter((name) => name.endsWith('.infra'))
+    .sort()
+    .map((name) => `tests/fixtures/agreement-review/${name}`),
 ];
-let folder = '';
-let mainDir = '';
-test.beforeAll(async () => {
-  test.setTimeout(300_000);
-  folder = mkdtempSync(join(tmpdir(), 'omnodi-svg-unchanged-'));
-  mainDir = join(folder, 'main');
-  mkdirSync(mainDir);
-  execSync(`git archive ${base} | tar -x -C ${JSON.stringify(mainDir)}`);
-  symlinkSync(resolve('node_modules'), join(mainDir, 'node_modules'));
-  execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: mainDir, stdio: 'pipe' });
-});
-test.afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
-test('印を使わない SVG の書き出しは、書き出せる 39 通りすべてで main とバイト単位で同じ', async () => {
+test('印を使わない SVG の書き出しは、印の処理を通しても同じバイト列になる', () => {
   test.setTimeout(600_000);
-  const exportSVG = (cwd: string, input: string, perspective: string, detail: string) => {
-    const output = join(folder, `${cwd === mainDir ? 'main' : 'current'}.svg`);
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-svg-unchanged-'));
+  const exportSVG = (input: string, perspective: string, detail: string, extra: string[]) => {
+    const output = join(folder, 'diagram.svg');
     try {
       execFileSync(
         process.execPath,
         [
           'dist/cli.js',
           'svg',
-          resolve(input),
+          input,
           '--style',
           'agreement',
           '--perspective',
@@ -60,26 +39,34 @@ test('印を使わない SVG の書き出しは、書き出せる 39 通りす�
           detail,
           '--out',
           output,
+          ...extra,
         ],
-        { cwd, stdio: 'pipe' },
+        { stdio: 'pipe' },
       );
       return readFileSync(output);
     } catch {
       return undefined;
     }
   };
-  let compared = 0;
-  for (const input of inputs)
-    for (const perspective of ['process', 'network', 'authentication', 'security'])
-      for (const detail of ['simple', 'full', 'source']) {
-        const label = `${input} ${perspective} ${detail}`;
-        const expected = exportSVG(mainDir, input, perspective, detail);
-        const actual = exportSVG(process.cwd(), input, perspective, detail);
-        // main で書き出せない組み合わせは、この PR でも書き出せない。
-        expect(actual === undefined, label).toBe(expected === undefined);
-        if (!expected) continue;
-        expect(actual!.equals(expected), label).toBe(true);
-        compared++;
-      }
-  expect(compared).toBe(39);
+  try {
+    let compared = 0;
+    for (const input of inputs)
+      for (const perspective of ['process', 'network', 'authentication', 'security'])
+        for (const detail of ['simple', 'full', 'source']) {
+          const label = `${input} ${perspective} ${detail}`;
+          const plain = exportSVG(input, perspective, detail, []);
+          const off = exportSVG(input, perspective, detail, ['--single-points', 'false']);
+          expect(off === undefined, label).toBe(plain === undefined);
+          if (!plain) continue;
+          expect(off!.equals(plain), label).toBe(true);
+          const text = plain.toString('utf8');
+          for (const mark of ['single-point', 'data-point=', '点検の範囲'])
+            expect(text.includes(mark), `${label} ${mark}`).toBe(false);
+          compared++;
+        }
+    // 例とレビュー用の図には、書き出せる組み合わせが十分にある。
+    expect(compared).toBeGreaterThan(30);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
