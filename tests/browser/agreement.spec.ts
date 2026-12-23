@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { expectAgreementGeometry } from './agreement-geometry.js';
 import { mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -140,7 +140,9 @@ test('375px・ダーク・視差効果を減らす設定でも操作できる', 
   }
 });
 
-test('12 部品と戻り線・複数章・未知の値でも部品名と全体を維持する', async ({ page }) => {
+/** 12 部品の検査用データは観点ごとの検査で共有し、バンドルはワーカーごとに 1 度だけ作る。 */
+let twelveBundle: Promise<string> | undefined;
+function twelveComponentsBundle(): Promise<string> {
   const components = Array.from({ length: 12 }, (_, i) => ({
     id: `c${i}`,
     label: i === 0 ? 'WWW' : `部品 ${i + 1}`,
@@ -210,7 +212,7 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
           : [],
     })),
   );
-  const bundle = await build({
+  twelveBundle ??= build({
     stdin: {
       contents: `import {mountAgreement} from './src/agreement/view.ts';mountAgreement(document.querySelector('main'),${JSON.stringify(data)},'12 部品の図');`,
       resolveDir: process.cwd(),
@@ -219,39 +221,57 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
     bundle: true,
     write: false,
     format: 'iife',
-  });
+  }).then((bundle) => bundle.outputFiles[0].text);
+  return twelveBundle;
+}
+
+/** 12 部品の図を開く。 */
+async function openTwelveComponents(page: Page): Promise<void> {
+  const bundle = await twelveComponentsBundle();
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.setContent(
     `<html lang="ja"><head><style>${await readFile('src/agreement/style.css', 'utf8')}</style></head><body><main id="agreement-root"></main></body></html>`,
   );
-  await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  for (const view of views) {
-    await page.getByRole('button', { name: view, exact: true }).click();
-    await expect(page.locator('.node')).toHaveCount(12);
-    const metrics = await page.locator('.node-label').evaluateAll((nodes) =>
-      nodes.map((n) => {
-        const e = n as SVGGraphicsElement;
-        const box = e.getBoundingClientRect();
-        return {
-          font: parseFloat(getComputedStyle(e).fontSize) * (e.getScreenCTM()?.a ?? 1),
-          x: box.x,
-          y: box.y,
-          right: box.right,
-          bottom: box.bottom,
-        };
-      }),
+  await page.addScriptTag({ content: bundle });
+}
+
+/** 部品名が 14px 以上で図の中に収まり、線・札の間隔を保つことを確かめる。 */
+async function expectTwelveComponents(page: Page): Promise<void> {
+  await expect(page.locator('.node')).toHaveCount(12);
+  const metrics = await page.locator('.node-label').evaluateAll((nodes) =>
+    nodes.map((n) => {
+      const e = n as SVGGraphicsElement;
+      const box = e.getBoundingClientRect();
+      return {
+        font: parseFloat(getComputedStyle(e).fontSize) * (e.getScreenCTM()?.a ?? 1),
+        x: box.x,
+        y: box.y,
+        right: box.right,
+        bottom: box.bottom,
+      };
+    }),
+  );
+  for (const metric of metrics) {
+    expect(metric.font).toBeGreaterThanOrEqual(14);
+    expect(metric.x).toBeGreaterThan(0);
+    expect(metric.right).toBeLessThanOrEqual(
+      await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
     );
-    for (const metric of metrics) {
-      expect(metric.font).toBeGreaterThanOrEqual(14);
-      expect(metric.x).toBeGreaterThan(0);
-      expect(metric.right).toBeLessThanOrEqual(
-        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
-      );
-      expect(metric.bottom).toBeLessThanOrEqual(
-        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
-      );
-    }
-    await expectAgreementGeometry(page);
+    expect(metric.bottom).toBeLessThanOrEqual(
+      await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+    );
+  }
+  await expectAgreementGeometry(page);
+}
+
+// 1 件で 4 観点を回すと遅い環境で上限の 30 秒に近づくため、観点ごとに分ける。検査の内容は変えない。
+for (const view of views)
+  test(`12 部品と戻り線・複数章・未知の値でも部品名と全体を維持する（${view}）`, async ({
+    page,
+  }) => {
+    await openTwelveComponents(page);
+    await page.getByRole('button', { name: view, exact: true }).click();
+    await expectTwelveComponents(page);
     await page.screenshot({ path: `${shots}/twelve-components-${views.indexOf(view)}.png` });
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
     await expectAgreementGeometry(page);
@@ -272,11 +292,30 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
       fullPage: true,
     });
     await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
+    await page.getByRole('combobox', { name: '章' }).selectOption('1');
+    await expect(page.locator('.node')).toHaveCount(2);
+    await expect(page.locator('#progress')).toHaveText('0 / 1');
+  });
+
+// 観点ごとの検査はどれも「やさしく」から始まるため、「くわしく」のまま続けて切り替える経路を別に確かめる。
+test('12 部品で「くわしく」のまま観点を続けて切り替えても、部品名と全体を維持する', async ({
+  page,
+}) => {
+  await openTwelveComponents(page);
+  await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+  for (const view of views) {
+    await page.getByRole('button', { name: view, exact: true }).click();
+    await expect(page.getByRole('button', { name: view, exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByRole('button', { name: 'くわしく', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expectTwelveComponents(page);
   }
-  await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
-  await page.getByRole('combobox', { name: '章' }).selectOption('1');
-  await expect(page.locator('.node')).toHaveCount(2);
-  await expect(page.locator('#progress')).toHaveText('0 / 1');
 });
 
 test('単一 HTML は外部通信を試みず、file URL でも再生できる', async ({ page }) => {
