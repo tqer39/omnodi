@@ -28,7 +28,9 @@ export function isSecretPath(path: string): boolean {
     /^(?:\.env.*|\.dev\.vars.*|\.npmrc|\.netrc|_netrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials|id_(?:rsa|dsa|ecdsa|ed25519).*|credentials|kubeconfig)$/.test(
       file,
     ) ||
-    /\.(?:env|pem|key|p8|p12|pfx|jks|keystore|kdbx|gpg|asc|tfstate|tfvars)(?:\.|$)/.test(file) ||
+    // sort.key.ts のように、コードのファイルとして終わる名前は拡張子の途中だけでは扱わない。
+    (!/\.(?:[cm]?[jt]sx?|py|go|rb|rs|java|kts?|swift|cs|php|c|cc|cpp|h|hpp|md)$/.test(file) &&
+      /\.(?:env|pem|key|p8|p12|pfx|jks|keystore|kdbx|gpg|asc|tfstate|tfvars)(?:\.|$)/.test(file)) ||
     /(?:secrets?|credentials?|service[-_]?account)[^/]*\.(?:json|ya?ml|toml|ini|txt|properties|enc)$/.test(
       file,
     )
@@ -117,7 +119,7 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
   const entries = await readdir(objects, { recursive: true, withFileTypes: true });
   if (
     (await lstat(join(git, 'commondir')).catch(() => undefined)) ||
-    entries.some((entry) => entry.isSymbolicLink() || /^(?:http-)?alternates$/.test(entry.name))
+    entries.some((entry) => entry.isSymbolicLink() || /^(?:http-)?alternates$/i.test(entry.name))
   )
     throw new Error(
       'この clone は別の場所のオブジェクトを参照しているため読みません。参照を共有しない clone を指定してください。',
@@ -149,7 +151,10 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
     GIT_OPTIONAL_LOCKS: '0',
     GIT_LITERAL_PATHSPECS: '1',
   };
-  /** git の診断にはパスなどが入り得るため、失敗の有無だけを返す。 */
+  /**
+   * git の診断にはパスなどが入り得るため、ないかどうかだけを返す。
+   * 時間切れなどで止まった場合は、ないと区別できないため照合をやめる。
+   */
   const run = (args: string[]): Promise<Buffer | undefined> =>
     new Promise((resolve, reject) => {
       execFile(
@@ -157,9 +162,17 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
         args,
         { cwd: temporary, env, encoding: 'buffer', maxBuffer: maxBlob + 1024, timeout: 30_000 },
         (error, stdout) => {
-          if (error?.code === 'ENOENT')
+          if (!error) resolve(stdout);
+          else if (error.code === 'ENOENT')
             reject(new Error('git が見つかりません。git を入れてから実行してください。'));
-          else resolve(error ? undefined : stdout);
+          else if (typeof error.code === 'number' && !error.killed && !error.signal)
+            resolve(undefined);
+          else
+            reject(
+              new Error(
+                'git の読み取りに失敗しました（時間切れ・出力の上限超過など）。clone にないとは判断していません。',
+              ),
+            );
         },
       );
     });
@@ -281,7 +294,11 @@ export async function checkAgreementSource(
         path === undefined
           ? undefined
           : await openClone(path, join(temporary, String(index))).catch((error: unknown) => {
-              throw new Error(`source ${source.id}：${(error as Error).message}`);
+              // ファイル操作の例外の文には手元の絶対パスが入るため、そのまま出さない。
+              const message = (error as NodeJS.ErrnoException).syscall
+                ? 'clone の中に読めないファイルかフォルダーがあります。権限を確かめてください。'
+                : (error as Error).message;
+              throw new Error(`source ${source.id}：${message}`);
             });
       const hasCommit = !!clone && (await clone.hasCommit(source.commit));
       lines.push(

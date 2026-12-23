@@ -190,6 +190,8 @@ test('シンボリックリンク・秘密情報・バイナリは読まない',
     'certs/site.pem',
     'a.key',
     'infra/main.tfstate.backup',
+    'certs/site.pem.bak',
+    'prod.env.json',
     'x.tfvars',
     '.ssh/config',
     'id_ed25519',
@@ -199,7 +201,16 @@ test('シンボリックリンク・秘密情報・バイナリは読まない',
     '.git/config',
   ])
     assert(isSecretPath(path), path);
-  for (const path of ['src/secrets.ts', 'src/credentials/load.ts', 'src/keyboard.ts', 'env.ts'])
+  // 秘密情報の拡張子に見える部分があっても、コードのファイルとして終わる名前は読む。
+  for (const path of [
+    'src/secrets.ts',
+    'src/credentials/load.ts',
+    'src/keyboard.ts',
+    'env.ts',
+    'src/sort.key.ts',
+    'config.env.ts',
+    'order.asc.ts',
+  ])
     assert(!isSecretPath(path), path);
 });
 
@@ -229,6 +240,63 @@ test('clone の外を参照する .git は拒否する', async (t) => {
   symlinkSync(join(base, 'pack'), join(clone, '.git/objects/pack'));
   await assert.rejects(check(clone, text), /別の場所のオブジェクト/);
 });
+
+test('大文字小文字の違う alternates も、別の場所のオブジェクトの参照として拒否する', async (t) => {
+  const { base, clone, commit } = setup(t);
+  const text = design(commit());
+  // 大文字小文字を区別しないファイルシステムでは、git がこの名前も alternates として読む。
+  writeFileSync(join(clone, '.git/objects/info/Alternates'), `${join(base, 'other')}\n`);
+  await assert.rejects(check(clone, text), /別の場所のオブジェクト/);
+});
+
+const cannotChmod = process.platform === 'win32' || process.getuid?.() === 0;
+test(
+  'clone の中に読めないフォルダーがあっても、手元のパスを出さずに照合不可にする',
+  { skip: cannotChmod && '権限で読めない状態を作れない環境' },
+  async (t) => {
+    const { clone, commit } = setup(t);
+    const text = design(commit());
+    const info = join(clone, '.git/objects/info');
+    chmodSync(info, 0o000);
+    // 一時フォルダーを消す後処理より先に、権限を戻す。
+    const error = await check(clone, text)
+      .then(
+        () => assert.fail('照合できない clone を受け付けた'),
+        (error: Error) => error,
+      )
+      .finally(() => chmodSync(info, 0o755));
+    assert.match(error.message, /読めないファイルかフォルダー/);
+    assert(!error.message.includes(clone), error.message);
+  },
+);
+
+test(
+  'git の時間切れなどの失敗は、clone にないとせず照合不可にする',
+  { skip: process.platform === 'win32' && 'シェルの代わりの git を置けない環境' },
+  async (t) => {
+    const { base, clone, commit } = setup(t);
+    const input = join(base, 'design.infra');
+    writeFileSync(input, design(commit()));
+    // 時間切れと同じく、git をシグナルで止めて失敗させる。それ以外は本物の git に渡す。
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const bin = join(base, 'bin');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'git'),
+      `#!/bin/sh\ncase "$1 $2" in "cat-file blob") kill -TERM $$ ;; esac\nexec '${real}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    const result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'src/cli.ts', 'trace-check', input, '--clone', `site=${clone}`],
+      { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+    );
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /git の読み取りに失敗/);
+    assert(!result.stdout.includes('clone にない'), result.stdout);
+    assert(!result.stderr.includes(clone), result.stderr);
+  },
+);
 
 test('clone の設定・フック・遅延取得から外部のコマンドを動かさない', async (t) => {
   const { base, clone, commit } = setup(t);

@@ -14,6 +14,7 @@ import {
   serializeDSL,
   shareableAgreement,
   validateDiagram,
+  withoutSourcePaths,
 } from '../src/core/index.js';
 import type { Agreement, AgreementTrace, Diagram } from '../src/core/model.js';
 import { readAgreementDraft, writeAgreementDraft } from '../src/core/agreement-editor.js';
@@ -347,6 +348,44 @@ test('公開だけの図や、非公開を含めると明示した書き出し�
   // 対応のない図は、これまでどおり同じデータを渡す。
   const plain = sample(readFileSync('examples/agreement-order.infra', 'utf8')).agreement!;
   assert.equal(prepareAgreementShare(plain, true).agreement, plain);
+});
+
+test('図全体の書き出しは、診断と位置のパスだけを除き、構成の由来のファイルは残す', () => {
+  const diagram = sample(source);
+  // 構成の由来は、clone の中の相対パスで、共有先でも読める。
+  diagram.resources.push({
+    id: 'web',
+    type: 'compute',
+    label: 'web',
+    attributes: {},
+    location: { file: '/home/example/private/design.infra', line: 3, column: 1 },
+    provenance: { kind: 'design', file: 'infra/main.tf', line: 12 },
+  });
+  diagram.diagnostics = [
+    {
+      file: '/home/example/private/design.infra',
+      line: 2,
+      column: 1,
+      code: 'example',
+      message: 'example',
+      severity: 'warning',
+    },
+  ];
+  const shared = withoutSourcePaths(diagram);
+  assert(!JSON.stringify(shared).includes('/home/example'));
+  assert.deepEqual(shared.resources.at(-1)!.location, { line: 3, column: 1 });
+  assert.deepEqual(shared.diagnostics[0], {
+    line: 2,
+    column: 1,
+    code: 'example',
+    message: 'example',
+    severity: 'warning',
+  });
+  assert.deepEqual(shared.resources.at(-1)!.provenance, {
+    kind: 'design',
+    file: 'infra/main.tf',
+    line: 12,
+  });
 });
 
 test('手で書いた文に残る関数名や API を、書き出す前に知らせる', () => {

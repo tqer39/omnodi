@@ -327,15 +327,26 @@ const withoutLocation = (agreement: Agreement): Agreement =>
     JSON.stringify(agreement, (key, value: unknown) => (key === 'location' ? undefined : value)),
   ) as Agreement;
 
+const withoutFile = (value: unknown): unknown => {
+  if (!value || typeof value !== 'object') return value;
+  const { file: _, ...rest } = value as { file?: unknown };
+  return rest;
+};
+
 /**
  * 図全体を書き出すときに、JSON の入力が持ち得る手元のパスを除く。
- * 診断や位置の行・列は画面で使うため残す。
+ * 診断や位置の行・列は画面で使うため残す。構成の由来（provenance）のファイルは
+ * リポジトリからの相対パスで、共有先でも意味があるため残す。
  */
 export function withoutSourcePaths(diagram: Diagram): Diagram {
   return JSON.parse(
-    JSON.stringify(diagram, function (this: Record<string, unknown>, key, value: unknown) {
-      return key === 'file' && typeof this.line === 'number' ? undefined : value;
-    }),
+    JSON.stringify(diagram, (key, value: unknown) =>
+      key === 'location'
+        ? withoutFile(value)
+        : key === 'diagnostics' && Array.isArray(value)
+          ? value.map(withoutFile)
+          : value,
+    ),
   ) as Diagram;
 }
 
