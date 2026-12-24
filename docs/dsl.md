@@ -156,6 +156,29 @@ step save desk -> archive perspective=process action="資料を保管する" des
 ステップには `protocol`、`port`、`authMethod`、`tokenType`、`permission`、`permissionScope`、`encryption` を使用します。
 これらの値から許可を自動判定しません。合意用画面の配置は、次の明示された情報だけを使います。
 
+#### 1 台あれば動く部品の組
+
+同じ役割の部品を並べて「どれか 1 台あれば動く」と示すときは、新しい構文を使わず、部品の `redundancy` に書きます。
+
+```text
+component apiA "予約 API A" role="API" {
+  fact redundancy state=confirmed value="2 台のうち 1 台あれば動く"
+}
+component apiB "予約 API B" role="API" {
+  fact redundancy state=confirmed value="2 台のうち 1 台あれば動く"
+}
+```
+
+次をすべて満たす部品を 1 つの組とみなし、「やさしく」では 1 つの箱にまとめます。「くわしく」「詳細」「アプリの処理」では 1 台ずつ示します。
+
+- `redundancy` の値が「1 台あれば動く」「1 台あれば続く」のどちらかで終わる。前に「2 台のうち」「2 台中」「どちらか」「どれか」「いずれか」を付けられます。台数を書いたら、図の台数と同じにします。
+- 表示名は末尾の番号（英字 1 文字か 2 桁までの数字）だけが違う。例：「予約 API A」と「予約 API B」、「予約 API（1）」と「予約 API（2）」。
+- 役割・製品・アイコンと、`fact` の名前・状態・値がすべて同じ。
+- 章のどの観点でも、つながる相手・向き・動作・許可と停止・`fact`・分岐が同じ。組の中どうしの手順、自分への手順、組の部品から始まる判定はない。
+
+「二系統」「複数にする」のように、同時に動くのか切り替えるのかが読み取れない値ではまとめません。「切り替える」「待機」「予備」「フェイルオーバー」などを含む値も、どちらが主かで意味が変わるのでまとめません。
+仮の値でまとめた箱には「（仮）」を残します。
+
 ### 手順とアプリの処理の対応
 
 手順が、アプリのどの API・関数・判定に当たるかを任意で書けます。`agreement` 直下の `source` に読んだリポジトリとコミットを、`step` のブロックの `trace` に対応を書きます。完全な架空例は [agreement-source.infra](../examples/agreement-source.infra) です。

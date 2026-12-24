@@ -20,6 +20,7 @@ import {
   trustLabel,
   agreementLineKey,
   agreementTextLines,
+  agreementTextWidth,
   agreementStepLabel,
   agreementStepBadgeWidth,
   agreementHeadingColumns,
@@ -35,7 +36,10 @@ import {
   agreementIconSize,
   agreementIconGap,
   hasAgreementParameters,
+  agreementStackBounds,
 } from '../core/agreement-view.js';
+import type { AgreementNode } from '../core/agreement-view.js';
+import { agreementRedundancies, agreementRedundancyNote } from '../core/agreement-redundancy.js';
 import { isAgreementIconType } from '../core/agreement-icons.js';
 import { agreementIcon } from './icon-store.js';
 import {
@@ -88,6 +92,38 @@ const svgText = (
 const pointNoteGap = 16 + 0.5 / 2 + 5 / 2;
 /** 部品の中の名前・補助行・設定値の行の間。 */
 const nodeTextGap = 2;
+/** 図に描く箱。1 台あれば動く組をまとめた箱は、入っている部品と箱に書く文を持つ。 */
+interface ShownNode extends AgreementNode {
+  members: AgreementNode[];
+  note?: string;
+}
+/** 1 行に入らなければ、まず「のうち」の後で分ける。 */
+const noteLines = (note: string, columns: number): string[] =>
+  agreementTextWidth(note) <= columns
+    ? [note]
+    : note.split(/(?<=のうち) /).flatMap((part) => wrap(part, columns));
+/** 「やさしく」では組を 1 つの箱にする。箱は、くわしくで 1 台ずつ出す範囲をそのままおおう。 */
+function shownNodes(layout: ReturnType<typeof layoutAgreement>, merge: boolean): ShownNode[] {
+  const merged = (merge ? (layout.redundant ?? []) : []).flatMap((group) => {
+    const bounds = agreementStackBounds(layout, group);
+    return bounds ? [{ group, bounds }] : [];
+  });
+  return layout.nodes.flatMap((n): ShownNode[] => {
+    const found = merged.find(({ group }) => group.members.includes(n.component.id));
+    if (!found) return [{ ...n, members: [n] }];
+    const { group, bounds } = found;
+    if (group.members[0] !== n.component.id) return [];
+    return [
+      {
+        ...n,
+        ...bounds,
+        component: { ...n.component, label: group.label },
+        members: group.members.map((id) => layout.nodes.find((m) => m.component.id === id)!),
+        note: agreementRedundancyNote(group),
+      },
+    ];
+  });
+}
 export interface AgreementViewState {
   chapterIndex: number;
   perspective: AgreementPerspective;
@@ -376,7 +412,7 @@ export function mountAgreement(
    * 部品の中身（アイコン・名前・補助行・設定値）を上から積み、まとまり全体を枠の中央へ置く。
    * 字体ごとに上下の幅が違うため、描いた後の実寸で決める。枠に入らず外した補助行の全文を返す。
    */
-  function centerNodes(nodes: ReturnType<typeof layoutAgreement>['nodes']): string[] {
+  function centerNodes(nodes: ShownNode[]): string[] {
     const omitted: string[] = [];
     // 測ってから動かすと、部品ごとに配置を計算し直さずに済む。
     const measured = nodes.map((n) => {
@@ -445,6 +481,7 @@ export function mountAgreement(
     const focusValue = focused?.dataset.value;
     const focusGroup = focusValue ? focused?.parentElement?.id : undefined;
     const layout = map();
+    let nodes: ShownNode[] = [];
     const mapWidth = el<HTMLElement>('.diagram-layout').clientWidth;
     root.classList.toggle(
       'wide-map',
@@ -535,7 +572,11 @@ export function mountAgreement(
     const componentLabel = (id: string) =>
       agreement.components.find((c) => c.id === id)?.label ?? id;
     const points = inspecting
-      ? agreementSinglePoints(currentChapter()!, componentLabel)
+      ? agreementSinglePoints(
+          currentChapter()!,
+          componentLabel,
+          agreementRedundancies(currentChapter()!, agreement.components),
+        )
       : undefined;
     // 印に使った判定をそのまま渡し、再描画のたびに同じ判定を 2 回しない。
     const inspection = inspecting
@@ -579,7 +620,7 @@ export function mountAgreement(
       };
       return { group, heading: agreementHeading(group) };
     });
-    let content = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">${escape([...headings.map(({ group }) => group.label), description || 'この観点のステップはありません。'].join('。'))}</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
+    let content = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">${escape([...headings.map(({ group }) => group.label), description || 'この観点のステップはありません。', ...nodes.flatMap((n) => (n.note ? [`${n.component.label}：${n.note}`] : []))].join('。'))}</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
     content += layout.groups
       .map(
         (g) =>
@@ -596,6 +637,7 @@ export function mountAgreement(
     try {
       if (mapError) throw new Error('配置に失敗しました。');
       for (const { s, indexes } of bundles.values()) routeAgreement(layout, s, indexes[0]);
+      nodes = shownNodes(layout, !detailed);
     } catch {
       stop();
       svg.innerHTML = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">線と番号が重ならない配置を作れませんでした。</desc>`;
@@ -874,6 +916,8 @@ export function mountAgreement(
       { x: g.x, y: g.y, width: 1, height: g.height },
       { x: g.x + g.width - 1, y: g.y, width: 1, height: g.height },
     ]);
+    // まとめた箱は、部品の間の空きにも注記を置かせない。
+    const merged = nodes.filter((n) => n.note);
     // 「詳細」は周りの描画と外側の縁どうしで 16px を空け、空けられない注記は全文欄に回す。
     if (parameterView) for (const r of requests) r.clearance = 16;
     // 印の注記を部品の隣とみなす空き。「詳細」は上の空きで置くので、その分まで隣とする。
@@ -882,12 +926,12 @@ export function mountAgreement(
       : pointNoteGap;
     // 枠線を避けて置けない注記だけは、図の外へ追い出さずに枠線を避けない置き方へ戻す。
     const placeAll = (list: typeof requests) => {
-      const placed = agreementAnnotations(layout, list, borders);
+      const placed = agreementAnnotations(layout, list, [...merged, ...borders]);
       const missing = list.filter(
         (r) => r.clearance === undefined && !placed.some((a) => a.id === r.id),
       );
       return missing.length && borders.length
-        ? [...placed, ...agreementAnnotations(layout, missing, placed)]
+        ? [...placed, ...agreementAnnotations(layout, missing, [...merged, ...placed])]
         : placed;
     };
     const place = () => {
@@ -935,7 +979,7 @@ export function mountAgreement(
       )
       .join('');
     const maskBoxes = [
-      ...layout.nodes,
+      ...nodes,
       ...[...bundles.values()].map(({ s, indexes }) => routeAgreement(layout, s, indexes[0]).badge),
       ...annotations,
     ];
@@ -947,24 +991,37 @@ export function mountAgreement(
       )
       .join('');
     const omittedSubtitles: string[] = [];
-    content += layout.nodes
+    content += nodes
       .map((n) => {
         const c = n.component;
+        const has = (id: string) => n.members.some((m) => m.component.id === id);
+        const shown = n.members.some((m) => visible(m.component.id));
         const provisional = tentative(c.facts);
         const labelChars = Math.max(2, (n.width - 16) / n.fontSize);
         // 折り返しの行末に残る空白で、行の中央がずれないようにする。
         const labelLines = wrap(c.label, labelChars).map((line) => line.trim());
-        const nodeCurrent = !!step && (step.source === c.id || step.target === c.id);
+        const nodeCurrent = !!step && (has(step.source) || has(step.target));
         const subFull = agreementNodeSubtitle(c);
         const subLines = agreementSubtitleLines(c, n.width);
         const subFont = 14;
         const impact = points?.marks.get(c.id);
-        const nodeTitle = `<title>${escape(c.label)}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title>`;
-        const nodeClass = `node${impact ? ` single-point ${impact}` : ''} ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}`;
+        const nodeTitle = `<title>${escape(c.label)}${n.note ? `：${escape(n.note)}（${escape(n.members.map((m) => m.component.label).join('、'))}）` : ''}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && has(step.target) ? '（通信を止める先）' : ''}</title>`;
+        const nodeClass = `node${impact ? ` single-point ${impact}` : ''} ${provisional ? 'tentative' : ''} ${n.members.some((m) => active.has(m.component.id)) ? 'active' : step && !has(step.target) ? 'unrelated' : ''} ${step?.intent === 'block' && has(step.target) ? 'blocked-target' : ''}`;
         const nodeInner =
           impact === 'stop'
             ? `<rect class="single-point-inner" x="${n.x + 4}" y="${n.y + 4}" width="${n.width - 8}" height="${n.height - 8}" rx="4"/>`
             : '';
+        // くわしくで 1 台ずつに分かれる位置を、箱の左右の縁に短い線で示す。
+        const seams = n.note
+          ? n.members
+              .slice(1)
+              .map((m, i) => {
+                const above = n.members[i];
+                const y = (above.y + above.height + m.y) / 2;
+                return `<path class="redundant-seam" d="M ${n.x} ${y} h8 M ${n.x + n.width} ${y} h-8"/>`;
+              })
+              .join('')
+          : '';
         const nodeBadge = provisional
           ? (() => {
               const b = agreementNodeBadge(n);
@@ -977,7 +1034,7 @@ export function mountAgreement(
             ? `<image class="node-icon" href="${escape(agreementIcon(c.icon)!)}" x="${center - agreementIconSize / 2}" y="${n.y}" width="${agreementIconSize}" height="${agreementIconSize}" preserveAspectRatio="xMidYMid meet"/>`
             : '';
         // 縦の位置は、描いた後に文字の高さを測って中央へ揃える（centerNodes）。
-        const nodeStart = `<g class="${nodeClass}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" ${parameterView ? 'data-parameters="true" ' : ''}${visible(c.id) ? '' : 'visibility="hidden"'}>${nodeTitle}<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${nodeInner}${icon}${svgText(c.label, center, n.y + n.fontSize, labelChars, 'node-label', n.fontSize, labelLines)}`;
+        const nodeStart = `<g class="${nodeClass}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" ${n.note ? `data-members="${escape(n.members.map((m) => m.component.id).join(' '))}" ` : ''}${parameterView ? 'data-parameters="true" ' : ''}${shown ? '' : 'visibility="hidden"'}>${nodeTitle}<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${nodeInner}${seams}${icon}${svgText(c.label, center, n.y + n.fontSize, labelChars, 'node-label', n.fontSize, labelLines)}`;
         if (parameterView) {
           // 未定の設定値は、表示中の処理の両端の部品だけに出す。高さは配置で確保したまま変えない。
           // 全文は図の下の「未定の情報」に残る。
@@ -1000,6 +1057,13 @@ export function mountAgreement(
         const showSubtitle = detailed && (!crowded || nodeCurrent);
         if (detailed && !showSubtitle && visible(c.id))
           omittedSubtitles.push(`${c.label}：${subFull}`);
+        if (n.note)
+          return `${nodeStart}${noteLines(n.note, Math.max(2, (n.width - 24) / subFont))
+            .map(
+              (line) =>
+                `<text class="node-subtitle" style="font-size:${subFont}px" x="${center}" y="${n.y}"><title>${escape(n.note!)}</title>${escape(line)}</text>`,
+            )
+            .join('')}${nodeBadge}</g>`;
         return `${nodeStart}${showSubtitle ? subLines.map((line) => `<text class="node-subtitle" style="font-size:${subFont}px" x="${center}" y="${n.y}"><title>${escape(subFull)}</title>${escape(line)}</text>`).join('') : ''}${nodeBadge}</g>`;
       })
       .join('');
@@ -1025,7 +1089,7 @@ export function mountAgreement(
             ]),
       ]);
     else delete svg.dataset.inspectionLegend;
-    omittedSubtitles.push(...centerNodes(layout.nodes));
+    omittedSubtitles.push(...centerNodes(nodes));
     const fullNotes = [
       ...new Set([...overflowDetails.map((r) => r.fullText ?? r.text), ...omittedSubtitles]),
     ];
@@ -1122,10 +1186,12 @@ export function mountAgreement(
         );
         const number = `<rect class="preview-number ${onCurrent ? 'current' : ''}" x="${line.x - numberWidth / 2 - 2}" y="${line.y - 14}" width="${numberWidth + 4}" height="28" rx="14"/>${onCurrent ? '' : `<text class="preview-number-label" x="${line.x}" y="${line.y}" dominant-baseline="central">${previewPosition}</text>`}`;
         layer.innerHTML = `<defs><mask id="preview-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${layout.width}" height="${layout.height}"><rect width="${layout.width}" height="${layout.height}" fill="white"/>${previewBoxes.map((b) => `<rect x="${b.x - 2}" y="${b.y - 2}" width="${b.width + 4}" height="${b.height + 4}" fill="black"/>`).join('')}</mask><marker id="preview-arrow" viewBox="0 0 10 10" refX="13" refY="5" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="20" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g mask="url(#preview-mask)"><path class="preview-casing" d="${line.d}"/><path class="preview-edge ${onCurrent ? 'current' : ''}" d="${line.d}" ${blocked ? '' : 'marker-end="url(#preview-arrow)"'}/>${onCurrent ? `<path class="preview-core-casing" d="${line.d}"/>` : ''}${onCurrent || provisional ? `<path class="preview-core ${onCurrent ? 'current' : ''} ${blocked ? 'blocked' : ''} ${provisional ? 'tentative' : ''}" d="${line.d}"/>` : ''}</g>${blocked ? `<path class="preview-stop-casing" d="${stopMark}"/><path class="preview-stop" d="${stopMark}"/>` : ''}${number}`;
-        for (const id of new Set([previewStep.source, previewStep.target])) {
+        for (const box of nodes.filter((n) =>
+          n.members.some((m) => [previewStep.source, previewStep.target].includes(m.component.id)),
+        )) {
+          const id = box.component.id;
           const node = svg.querySelector<SVGGElement>(`.node[data-component="${id}"]`)!;
-          const box = layout.nodes.find((n) => n.component.id === id)!;
-          if (!visible(id)) {
+          if (!box.members.some((m) => visible(m.component.id))) {
             const copy = node.cloneNode(true) as SVGGElement;
             copy.removeAttribute('visibility');
             copy.setAttribute(
@@ -1362,8 +1428,15 @@ export function mountAgreement(
     if (sourceShown() && step)
       el('#current-facts').insertAdjacentHTML('afterbegin', agreementSourceBadge(step));
     renderSource(layout.steps, step);
+    // まとめられない配置では、理由を添えて 1 台ずつ示す。
+    const redundantNotes = (detailed ? [] : (layout.redundant ?? []))
+      .map((group) => {
+        const done = nodes.some((n) => n.note && n.component.id === group.members[0]);
+        return `<p class="redundant-note">${escape(`${group.label}：${agreementRedundancyNote(group)}。${done ? '1 つの箱にまとめています。「くわしく」で 1 台ずつ見られます。' : '線や部品が間に入るため、1 台ずつ表示しています。'}`)}</p>`;
+      })
+      .join('');
     el('.details').innerHTML =
-      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}</section>` : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], withAll([...new Set([...componentKeys, 'product'])], n.component.facts))}</p>`).join('')}</div>` : ''}`;
+      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}</section>` : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${redundantNotes}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], withAll([...new Set([...componentKeys, 'product'])], n.component.facts))}</p>`).join('')}</div>` : ''}`;
     const newListKey = `${cachedKey}:${detailed}:${sourceShown()}:${parameterView}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;

@@ -524,6 +524,11 @@ nav button {
   fill: var(--muted);
   font-size: 14px;
 }
+.node .redundant-seam {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+}
 .node-parameter {
   text-anchor: middle;
   fill: var(--ink);

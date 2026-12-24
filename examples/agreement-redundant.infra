@@ -1,0 +1,61 @@
+diagram "架空の予約アプリ：1 台止まっても続く設計" {
+  agreement {
+    component visitor "利用者" role="利用者" {
+      fact zone state=confirmed value="外部"
+      fact trustLevel state=confirmed value=external
+    }
+    component entrance "予約の入口" role="入口" {
+      fact zone state=confirmed value="公開区画"
+      fact trustLevel state=confirmed value=public
+    }
+    component apiA "予約 API A" role="API" {
+      fact zone state=confirmed value="アプリ区画"
+      fact trustLevel state=confirmed value=internal
+      fact redundancy state=confirmed value="2 台のうち 1 台あれば動く"
+    }
+    component apiB "予約 API B" role="API" {
+      fact zone state=confirmed value="アプリ区画"
+      fact trustLevel state=confirmed value=internal
+      fact redundancy state=confirmed value="2 台のうち 1 台あれば動く"
+    }
+    component primary "予約データ 主" role="データベース" {
+      fact zone state=confirmed value="データ区画"
+      fact trustLevel state=confirmed value=confidential
+      fact redundancy state=confirmed value="止まったら待機へ切り替える"
+    }
+    component standby "予約データ 待機" role="データベース" {
+      fact zone state=confirmed value="データ区画"
+      fact trustLevel state=confirmed value=confidential
+      fact redundancy state=confirmed value="主が止まったら切り替わる"
+    }
+    component identity "本人確認" role="認証サービス"
+    flow booking "予約する" {
+      chapter submit "予約を受け付ける" components=[visitor, entrance, apiA, apiB, primary, standby, identity] {
+        step request visitor -> entrance perspective=process action="予約する" description="利用者が予約の入口に日時と人数を送ります。" intent=allow
+        step passA entrance -> apiA perspective=process action="API に渡す" description="入口が動いている予約 API の 1 台に依頼を渡します。" intent=allow
+        step passB entrance -> apiB perspective=process action="API に渡す" description="もう 1 台の予約 API にも、同じ依頼を渡せます。" intent=allow
+        step saveA apiA -> primary perspective=process action="予約を記録する" description="予約 API が予約データに記録します。" intent=allow
+        step saveB apiB -> primary perspective=process action="予約を記録する" description="もう 1 台の予約 API も、同じ予約データに記録します。" intent=allow
+        step copy primary -> standby perspective=process action="写しを送る" description="主の予約データが、待機に写しを送ります。" intent=allow
+        step netIn visitor -> entrance perspective=network action="公開区画で受ける" description="入口が外部からの予約を公開区画で受けます。" intent=allow
+        step netA entrance -> apiA perspective=network action="アプリ区画へ渡す" description="入口が予約 API の 1 台に依頼を渡す設計です。" intent=allow
+        step netB entrance -> apiB perspective=network action="アプリ区画へ渡す" description="入口がもう 1 台の予約 API にも依頼を渡す設計です。" intent=allow
+        step dataA apiA -> primary perspective=network action="データ区画へ接続する" description="予約 API が主の予約データへ接続します。" intent=allow
+        step dataB apiB -> primary perspective=network action="データ区画へ接続する" description="もう 1 台の予約 API も主の予約データへ接続します。" intent=allow
+        step login visitor -> identity perspective=authentication action="本人を確認する" description="認証サービスが利用者本人であることを確認します。" intent=allow {
+          fact authenticationKind state=confirmed value=identity
+        }
+        step verifyA apiA -> identity perspective=authentication action="確認結果を確かめる" description="予約 API が本人確認の結果を確かめます。" intent=allow {
+          fact authenticationKind state=confirmed value=system
+        }
+        step verifyB apiB -> identity perspective=authentication action="確認結果を確かめる" description="もう 1 台の予約 API も本人確認の結果を確かめます。" intent=allow {
+          fact authenticationKind state=confirmed value=system
+        }
+        step publicEntry visitor -> entrance perspective=security action="入口で受ける" description="外部からの予約は入口で受ける設計です。" intent=allow
+        step guardA entrance -> apiA perspective=security action="入口からだけ渡す" description="予約 API は入口からの依頼だけを受ける設計です。" intent=allow
+        step guardB entrance -> apiB perspective=security action="入口からだけ渡す" description="もう 1 台の予約 API も入口からの依頼だけを受ける設計です。" intent=allow
+        step protect visitor -> primary perspective=security action="直接接続を止める" description="利用者から予約データへの直接接続を止める設計です。" intent=block
+      }
+    }
+  }
+}
