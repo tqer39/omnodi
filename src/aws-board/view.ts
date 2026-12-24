@@ -165,7 +165,8 @@ export function mountAWSBoard(root: HTMLElement): void {
         'compare-baseline',
         () => {
           baseline = before;
-          replaced = nothing ? undefined : previous;
+          // 失うものがない入れ替えでは、前の入れ替えの案内を消さない。
+          if (!nothing) replaced = previous;
           if (after !== previous.board) resetInteraction();
         },
         previous.session,

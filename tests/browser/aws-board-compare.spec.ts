@@ -476,6 +476,16 @@ for (const [label, back] of [
   });
 }
 
+test('失うものがない入れ替えの後も、前の入れ替えを戻す案内が残る', async ({ page }) => {
+  const { before, after } = plans();
+  const name = await startDraft(page, before);
+  await editFiles(page, 'first.json', before, after);
+  await page.getByRole('button', { name: '修正前を外す' }).click();
+  await editFiles(page, 'second.json', before, after);
+  await restore(page);
+  await expectDraft(page, name);
+});
+
 test('今の図と比べる相手だけを選び直したときも、元の修正前へ戻せる', async ({ page }) => {
   const { before, after } = plans();
   const name = await startDraft(page, before);
