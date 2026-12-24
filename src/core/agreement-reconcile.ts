@@ -238,9 +238,14 @@ function parseAddress(value: string): Address | undefined {
     },
   };
 }
-/** 種別は「provider 名_種別」なので、見つからない app.handler などは関数名などとみなす。 */
-const looksLikeTerraform = ({ resource }: Address) =>
-  !resource || resource.data || /^[a-z][a-z0-9-]*_/.test(resource.name);
+/**
+ * lambda_function.lambda_handler のような関数名も「種別.名前」と同じ形になる。
+ * 見つからないときに「コードにない」と言うのは、module か既知の provider の接頭辞があるものに限る。
+ */
+const surelyTerraform = ({ modules, resource }: Address) =>
+  modules.length > 0 ||
+  resource?.data ||
+  /^(?:aws|awscc|google|azurerm|azuread)_/.test(resource!.name);
 /**
  * 図の参照がコードの部品を指すか。番号や鍵を省いた参照は、その実体のすべてを指す。
  * declared は、参照が指す実体が .tf の宣言だけでは分からないことを表す。
@@ -446,15 +451,24 @@ export function reconcileAgreement(
     const findings: Finding[] = [];
     const found = new Set<CodeResource>();
     let reconciled = false;
+    let located = false;
     let comparable = true;
     for (const ref of unique(component.code)) {
       const { parsed, found: matches, declared } = lookup(ref);
-      if (!parsed || (!matches.length && !looksLikeTerraform(parsed))) {
-        findings.push(['unknown', `${ref} は Terraform のアドレスではない`]);
+      if (!parsed || (!matches.length && !surelyTerraform(parsed))) {
+        findings.push([
+          'unknown',
+          parsed
+            ? `${ref} は見つからず、Terraform のアドレスか分からない`
+            : `${ref} は Terraform のアドレスではない`,
+        ]);
         continue;
       }
       if (matches.length && !declared && new Set(matches.map((r) => r.input)).size === 1) {
-        for (const r of matches) found.add(r);
+        // module が読み込むだけの data は、描いた部品そのものではないので、中身を比べる相手にしない。
+        for (const r of matches)
+          if (r.type !== 'module' && (parsed.resource || !r.path.resource?.data)) found.add(r);
+        located = true;
         reconciled = true;
         continue;
       }
@@ -476,8 +490,8 @@ export function reconcileAgreement(
     }
     // 指す部品がすべて決まったときだけ、中身を比べる。
     let compared = 0;
-    if (found.size && comparable) {
-      const parts = [...found].filter((r) => r.type !== 'module');
+    if (located && comparable) {
+      const parts = [...found];
       const results = [
         ...(component.icon ? [compareIcon(component.icon as AgreementIconType, parts)] : []),
         ...comparedFacts.flatMap((target) =>

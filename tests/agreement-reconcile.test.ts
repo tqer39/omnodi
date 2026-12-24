@@ -121,7 +121,56 @@ test('アドレスでない code と、書いていない code は判断でき�
   assert.deepEqual(result.status, ['present', ...Array(6).fill('unknown')]);
   assert.equal(result.exit, 3);
   assert.match(result.notes, /対応先 code が書かれていない/);
-  assert.match(result.notes, /app\.handler は Terraform のアドレスではない/);
+  assert.match(result.notes, /src\/login\.ts は Terraform のアドレスではない/);
+});
+
+test('見つからない code は、既知の provider か module のときだけ「コードにない」と言う', () => {
+  const code = plan([['aws_sqs_queue.jobs'], ['example_widget.a']]);
+  const check = (ref: string) => run([part(['aws_sqs_queue.jobs']), part([ref])], [code]);
+  for (const ref of [
+    'lambda_function.lambda_handler',
+    'order_service.create',
+    'example_widget.b',
+  ]) {
+    const result = check(ref);
+    assert.equal(result.status[1], 'unknown', ref);
+    assert.match(result.notes, /見つからず、Terraform のアドレスか分からない/);
+  }
+  assert.equal(run([part(['lambda_function.lambda_handler'])], [code]).exit, 3);
+  for (const ref of [
+    'aws_sns_topic.a',
+    'google_sql_database_instance.a',
+    'module.m.example_widget.a',
+  ])
+    assert.equal(check(ref).status[1], 'missing', ref);
+  // 知らない provider でも、コードにあれば結ぶ。
+  assert.equal(check('example_widget.a').status[1], 'present');
+});
+
+test('module の中の data は、直接書いたときだけ中身を比べる相手にする', () => {
+  const code = state([
+    ['module.m.data.aws_db_instance.shared'],
+    ['module.m.data.aws_vpc.shared', { cidr_block: '10.9.0.0/16' }],
+    ['module.m.aws_vpc.main', { cidr_block: '10.0.0.0/16' }],
+    ['module.m.aws_instance.app'],
+    ['module.d.data.aws_db_instance.shared'],
+  ]);
+  const icon = (icon: string, ...refs: string[]) =>
+    run([part(refs, { product: '製品', icon })], [code]);
+  const mixed = icon('aws.rds', 'module.m');
+  assert.equal(mixed.status[0], 'differ');
+  assert.equal(mixed.notes, '図 RDS → コード aws_instance');
+  assert.equal(mixed.exit, 2);
+  assert.equal(icon('aws.rds', 'module.d').status[0], 'unknown');
+  assert.equal(icon('aws.rds', 'module.d.data.aws_db_instance.shared').status[0], 'same');
+  assert.equal(
+    icon('aws.rds', 'module.m', 'module.m.data.aws_db_instance.shared').status[0],
+    'same',
+  );
+  const cidr = (value: string) =>
+    run([part(['module.m'], { facts: [fact('cidr', 'confirmed', value)] })], [code]).status[0];
+  assert.equal(cidr('10.0.0.0/16'), 'same');
+  assert.equal(cidr('10.9.0.0/16'), 'differ');
 });
 
 test('終了コードは、差・判断できない・照合なしを分ける', () => {
