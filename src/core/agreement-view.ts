@@ -3,6 +3,7 @@ import {
   agreementClearance,
   agreementLanePitch,
 } from './agreement-corridors.js';
+import { stretchForSubtitles } from './agreement-stretch.js';
 import { agreementPerspectives } from './model.js';
 import type {
   Agreement,
@@ -513,7 +514,7 @@ export interface AgreementMap {
   corridors?: Map<string, AgreementLine>;
   /** 「詳細」の図。通路の格子でも部品の中の設定値が入る幅と高さを保つ。 */
   parameters?: boolean;
-  /** 名前の下に製品名を出す段階の配置か。出さない「やさしく」は、製品名で部品の大きさを変えない。 */
+  /** 製品名の折り返しの分を、部品の大きさに含めて配置するか。 */
   subtitles?: boolean;
 }
 
@@ -808,14 +809,36 @@ export function agreementParameterBlock(
   return { icon, label, subtitle, height: 10 + icon + label + subtitle + 2 + lines * 18 + 10 };
 }
 
-/** 直接経路を保てる図を残し、間隔が足りなければ二次元の通路を予約する。 */
+/**
+ * 図の配置。「やさしく」「くわしく」「アプリの処理」は同じ配置を使い、切り替えても図を動かさない。
+ * 部品の大きさは、いちばん多く書く段階（製品名を出す「くわしく」）に合わせる。
+ */
 export function layoutAgreement(
   agreement: Agreement,
   chapter: AgreementChapter,
   perspective: AgreementPerspective,
   compact = false,
   parameters = false,
-  subtitles = true,
+): AgreementMap {
+  const arrange = (subtitles: boolean) =>
+    arrangeAgreement(agreement, chapter, perspective, compact, parameters, subtitles);
+  if (parameters) return arrange(true);
+  const plain = arrange(false);
+  // 直接つなぐ配置のままで製品名が入るなら、それを使う。
+  if (!plain.corridors) {
+    const direct = arrange(true);
+    if (!direct.corridors) return direct;
+  }
+  return stretchForSubtitles(plain) ?? arrange(true);
+}
+/** 直接経路を保てる図を残し、間隔が足りなければ二次元の通路を予約する。 */
+function arrangeAgreement(
+  agreement: Agreement,
+  chapter: AgreementChapter,
+  perspective: AgreementPerspective,
+  compact: boolean,
+  parameters: boolean,
+  subtitles: boolean,
 ): AgreementMap {
   // 章・幅を選び直しても重い配置を繰り返さない。入力の変更と呼び出し側の変更は分離する。
   const key = JSON.stringify([
@@ -848,7 +871,8 @@ export function layoutAgreement(
   );
   // 「詳細」は通常の図と同じ配置の方式を使い、部品の幅と文字の大きさを通常より小さくしない。
   const corridorFirst =
-    parameters && !!layoutAgreement(agreement, chapter, perspective, compact).corridors;
+    parameters &&
+    !!arrangeAgreement(agreement, chapter, perspective, compact, false, false).corridors;
   try {
     if (
       !corridorFirst &&
@@ -892,7 +916,7 @@ export function layoutAgreement(
     layouts = new Map();
     agreementLayouts.set(agreement, layouts);
   }
-  if (layouts.size >= 8) layouts.delete(layouts.keys().next().value!);
+  if (layouts.size >= 16) layouts.delete(layouts.keys().next().value!);
   layouts.set(key, structuredClone(expanded));
   return expanded;
 }

@@ -488,28 +488,50 @@ test('語の途中の折り返しを見分ける', () => {
   assert.equal(agreementSplitsWord('GitHub OAuth の応答', ['GitHub ', 'OAuth…']), false);
 });
 
-test('製品名を出さない「やさしく」は、長い製品名で部品と図の大きさを変えない', () => {
-  for (const name of ['network-12-chain', 'spacing-roadmap']) {
-    const agreement = parseDSL(read(`tests/fixtures/agreement-review/${name}.infra`)).diagram!
-      .agreement!;
-    const long = structuredClone(agreement);
-    for (const c of long.components) {
-      c.product = 'Amazon Managed Streaming for Apache Kafka';
+test('長い製品名があっても配置を組み替えず、部品の行だけを広げる', () => {
+  const long = 'Amazon Managed Streaming for Apache Kafka';
+  for (const [file, product, only] of [
+    ['examples/agreement-order.infra', 'AWS Application Load Balancer', '注文の入口'],
+    ['examples/agreement-order.infra', 'Amazon RDS for PostgreSQL', '注文の入口'],
+    ['examples/agreement-order.infra', long, undefined],
+    ['tests/fixtures/agreement-review/network-12-chain.infra', long, undefined],
+    ['tests/fixtures/agreement-review/spacing-roadmap.infra', long, undefined],
+    ['tests/fixtures/agreement-review/boundary-stops.infra', long, undefined],
+  ] as const) {
+    const agreement = parseDSL(read(file)).diagram!.agreement!;
+    const named = structuredClone(agreement);
+    const changed = named.components.filter((c) => !only || c.label === only);
+    assert.ok(changed.length);
+    for (const c of changed) {
+      c.product = product;
       c.facts = c.facts.filter((f) => f.key !== 'product');
     }
+    const chapter = agreement.flows[0].chapters[0];
     for (const perspective of ['process', 'network', 'authentication', 'security'] as const)
       for (const compact of [false, true]) {
-        const size = (a: Agreement, subtitles: boolean) => {
-          const chapter = a.flows[0].chapters[0];
-          const map = layoutAgreement(a, chapter, perspective, compact, false, subtitles);
-          return [
-            map.width,
-            map.height,
-            ...map.nodes.flatMap((n) => [n.x, n.y, n.width, n.height]),
-          ];
-        };
-        assert.deepEqual(size(long, false), size(agreement, false));
-        if (perspective === 'network') assert.notDeepEqual(size(long, true), size(agreement, true));
+        if (!chapter.steps.some((s) => s.perspective === perspective)) continue;
+        const before = layoutAgreement(agreement, chapter, perspective, compact);
+        const after = layoutAgreement(named, named.flows[0].chapters[0], perspective, compact);
+        const label = `${file} ${product} ${perspective} ${compact}`;
+        assert.equal(after.width, before.width, label);
+        assert.ok(after.height <= before.height * 1.3, `${label}: ${after.height}`);
+        assert.ok(after.height <= before.height + 36 * after.nodes.length, label);
+        // 部品の列と上下の順は変わらない。
+        assert.deepEqual(
+          after.nodes.map((n) => [n.component.id, n.x, n.width]),
+          before.nodes.map((n) => [n.component.id, n.x, n.width]),
+          label,
+        );
+        const rows = (map: typeof after) =>
+          [...map.nodes].sort((a, b) => a.y - b.y || a.x - b.x).map((n) => n.component.id);
+        assert.deepEqual(rows(after), rows(before), label);
+        assert.deepEqual(agreementSpacingViolations(after), [], label);
+        if (['network', 'security'].includes(perspective))
+          after.steps.forEach((step, i) => {
+            const { points } = routeAgreement(after, step, i);
+            for (const [k, p] of points.slice(1).entries())
+              assert.ok(p.x === points[k].x || p.y === points[k].y, `${label} 直角`);
+          });
       }
   }
 });

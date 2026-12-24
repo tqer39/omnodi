@@ -307,7 +307,7 @@ export function mountAgreement(
   let cachedMap: ReturnType<typeof layoutAgreement> | undefined;
   let mapError = false;
   const map = () => {
-    const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}:${parameterView}:${detailed}`;
+    const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}:${parameterView}`;
     if (!cachedMap || cachedKey !== key) {
       mapError = false;
       try {
@@ -318,7 +318,6 @@ export function mountAgreement(
               perspective,
               window.innerWidth <= 700,
               parameterView,
-              detailed,
             )
           : { width: 960, height: 420, nodes: [], groups: [], steps: [] };
       } catch {

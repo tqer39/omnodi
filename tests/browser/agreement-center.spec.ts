@@ -1,9 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseDSL } from '../../src/core/parser.js';
+import { serializeDSL } from '../../src/core/serialize.js';
 import { expectAgreementGeometry } from './agreement-geometry.js';
 
 /** 製品名が 1 行に入らない部品と、仮の製品・権限を持つ架空の図。 */
@@ -164,6 +166,79 @@ for (const width of [1280, 400])
         rmSync(folder, { recursive: true, force: true });
       }
     });
+
+for (const width of [375, 1280])
+  test(`長い製品名があっても、やさしくとくわしくで図を動かさない（${width}px）`, async ({
+    page,
+  }) => {
+    const folder = mkdtempSync(join(tmpdir(), 'omnodi-same-layout-'));
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      for (const [file, product, only] of [
+        ['examples/agreement-order.infra', 'AWS Application Load Balancer', '注文の入口'],
+        ['examples/agreement-order.infra', 'Amazon RDS for PostgreSQL', '注文の入口'],
+        [
+          'tests/fixtures/agreement-review/network-12-chain.infra',
+          'Amazon Managed Streaming for Apache Kafka',
+          undefined,
+        ],
+        ['examples/agreement-source.infra', 'Amazon Managed Streaming for Apache Kafka', undefined],
+      ] as const) {
+        const diagram = parseDSL(readFileSync(file, 'utf8')).diagram!;
+        for (const c of diagram.agreement!.components)
+          if (!only || c.label === only) {
+            c.product = product;
+            c.facts = c.facts.filter((f) => f.key !== 'product');
+          }
+        const input = join(folder, 'long.infra');
+        const html = join(folder, 'diagram.html');
+        writeFileSync(input, serializeDSL(diagram));
+        execFileSync(process.execPath, [
+          'dist/cli.js',
+          'html',
+          input,
+          '--style',
+          'agreement',
+          '--out',
+          html,
+        ]);
+        await page.goto(pathToFileURL(html).href);
+        const geometry = () =>
+          page.locator('.canvas svg').evaluate((svg) => {
+            const of = (selector: string, names: string[]) =>
+              [...svg.querySelectorAll(selector)].map((e) => names.map((n) => e.getAttribute(n)));
+            const box = ['x', 'y', 'width', 'height'];
+            return {
+              view: svg.getAttribute('viewBox'),
+              nodes: of('.node > rect', box),
+              regions: of('.region rect', box),
+              lines: of('.edge > path', ['d']),
+              badges: of('.step-badge', box),
+            };
+          });
+        for (const perspective of await page
+          .locator('#perspectives button:not([disabled])')
+          .evaluateAll((buttons) => buttons.map((b) => (b as HTMLElement).dataset.value!))) {
+          await page.locator(`#perspectives [data-value=${perspective}]`).click();
+          await page.locator('#detail [data-value=simple]').click();
+          const simple = await geometry();
+          await page.locator('#detail [data-value=full]').click();
+          expect(await geometry(), `${product} ${perspective}`).toEqual(simple);
+          const source = page.locator('#detail [data-value=source]:not([disabled])');
+          if (await source.count()) {
+            await source.click();
+            expect(await geometry(), `${file} ${perspective} アプリの処理`).toEqual(simple);
+          }
+          expect(simple.nodes.length).toBeGreaterThan(0);
+          expect(simple.lines.length).toBeGreaterThan(0);
+          await expectAgreementGeometry(page);
+        }
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
 
 for (const width of [375, 1280])
   test(`注記は語を途中で割らず、全文を短縮せずに出す（${width}px）`, async ({ page }) => {
