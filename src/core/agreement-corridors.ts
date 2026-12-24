@@ -367,14 +367,21 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
     ...Array.from({ length: 4 }, (_, i) => [start + i, 1]),
     ...Array.from({ length: Math.max(0, 8 - start) }, (_, i) => [start + 4 + i, 0]),
     ...Array.from({ length: 4 }, (_, i) => [start + i, 2]),
-  ]
-    .filter(([expansion]) => expansion < 12)
-    .flatMap(([expansion, variant]) =>
-      (internal ? [0, 1, 2] : [0]).map((sideLanes) => [expansion, variant, sideLanes]),
-    );
-  const budget = { remaining: 240_000 };
-  for (const [expansion, variant, sideLanes] of attempts) {
-    if (budget.remaining <= 0) break;
+  ].filter(([expansion]) => expansion < 12);
+  // 枠の内側へ通路を足す配置は、同じ広がりのまま区画内の線だけが通らなかったときに試す。
+  // 探索の予算は別に持ち、通路を足さない配置の分を先に使い切って退避配置へ落とさない。
+  const order = attempts.flatMap(([expansion, variant]) =>
+    (internal ? [0, 1, 2] : [0]).map((sideLanes) => [expansion, variant, sideLanes]),
+  );
+  const budgets = {
+    plain: { remaining: 240_000, stuckInside: false },
+    laned: { remaining: 80_000, stuckInside: false },
+  };
+  let stuckInside = false;
+  for (const [expansion, variant, sideLanes] of order) {
+    if (sideLanes && !stuckInside) continue;
+    const budget = sideLanes ? budgets.laned : budgets.plain;
+    if (budget.remaining <= 0) continue;
     const crowded = bundleCount > 16;
     const original = grid(
       base,
@@ -390,6 +397,7 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
       height: original.height + Math.max(120, base.steps.length * 4) + expansion * 48,
     };
     const routes = routeGrid(map, budget);
+    stuckInside = !routes && budget.stuckInside;
     if (routes) {
       const height = Math.max(
         312,
@@ -411,7 +419,8 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
 
 function routeGrid(
   map: AgreementMap,
-  budget: { remaining: number },
+  // stuckInside は、通らなかった線が同じ区画の中どうしの線だったかを返す。
+  budget: { remaining: number; stuckInside: boolean },
 ): Map<string, AgreementLine> | undefined {
   const nx = Math.floor(map.width / unit) + 1,
     ny = Math.floor(map.height / unit) + 1;
@@ -972,6 +981,7 @@ function routeGrid(
       }
     }
     if (!from.length || !to.length) {
+      budget.stuckInside = internal;
       return;
     }
     const width = widths.get(key)!,
@@ -1254,7 +1264,10 @@ function routeGrid(
       routed = true;
       break;
     }
-    if (!routed) return;
+    if (!routed) {
+      budget.stuckInside = internal;
+      return;
+    }
   }
 
   return result;
