@@ -1,0 +1,178 @@
+/* 2 つの案を比べる画面の、AWS 構成図と合意用の図で同じ部分。 */
+.compare-heading,
+.compare-controls,
+.compare-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.compare-heading h1 {
+  margin-right: auto;
+}
+.compare-files,
+.compare-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.compare-files > *,
+.compare-figure {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.compare-file {
+  border: 1px solid var(--border, var(--line));
+  border-radius: 8px;
+  padding: 8px;
+}
+.compare-file label {
+  display: flex;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+.compare-file input {
+  min-width: 0;
+  font-weight: 400;
+}
+.compare-file p {
+  margin: 4px 0 0;
+}
+.compare-error {
+  color: var(--danger);
+}
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.compare-table caption {
+  text-align: left;
+  font-weight: 700;
+  padding: 4px 0;
+}
+.compare-table :is(th, td) {
+  border: 1px solid var(--border, var(--line));
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.compare-table thead th {
+  background: var(--surface);
+}
+.compare-table thead th:nth-child(1) {
+  width: 32%;
+}
+.compare-table thead th:nth-child(4) {
+  width: 32%;
+}
+.compare-table th {
+  font-weight: 600;
+}
+.compare-table ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.compare-table button {
+  text-align: left;
+}
+.compare-status {
+  display: inline-block;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.compare-status.worse {
+  color: var(--danger);
+  border-width: 2px;
+}
+.compare-status.unknown {
+  border-style: dashed;
+}
+/* 片方だけに説明が出ても、左右の図の上端をそろえる。 */
+.compare-figure {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.compare-figures-area {
+  scroll-margin-top: 8px;
+}
+.compare-outcome:empty {
+  display: none;
+}
+.compare-scroll {
+  overflow: auto;
+  max-height: 72dvh;
+  border: 1px solid var(--border, var(--line));
+  border-radius: 8px;
+}
+.compare-scroll svg {
+  display: block;
+}
+.compare-switch {
+  display: none;
+}
+.change-box {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.change-remove .change-box {
+  stroke-dasharray: 12 6;
+}
+.change-modify .change-box {
+  stroke-dasharray: 3 4;
+}
+.change-mark {
+  fill: var(--accent);
+  font-size: 16px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.compare-selected .change-box {
+  stroke-width: 7;
+}
+@media (max-width: 760px) {
+  .compare-table,
+  .compare-table :is(thead, tbody, caption) {
+    display: block;
+  }
+  .compare-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .compare-table :is(tbody th, .compare-notes) {
+    grid-column: 1 / -1;
+  }
+  .compare-table thead th:is(:first-child, :last-child),
+  .compare-notes:empty {
+    display: none;
+  }
+  .compare-table thead th:nth-child(n) {
+    width: auto;
+  }
+  .compare-switch {
+    display: flex;
+  }
+  .compare-switch button {
+    min-height: 44px;
+  }
+  /* 隠した図も同じ場所へ動かしておけるよう、大きさを残したまま重ねる。 */
+  .compare-figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .compare-figure {
+    grid-area: 1 / 1 / span 3;
+  }
+  .compare-figure:not(.shown) {
+    visibility: hidden;
+  }
+}
+@media (max-width: 640px) {
+  .compare-files {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

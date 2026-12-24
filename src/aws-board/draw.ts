@@ -8,29 +8,17 @@ import {
   type AWSBoard,
   type BoardKind,
 } from '../core/aws-board.js';
-import type { BoardChange } from '../core/aws-board-compare.js';
+import { compareMarkLabels, type CompareChange } from '../core/comparison.js';
+import { esc } from '../html.js';
 import type { BoardFailure } from '../core/aws-board-failure.js';
 import { boardLabelLines, boardMarkHeight, type BoardLayout } from '../core/aws-board-layout.js';
 import { stopImpactLabels, type StopImpact } from '../core/flow-stops.js';
 
-export const esc = (value: string) =>
-  value.replace(
-    /[&<>"']/g,
-    (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s]!,
-  );
-export const button = (text: string, action: string, attrs = '') =>
-  `<button type="button" data-action="${esc(action)}" data-focus="${esc(action)}" ${attrs}>${esc(text)}</button>`;
 const colors = ['#2563eb', '#0d9488', '#b45309', '#9333ea', '#be185d', '#0369a1'];
-/** 色が見分けられなくても分かるよう、変更の種類を記号と文字で付ける。 */
-export const compareMarkLabels: Record<BoardChange['change'], string> = {
-  add: '＋追加',
-  remove: '−削除',
-  modify: '変更',
-};
 export interface BoardCompareMarks {
   /** 1 つのページに図を 2 つ描くとき、矢印の定義が混ざらないようにする接頭辞。 */
   arrows: string;
-  changes: ReadonlyMap<string, BoardChange['change']>;
+  changes: ReadonlyMap<string, CompareChange['change']>;
 }
 
 /** 図を SVG の中身の文字列にする。編集画面と比べる画面で同じ描き方を使う。 */

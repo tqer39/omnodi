@@ -1,0 +1,64 @@
+diagram "架空の図書予約：合意用の 2 案" {
+  agreement {
+    component reader "利用者" role="利用者" {
+      fact zone state=confirmed value="外部"
+    }
+    component desk "予約の受付" role="入口" {
+      fact zone state=confirmed value="公開区画"
+    }
+    component api "予約 API" role="API" {
+      fact zone state=confirmed value="アプリ区画"
+    }
+    component apiA "予約 API A" role="API" {
+      fact zone state=confirmed value="アプリ区画"
+      fact redundancy state=tentative value="2 台のうち 1 台あれば動く"
+    }
+    component apiB "予約 API B" role="API" {
+      fact zone state=confirmed value="アプリ区画"
+      fact redundancy state=tentative value="2 台のうち 1 台あれば動く"
+    }
+    component records "予約の記録" role="データベース" {
+      fact zone state=confirmed value="データ区画"
+    }
+    component mail "お知らせ" role="通知" {
+      fact zone state=confirmed value="外部"
+    }
+    flow beforeFlow "修正前" {
+      chapter before "1 台で受け付ける" components=[reader, desk, api, records] {
+        step oldAsk reader -> desk perspective=process action="予約する" description="利用者が本を予約します。" intent=allow
+        step oldPass desk -> api perspective=process action="予約を渡す" description="受付が予約 API に渡します。" intent=allow
+        step oldSave api -> records perspective=process action="予約を記録する" description="予約 API が記録します。" intent=allow
+        step oldEnter reader -> desk perspective=network action="受付へ届ける" description="外部からの予約を受付で受けます。" intent=allow {
+          fact port state=confirmed value="443"
+        }
+        step oldApp desk -> api perspective=network action="アプリ区画へ渡す" description="受付から予約 API へ渡します。" intent=allow {
+          fact port state=confirmed value="8080"
+        }
+        step oldData api -> records perspective=network action="データ区画へ渡す" description="予約 API から記録へ渡します。" intent=allow
+        step oldDirect reader -> records perspective=security action="直接の接続を止める" description="利用者から記録への直接の接続を止めます。" intent=block
+      }
+    }
+    flow afterFlow "修正後" {
+      chapter after "2 台で受け付ける" components=[reader, desk, apiA, apiB, records, mail] {
+        step newAsk reader -> desk perspective=process action="予約する" description="利用者が本を予約します。" intent=allow
+        step newPassA desk -> apiA perspective=process action="予約を渡す" description="受付が予約 API に渡します。" intent=allow
+        step newPassB desk -> apiB perspective=process action="予約を渡す" description="受付が予約 API に渡します。" intent=allow
+        step newSaveA apiA -> records perspective=process action="予約を記録する" description="予約 API が記録します。" intent=allow
+        step newSaveB apiB -> records perspective=process action="予約を記録する" description="予約 API が記録します。" intent=allow
+        step newNotice records -> mail perspective=process action="予約を知らせる" description="記録した予約を知らせます。" intent=allow
+        step newEnter reader -> desk perspective=network action="受付へ届ける" description="外部からの予約を受付で受けます。" intent=allow {
+          fact port state=confirmed value="8443"
+        }
+        step newAppA desk -> apiA perspective=network action="アプリ区画へ渡す" description="受付から予約 API へ渡します。" intent=allow {
+          fact port state=confirmed value="8080"
+        }
+        step newAppB desk -> apiB perspective=network action="アプリ区画へ渡す" description="受付から予約 API へ渡します。" intent=allow {
+          fact port state=confirmed value="8080"
+        }
+        step newDataA apiA -> records perspective=network action="データ区画へ渡す" description="予約 API から記録へ渡します。" intent=allow
+        step newDataB apiB -> records perspective=network action="データ区画へ渡す" description="予約 API から記録へ渡します。" intent=allow
+        step newDirect reader -> records perspective=security action="直接の接続を止める" description="利用者から記録への直接の接続を止めます。" intent=block
+      }
+    }
+  }
+}
