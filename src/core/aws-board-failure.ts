@@ -33,6 +33,8 @@ export function boardFlowGraph(board: AWSBoard): FlowGraph {
 
 export interface BoardSinglePoints {
   marks: Map<string, StopImpact>;
+  /** 距離が同じ往復の読み方で結果が分かれ、重いほうの印にした部品。 */
+  split: Set<string>;
   /** 判断できないときの理由。 */
   unknown?: string;
   /** 経路上にあるが、AZ の配置が図にないため数えなかった VPC の外のサービス。 */
@@ -46,14 +48,20 @@ export function boardSinglePoints(board: AWSBoard): BoardSinglePoints {
   const nodes = boardNodes(board);
   const graph = boardFlowGraph(board);
   if (!graph.entries.length)
-    return { marks: new Map(), unknown: '利用者が図にないため、経路の入口が未定です', outside: [] };
+    return {
+      marks: new Map(),
+      split: new Set(),
+      unknown: '利用者が図にないため、経路の入口が未定です',
+      outside: [],
+    };
   const analysis = flowStopImpacts(
     graph,
     nodes.filter((n) => inVPC(n) && azList(n.az).length === 1).map((n) => n.id),
   );
-  if (!analysis.paths)
+  if (!analysis.judged)
     return {
       marks: new Map(),
+      split: new Set(),
       unknown: '利用者から先へつながる線がないため、経路が未定です',
       outside: [],
     };
@@ -63,6 +71,7 @@ export function boardSinglePoints(board: AWSBoard): BoardSinglePoints {
   );
   return {
     marks: analysis.impacts,
+    split: analysis.split,
     outside: nodes.filter((n) => n.zone === 'service' && onPath.has(n.id)).map((n) => n.id),
   };
 }

@@ -54,30 +54,55 @@ interface FlowEnd {
   id: string;
 }
 /**
- * 何も止めていない図で決まる元の終点。入口ごとに決める。
- * 入口から線の数で測った距離で、先に着いた部品への逆向きの線（往復の戻り）を応答とみなし、
- * 応答のほかに線が出ない部品を終点とする。行き止まりもこれに含まれる。距離が同じ部品どうしの往復は応答にしない。
- * 線の書き順は使わない。終点に届かない往復だけの流れは、その入口へ戻ることを終点とする。
+ * 距離が同じ部品どうしの往復の読み方。線だけでは、対等なやり取り（peer：どちらの線も応答とみなす）と、
+ * 片方がもう片方へ中継する呼び出し（relay：どちらも応答とみなさない）を区別できない。
+ * 両方で判定して重いほうを出す。結果が同じときは、終点へ続く線をより多く含む peer の経路を示す。
  */
-function originalEnds(graph: FlowGraph, lines: FlowLine[]): FlowEnd[] {
+const readings = ['peer', 'relay'] as const;
+type Reading = (typeof readings)[number];
+/**
+ * 何も止めていない図で決まる元の終点。入口ごとに決める。
+ * 往復のうち、入口から線の数で測った距離が近い部品へ向かう線を応答とみなす。距離が同じときは reading に従う。
+ * 応答を除いた線で先へ進むと、行き止まりか、出口のない輪（外へ出る線のない強連結成分）で終わる。
+ * 行き止まりの部品と、輪の部品すべてを終点とする。輪のどこを止めても、少なくともその部品へ届かなくなる。
+ * 線の書き順は使わない。入口へ戻るだけの流れは、その入口へ戻ることを終点とする。
+ */
+function originalEnds(graph: FlowGraph, lines: FlowLine[], reading: Reading): FlowEnd[] {
+  const pairs = new Set(lines.map((l) => JSON.stringify([l.source, l.target])));
   return graph.entries.flatMap((entry) => {
     const dist = distances(entry, lines);
-    const response = (l: FlowLine) =>
-      dist.get(l.target)! < dist.get(l.source)! &&
-      lines.some((back) => back.source === l.target && back.target === l.source);
-    const ends = [...dist.keys()].filter(
-      (id) => !graph.entries.includes(id) && lines.every((l) => l.source !== id || response(l)),
+    const forward = lines.filter((l) => {
+      if (!dist.has(l.source)) return false;
+      const step = dist.get(l.target)! - dist.get(l.source)!;
+      const back = step < 0 || (step === 0 && reading === 'peer');
+      return !(back && pairs.has(JSON.stringify([l.target, l.source])));
+    });
+    const ahead = new Map([...dist.keys()].map((id) => [id, reach([id], forward, new Set())]));
+    // 先にあるどの部品からも戻って来られるなら、そこから外へは出られない。行き止まりは先に何もない。
+    const ends = [...ahead].filter(
+      ([id, next]) =>
+        !graph.entries.includes(id) &&
+        !next.has(entry) &&
+        [...next].every((other) => ahead.get(other)!.has(id)),
     );
-    if (ends.length) return ends.map((id) => ({ entry, id }));
+    if (ends.length) return ends.map(([id]) => ({ entry, id }));
     return reach([entry], lines, new Set()).has(entry) ? [{ entry, id: entry }] : [];
   });
 }
 
 export interface FlowAnalysis {
-  /** 入口ごとの終点の数の合計。0 なら線から判断できない。 */
-  paths: number;
+  /** 判定に使える終点があるか。false なら線から判断できない。 */
+  judged: boolean;
+  /** 部品ごとの影響。距離が同じ往復の読み方で分かれるときは、重いほう。 */
   impacts: Map<string, StopImpact>;
+  /** 距離が同じ往復の読み方で結果が分かれた部品。 */
+  split: Set<string>;
 }
+/** 止めた後の結果。終点がなければ判断できないので undefined。 */
+const outcomeOf = (all: number, alive: number): FlowOutcome | undefined =>
+  !all ? undefined : !alive ? 'stop' : alive < all ? 'degraded' : 'ok';
+const outcomeWeight = (outcome: FlowOutcome | undefined) =>
+  outcome ? { ok: 1, degraded: 2, stop: 3 }[outcome] : 0;
 /** 止めた部品を通らずに、それぞれの入口から届く終点。 */
 function aliveEnds(ends: FlowEnd[], lines: FlowLine[], removed: Set<string>): FlowEnd[] {
   const reached = new Map<string, Set<string>>();
@@ -89,16 +114,19 @@ function aliveEnds(ends: FlowEnd[], lines: FlowLine[], removed: Set<string>): Fl
 }
 export function flowStopImpacts(graph: FlowGraph, candidates: Iterable<string>): FlowAnalysis {
   const lines = movingLines(graph);
-  const targets = originalEnds(graph, lines);
+  const targets = readings.map((r) => originalEnds(graph, lines, r)).filter((t) => t.length);
   const impacts = new Map<string, StopImpact>();
-  if (!targets.length) return { paths: 0, impacts };
+  const split = new Set<string>();
   for (const id of candidates) {
     if (graph.entries.includes(id)) continue;
-    const lost = targets.length - aliveEnds(targets, lines, new Set([id])).length;
-    if (lost === targets.length) impacts.set(id, 'stop');
-    else if (lost) impacts.set(id, 'partial');
+    const outcomes = targets.map((t) =>
+      outcomeOf(t.length, aliveEnds(t, lines, new Set([id])).length),
+    );
+    if (outcomes.includes('stop')) impacts.set(id, 'stop');
+    else if (outcomes.includes('degraded')) impacts.set(id, 'partial');
+    if (new Set(outcomes).size > 1) split.add(id);
   }
-  return { paths: targets.length, impacts };
+  return { judged: targets.length > 0, impacts, split };
 }
 
 /** 書いた順の手順の列。分岐があれば、結果ごとに 1 本の列にする。 */
@@ -179,8 +207,9 @@ function stepPaths(
 /**
  * たどる手順の数の上限。入口ごと・分岐の列ごとに手順を順に見る走査と、終点からのさかのぼりを合わせて数える。
  * 手順が長く、入口や分岐の列も多い図で固まらないよう、超えたら一部の列だけで判定せず、判断できないとする。
+ * 入口ごとに別の往復 100 組と判定 8 個（約 1,100 万）を判定でき、超える図も 1 秒かからず打ち切れる値にする。
  */
-export const stepWalkLimit = 5_000_000;
+export const stepWalkLimit = 20_000_000;
 /**
  * 流れ（入口）ごとに、部品を止めると、その流れのどの終点にも届かなくなれば全体停止、
  * 届かなくなる終点が一部だけなら一部停止とする。分岐の結果ごとの終点は別に数える。
@@ -247,10 +276,16 @@ export interface FlowFailure {
   blocked: Set<string>;
   /** 止まった後も入口から終点まで通れる線。 */
   remaining: Set<string>;
+  /** 距離が同じ往復の読み方で結果が分かれ、重いほうを示しているか。 */
+  split: boolean;
 }
-export function flowFailure(graph: FlowGraph, failed: Set<string>): FlowFailure {
+function readFailure(
+  graph: FlowGraph,
+  failed: Set<string>,
+  reading: Reading,
+): Omit<FlowFailure, 'split'> {
   const lines = movingLines(graph);
-  const targets = originalEnds(graph, lines);
+  const targets = originalEnds(graph, lines, reading);
   const blocked = new Set(
     graph.lines.filter((l) => failed.has(l.source) || failed.has(l.target)).map((l) => l.id),
   );
@@ -270,20 +305,28 @@ export function flowFailure(graph: FlowGraph, failed: Set<string>): FlowFailure 
   }
   // 止まった部品に触れていなくても、止まる前に通れて今は通れない線は、通れない線として示す。
   if (failed.size)
-    for (const id of flowFailure(graph, new Set()).remaining)
+    for (const id of readFailure(graph, new Set(), reading).remaining)
       if (!remaining.has(id)) blocked.add(id);
-  const lostPaths = targets.length - alive.length;
   return {
-    ...(targets.length
-      ? { outcome: lostPaths === targets.length ? 'stop' : lostPaths ? 'degraded' : 'ok' }
-      : {}),
+    outcome: outcomeOf(targets.length, alive.length),
     paths: targets.length,
-    lostPaths,
+    lostPaths: targets.length - alive.length,
     blocked,
     remaining,
   };
 }
+/** 距離が同じ往復を両方の読み方で判定し、重いほうの結果と、その読み方での経路を返す。 */
+export function flowFailure(graph: FlowGraph, failed: Set<string>): FlowFailure {
+  const [peer, relay] = readings.map((r) => readFailure(graph, failed, r));
+  return {
+    ...(outcomeWeight(relay.outcome) > outcomeWeight(peer.outcome) ? relay : peer),
+    split: !!peer.outcome && !!relay.outcome && peer.outcome !== relay.outcome,
+  };
+}
 
+/** 読み方で結果が分かれたときに添える 1 行。 */
+export const splitReadingNote =
+  '入口からの距離が同じ部品どうしの往復を、対等なやり取りと読むか中継と読むかで結果が分かれるため、重いほうを示しています';
 export const stopImpactLabels: Record<StopImpact, { mark: string; text: string; detail: string }> =
   {
     stop: {

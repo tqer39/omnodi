@@ -1,6 +1,7 @@
 import { boardIssues, boardNodes, type AWSBoard, type BoardRule } from './aws-board.js';
 import { boardSinglePoints } from './aws-board-failure.js';
 import {
+  splitReadingNote,
   stepFlowImpacts,
   stepReached,
   stepWalkLimit,
@@ -138,7 +139,10 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
     ...(points.unknown
       ? { status: 'unknown', note: points.unknown }
       : points.marks.size
-        ? { status: 'fail', note: impactNote(points.marks, label) }
+        ? {
+            status: 'fail',
+            note: `${impactNote(points.marks, label)}${points.split.size ? `／${splitReadingNote}：${[...points.split].map(label).join('、')}` : ''}`,
+          }
         : { status: 'pass' }),
   });
   if (points.outside.length)

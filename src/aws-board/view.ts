@@ -50,7 +50,12 @@ import {
   boardSinglePoints,
   type BoardFailure,
 } from '../core/aws-board-failure.js';
-import { flowOutcomeLabels, stopImpactLabels, type StopImpact } from '../core/flow-stops.js';
+import {
+  flowOutcomeLabels,
+  splitReadingNote,
+  stopImpactLabels,
+  type StopImpact,
+} from '../core/flow-stops.js';
 import {
   checkStatusLabels,
   inspectAWSBoard,
@@ -791,13 +796,13 @@ function resilienceHTML(
     html += `<p class="resilience-note">${
       points.unknown
         ? `判断できない：${esc(points.unknown)}`
-        : `${stopImpactLabels.stop.mark} ${stopImpactLabels.stop.text} ${count('stop')} 件・${stopImpactLabels.partial.mark} ${stopImpactLabels.partial.text} ${count('partial')} 件。1 つの AZ だけにある VPC 内の部品を、図の線だけで判定しています。`
+        : `${stopImpactLabels.stop.mark} ${stopImpactLabels.stop.text} ${count('stop')} 件・${stopImpactLabels.partial.mark} ${stopImpactLabels.partial.text} ${count('partial')} 件。1 つの AZ だけにある VPC 内の部品を、図の線だけで判定しています。${points.split.size ? `${splitReadingNote}：${[...points.split].map((id) => esc(label(id))).join('、')}。` : ''}`
     }</p>`;
   }
   if (failure)
     html += `<p class="resilience-result ${failure.outcome ?? 'unknown'}" role="status">${
       failure.outcome
-        ? `<strong>結果：${flowOutcomeLabels[failure.outcome]}</strong> 経路 ${failure.paths} 本のうち ${failure.paths - failure.lostPaths} 本が残ります。${failure.failed.size ? `止まる部品：${[...failure.failed].map((id) => esc(label(id))).join('、')}。` : ''}${failure.reduced.size ? `AZ の分を失って続く部品：${[...failure.reduced].map((id) => esc(label(id))).join('、')}。` : ''}`
+        ? `<strong>結果：${flowOutcomeLabels[failure.outcome]}</strong> 経路 ${failure.paths} 本のうち ${failure.paths - failure.lostPaths} 本が残ります。${failure.failed.size ? `止まる部品：${[...failure.failed].map((id) => esc(label(id))).join('、')}。` : ''}${failure.reduced.size ? `AZ の分を失って続く部品：${[...failure.reduced].map((id) => esc(label(id))).join('、')}。` : ''}${failure.split ? `${splitReadingNote}。` : ''}`
         : '<strong>結果：判断できない</strong> 利用者から終点までの線が図にありません。'
     } 図の線と配置だけから判断し、実際の切り替えや処理能力は読んでいません。</p>`;
   return { controls, status: html };

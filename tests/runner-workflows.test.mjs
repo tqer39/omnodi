@@ -81,6 +81,9 @@ test('静的検証は常に1回、ブラウザーは必要時に3シャードす
 test('PRのmerge-baseを取得できる履歴とOS依存を準備し、通常CIには秘密情報を渡さない', () => {
   const checkout = verify.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
   assert.equal(checkout.with['fetch-depth'], 0);
+  // アイコン更新も同じブラウザー検証を main で流し、SVG の比較で 1 つ前の版を取り出す。
+  const update = icons.jobs.update.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+  assert.equal(update.with['fetch-depth'], 0);
   const prepare = verify.steps.find((step) => step.uses?.startsWith('jdx/mise-action@'));
   assert.equal(prepare.with.install_args, "${{ matrix.shard == 1 && 'node python' || 'node' }}");
   assert.doesNotMatch(JSON.stringify(ci), /secrets\.|self-hosted|RUNNER_NAME|CHECKOUT_TOKEN/);
