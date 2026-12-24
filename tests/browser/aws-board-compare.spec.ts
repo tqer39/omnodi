@@ -368,57 +368,125 @@ for (const width of [1280, 400])
           scenario === 'az:0:c' ? 'AZ c（止まる）' : boardRegions(two)[down ? 1 : 0].label,
         );
     }
-    // 片方にしかないリージョンでも、ない方の図は「ない」と出す。
-    await page.locator('#compare-before').setInputFiles(json('one.json', base));
+    // 選んだままファイルを選び直しても、選んだ場所を出し直す。
     await page.locator('#compare-scenario').selectOption('region:1');
-    await expect(page.locator('[data-side="before"] .compare-figure-notes')).toContainText(
-      '修正前の図にない',
+    await page.locator('#compare-before').setInputFiles(json('one.json', base));
+    const notes = page.locator('[data-side="before"] .compare-figure-notes');
+    await expect(notes).toContainText('修正前の図にない');
+    await expect(page.locator('#compare-scenario')).toHaveValue('region:1');
+    expect(await visibleTexts(page, 'after', '.boundary-label')).toContain(
+      boardRegions(two)[1].label,
     );
-    expect((await tops())[1]).toBeGreaterThan(100);
+    // ない方の図は、もう片方と同じ割合の高さへ動き、部品の名前も見える。
+    const near = () =>
+      page.locator('.compare-scroll').evaluateAll((areas) => {
+        const [own, other] = areas;
+        const wanted = (other.scrollTop / other.scrollHeight) * own.scrollHeight;
+        return own.scrollTop - Math.min(wanted, own.scrollHeight - own.clientHeight);
+      });
+    expect((await tops())[0]).toBeGreaterThan(20);
+    expect(Math.abs(await near())).toBeLessThan(2);
+    expect(await visibleTexts(page, 'before', '.node-name')).not.toEqual([]);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
     ).toBeLessThanOrEqual(0);
   });
 
-test('ファイルの修正後を編集しても、編集中の図・修正前・書きかけを画面から戻せる', async ({
-  page,
-}) => {
+const baselineBar = (page: Page) => page.locator('#board-baseline');
+const undo = (page: Page) => page.getByRole('button', { name: '変更を取り消す' }).click();
+/** 修正前と、書きかけの名前と例外の理由がある編集中の状態を作り、修正前の名前を返す。 */
+async function startDraft(page: Page, board: AWSBoard): Promise<string> {
+  await page.goto(offline);
+  await page.locator('#board-open').setInputFiles(json('plan.json', board));
+  await expect(page.locator('#board-svg .board-node')).toHaveCount(5);
+  await page.getByRole('button', { name: '今の図を修正前にする' }).click();
+  await page.locator('#board-svg [data-action="node:ecs1"]').click();
+  await page.getByRole('button', { name: '理由を残して例外にする' }).first().click();
+  await page.locator('#board-reason').fill('架空の書きかけの理由');
+  await page.locator('#board-name').fill('書きかけの名前');
+  return (await baselineBar(page).locator('strong').textContent())!;
+}
+/** 2 つのファイルを比べ、修正後を編集画面に開く。 */
+async function editFiles(page: Page, name: string, before: AWSBoard, after: AWSBoard) {
+  await page.getByRole('button', { name: '2 つの案を比べる' }).click();
+  await page.locator('#compare-before').setInputFiles(json(name, before));
+  await page.locator('#compare-after').setInputFiles(json('after.json', after));
+  await page.getByRole('button', { name: '修正後を編集' }).click();
+  await expect(baselineBar(page)).toContainText(name);
+  await expect(baselineBar(page)).toContainText('元に戻せます');
+}
+async function expectDraft(page: Page, name: string): Promise<void> {
+  await expect(page.locator('#board-svg .board-node')).toHaveCount(5);
+  await expect(page.locator('#board-name')).toHaveValue('書きかけの名前');
+  await expect(page.locator('#board-reason')).toHaveValue('架空の書きかけの理由');
+  await expect(baselineBar(page).locator('strong')).toHaveText(name);
+  await expect(baselineBar(page)).not.toContainText('元に戻せます');
+}
+const restore = (page: Page) => page.getByRole('button', { name: '入れ替える前に戻す' }).click();
+
+test('入れ替えた図・修正前・書きかけを、案内からも「取り消す」からも戻せる', async ({ page }) => {
   const { before, after } = plans();
-  const draft = async () => {
-    await page.goto(offline);
-    await page.locator('#board-open').setInputFiles(json('plan.json', before));
-    await expect(page.locator('#board-svg .board-node')).toHaveCount(5);
-    await page.getByRole('button', { name: '今の図を修正前にする' }).click();
-    await page.locator('#board-svg [data-action="node:ecs1"]').click();
-    await page.getByRole('button', { name: '理由を残して例外にする' }).first().click();
-    await page.locator('#board-reason').fill('架空の書きかけの理由');
-    await page.locator('#board-name').fill('書きかけの名前');
-    const name = await page.locator('#board-baseline strong').textContent();
-    await page.getByRole('button', { name: '2 つの案を比べる' }).click();
-    await page.locator('#compare-before').setInputFiles(json('before.json', before));
-    await page.locator('#compare-after').setInputFiles(json('after.json', after));
-    await page.getByRole('button', { name: '修正後を編集' }).click();
-    await expect(page.locator('#board-svg [data-action="node:ec21"]')).toBeVisible();
-    await expect(page.locator('#board-baseline')).toContainText('before.json');
-    await expect(page.locator('#board-baseline')).toContainText('元に戻せます');
-    return name!;
-  };
-  const restored = async (name: string) => {
-    await expect(page.locator('#board-svg .board-node')).toHaveCount(5);
-    await expect(page.locator('#board-name')).toHaveValue('書きかけの名前');
-    await expect(page.locator('#board-reason')).toHaveValue('架空の書きかけの理由');
-    await expect(page.locator('#board-baseline strong')).toHaveText(name);
-    await expect(page.locator('#board-baseline')).not.toContainText('元に戻せます');
-  };
-  let name = await draft();
-  await page.getByRole('button', { name: '入れ替える前に戻す' }).click();
-  await restored(name);
+  let name = await startDraft(page, before);
+  await editFiles(page, 'before.json', before, after);
+  const added = page.locator('#board-svg [data-action="node:ec21"]');
+  // つなぎ中に戻しても、つなぐ操作は持ち越さない。
+  await added.click();
+  await page.getByRole('button', { name: 'つなぐ', exact: true }).click();
+  await expect(page.locator('#board-guide')).toContainText('つなぐ先を選びます');
+  await restore(page);
+  await expect(page.locator('#board-guide')).not.toContainText('つなぐ先を選びます');
+  await expectDraft(page, name);
+  // 戻したことを取り消すと、図と修正前がそろって入れ替えた後に戻る。
+  await undo(page);
+  await expect(added).toBeVisible();
+  await expect(baselineBar(page)).toContainText('before.json');
+  await undo(page);
+  await expectDraft(page, name);
+
   // 案内を閉じた後でも、「取り消す」で同じところまで戻る。
-  name = await draft();
+  name = await startDraft(page, before);
+  await editFiles(page, 'before.json', before, after);
   await page.getByRole('button', { name: 'この案内を閉じる' }).click();
-  await expect(page.locator('#board-baseline')).not.toContainText('元に戻せます');
-  await page.getByRole('button', { name: '変更を取り消す' }).click();
-  await restored(name);
+  await expect(baselineBar(page)).not.toContainText('元に戻せます');
+  await undo(page);
+  await expectDraft(page, name);
+});
+
+for (const [label, back] of [
+  ['入れ替える前に戻す', restore],
+  ['取り消す', undo],
+] as const) {
+  test(`続けて 2 回入れ替えても、「${label}」で最初の状態まで戻せる`, async ({ page }) => {
+    const { before, after } = plans();
+    const name = await startDraft(page, before);
+    await editFiles(page, 'first.json', before, after);
+    await editFiles(page, 'second.json', after, infra('aws-board-3az.infra'));
+    await back(page);
+    await expect(page.locator('#board-svg [data-action="node:ec21"]')).toBeVisible();
+    await expect(baselineBar(page)).toContainText('first.json');
+    await back(page);
+    await expectDraft(page, name);
+  });
+  test(`同じ内容の図に入れ替えても、「${label}」で修正前と書きかけが戻る`, async ({ page }) => {
+    const { before, after } = plans();
+    const name = await startDraft(page, before);
+    await editFiles(page, 'other.json', after, before);
+    await back(page);
+    await expectDraft(page, name);
+  });
+}
+
+test('今の図と比べる相手だけを選び直したときも、元の修正前へ戻せる', async ({ page }) => {
+  const { before, after } = plans();
+  const name = await startDraft(page, before);
+  await page.getByRole('button', { name: '修正前と比べる' }).click();
+  await page.locator('#compare-before').setInputFiles(json('other.json', after));
+  await expect(page.locator('.compare-file').first()).toContainText('other.json');
+  await page.getByRole('button', { name: '修正後を編集' }).click();
+  await expect(baselineBar(page)).toContainText('other.json');
+  await expect(page.locator('#board-name')).toHaveValue('書きかけの名前');
+  await undo(page);
+  await expectDraft(page, name);
 });
 
 test('編集中の図がなければ、入れ替えの案内を出さない', async ({ page }) => {

@@ -288,9 +288,12 @@ export function mountComparison(
       .sort((a, b) => score(b) - score(a) || Math.abs(a - wanted) - Math.abs(b - wanted))[0];
     area.scrollTo(best ?? wanted, y);
   }
-  const placeFirst = () => {
-    for (const side of sides) place(side, { left: 0, top: 0, names: Infinity });
-  };
+  /** 「止まったら」を選んでいればその場所、選んでいなければ部品の名前が見える最初の位置を出す。 */
+  function placeFigures(): void {
+    const chosen = result!.scenarios.find((s) => s.item.id === scenario);
+    if (chosen) reveal(scenarioSpots(chosen));
+    else for (const side of sides) place(side, { left: 0, top: 0, names: Infinity });
+  }
   /** 両方の図を同じ対象へ動かす。片方の図にしかなければ、もう片方は近い位置を出す。 */
   function reveal(targets: (Spot | undefined)[]): void {
     sides.forEach((side, i) => {
@@ -378,11 +381,10 @@ export function mountComparison(
     const target = event.target as HTMLInputElement;
     if (target.id === 'compare-scenario') {
       scenario = target.value;
-      const chosen = result!.scenarios.find((s) => s.item.id === scenario);
       // 前に選んだ変更の場所ではなく、止まる場所を両方の図で出す。
-      if (chosen) selected = undefined;
+      if (scenario) selected = undefined;
       render('compare-scenario');
-      if (chosen) reveal(scenarioSpots(chosen));
+      if (scenario) placeFigures();
       return;
     }
     const side = sides.find((s) => target.id === `compare-${s}`);
@@ -395,7 +397,7 @@ export function mountComparison(
       else delete errors[side];
       if (next) setBoards({ [side]: next });
       render();
-      if (next && result) placeFirst();
+      if (next && result) placeFigures();
     };
     if (file.size > boardMaxBytes) {
       finish('設計ファイルは 2 MB 以下にしてください。');
@@ -421,7 +423,7 @@ export function mountComparison(
       start();
       setBoards({ before, after });
       render('compare-edit');
-      placeFirst();
+      placeFigures();
     },
   };
 }
