@@ -225,6 +225,17 @@ test('終点をたどれない流れも通る △ の部品を、重くなった
   );
 });
 
+test('自分への手順だけの部品は、印なしとして比べる', () => {
+  const own = chain('a>b h>h', 'abh');
+  const worse = compareAgreements(own, chain('a>h h>b h>h', 'abh'));
+  assert.equal(worse.items[0].status, 'worse');
+  assert.deepEqual(worse.items[0].notes, ['部品 h：印なし → ▲止まると全体停止']);
+  assert.equal(comparisonExitCode(worse), 2);
+  const same = compareAgreements(own, own);
+  assert.deepEqual([same.items[0].status, same.items[0].notes], ['same', []]);
+  assert.equal(comparisonExitCode(same), 0);
+});
+
 const cli = (...args: string[]) =>
   spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'compare', ...args], {
     encoding: 'utf8',

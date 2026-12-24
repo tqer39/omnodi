@@ -242,10 +242,10 @@ function judge({ agreement, chapter }: AgreementSide) {
     for (const entry of points.unreached)
       for (const route of routes) for (const id of stepReached(route, entry)) lost.add(id);
   }
-  // 手順に出てこない部品も表では「判断できない」だが、流れを止めないことは分かっている。
+  // 手順に出てこない部品と、自分への手順だけの部品も表では「判断できない」だが、流れを止めないことは分かっている。
   const inFlow = new Set(
     chapter.steps
-      .filter((s) => s.perspective === 'network' && s.intent === 'allow')
+      .filter((s) => s.perspective === 'network' && s.intent === 'allow' && s.source !== s.target)
       .flatMap((s) => [s.source, s.target]),
   );
   /** 印（なければ印なし）より重い可能性が残るか。1 台あれば動く組と ▲ は、ほかの流れによらず決まる。 */
