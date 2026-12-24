@@ -248,6 +248,26 @@ test('関係のない流れの終点をたどれなくても、ほかの部品�
   assert.equal(comparisonExitCode(result), 2);
 });
 
+test('流れの入口でも、終点をたどれない別の流れの途中にあれば印なしとしない', () => {
+  const result = compareAgreements(
+    chain('c>d b>a c>b a>c', 'abcd'),
+    chain('a>c b>a c>d c>b', 'abcd'),
+  );
+  assert.equal(result.items[0].status, 'unknown', result.items[0].notes.join());
+  assert.equal(comparisonExitCode(result), 3);
+});
+
+test('関係のない流れの終点をたどれなくても、迂回を足して良くなった部品を判断できないとしない', () => {
+  const result = compareAgreements(
+    chain('a>b b>c e>f f>g g>f', 'abcdefg'),
+    chain('a>b b>c a>d d>c e>f f>g g>f', 'abcdefg'),
+  );
+  assert.ok(result.items[0].notes.includes('部品 b：▲止まると全体停止 → 印なし'));
+  // f と g は両方の図で判定できないので、項目は「良くなった」と言い切らない。
+  assert.equal(result.items[0].status, 'unknown');
+  assert.equal(comparisonExitCode(result), 3);
+});
+
 const cli = (...args: string[]) =>
   spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'compare', ...args], {
     encoding: 'utf8',

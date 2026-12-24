@@ -252,9 +252,10 @@ function judge({ agreement, chapter }: AgreementSide) {
   const unsure = (id: string) => {
     if (redundant.some((g) => g.members.includes(id))) return false;
     if (points.marks.get(id) === 'stop') return false;
-    // 流れの入口は止める対象ではないので、表に行がない。
-    if (!rows.has(id)) return false;
+    // 流れの入口でも、終点をたどれない別の流れの途中にあれば、止まったときの影響は分からない。
     if (lost.has(id)) return true;
+    // ほかの入口は止める対象ではないので、表に行がない。
+    if (!rows.has(id)) return false;
     // 表は、関係のない流れの終点をたどれないだけでも「判断できない」とするので、流れごとの判定を見る。
     return inFlow.has(id) && !points.outcomes?.some((o) => o.parts.has(id));
   };
