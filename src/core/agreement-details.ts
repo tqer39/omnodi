@@ -29,6 +29,12 @@ export interface AgreementAnnotationRequest {
   anchor: AgreementPoint;
   bounds?: AgreementBox;
   maxLines?: number;
+  /** 図の座標での文字の大きさ。縮小表示でも画面上の大きさを保つときだけ指定する。 */
+  fontSize?: number;
+  /** 止まる部品の印の注記なら、その部品の ID。手順の ID とは別に種類を示す。 */
+  point?: string;
+  /** 部品・番号札・線・ほかの注記との空き。省略時は 4。 */
+  gap?: number;
 }
 export interface AgreementAnnotation extends AgreementBox {
   id: string;
@@ -36,13 +42,15 @@ export interface AgreementAnnotation extends AgreementBox {
   fullText?: string;
   lines: string[];
   provisional: boolean;
+  fontSize?: number;
+  point?: string;
   shortened: boolean;
 }
-const overlaps = (a: AgreementBox, b: AgreementBox) =>
-  a.x < b.x + b.width + 4 &&
-  a.x + a.width + 4 > b.x &&
-  a.y < b.y + b.height + 4 &&
-  a.y + a.height + 4 > b.y;
+const overlaps = (a: AgreementBox, b: AgreementBox, gap = 4) =>
+  a.x < b.x + b.width + gap &&
+  a.x + a.width + gap > b.x &&
+  a.y < b.y + b.height + gap &&
+  a.y + a.height + gap > b.y;
 /** 図内で短くしても仮の印を残し、全文は別の説明に保持する。 */
 export function shortAgreementText(
   text: string,
@@ -96,8 +104,10 @@ export function agreementAnnotations(
   const result: AgreementAnnotation[] = [];
   const budget = Math.max(32, Math.min(1024, Math.floor(8192 / requests.length)));
   for (const request of requests) {
+    const size = request.fontSize ?? 14;
+    const gap = request.gap ?? 4;
     const columns = request.bounds
-      ? Math.min(12, Math.max(2, Math.floor((request.bounds.width - 10) / 14)))
+      ? Math.min(12, Math.max(2, Math.floor((request.bounds.width - 10) / size)))
       : 12;
     const lines = shortAgreementText(
       request.text,
@@ -106,10 +116,10 @@ export function agreementAnnotations(
       request.provisional,
     );
     const width = Math.min(
-      columns * 14 + 10,
-      Math.max(30, ...lines.map((l) => [...l].length * 14 + 10)),
+      columns * size + 10,
+      Math.max(30, ...lines.map((l) => [...l].length * size + 10)),
     );
-    const height = lines.length * 18 + 8;
+    const height = lines.length * (size + 4) + 8;
     const region = request.bounds ?? { x: 8, y: 8, width: map.width - 16, height: map.height - 16 };
     const candidates: AgreementBox[] = [];
     // 図の面積ではなく一定数の近傍だけを試す。置けない全文は呼び出し側の一覧へ残す。
@@ -166,10 +176,10 @@ export function agreementAnnotations(
             box.y >= request.bounds.y &&
             box.x + box.width <= request.bounds.x + request.bounds.width &&
             box.y + box.height <= request.bounds.y + request.bounds.height)) &&
-        !boxes.some((b) => overlaps(box, b)) &&
+        !boxes.some((b) => overlaps(box, b, Math.max(gap, (b as { gap?: number }).gap ?? 4))) &&
         !routes.some((route) =>
           [route.points, ...(route.leader ? [route.leader] : [])].some((points) =>
-            points.slice(1).some((p, i) => agreementSegmentIntersects(points[i], p, box, 4)),
+            points.slice(1).some((p, i) => agreementSegmentIntersects(points[i], p, box, gap)),
           ),
         ),
     );
@@ -182,6 +192,9 @@ export function agreementAnnotations(
         provisional: request.provisional,
         shortened: agreementTextLines(request.text, columns).length > (request.maxLines ?? 3),
         lines,
+        ...(request.fontSize ? { fontSize: request.fontSize } : {}),
+        ...(request.point === undefined ? {} : { point: request.point }),
+        ...(request.gap === undefined ? {} : { gap: request.gap }),
       };
       result.push(label);
       boxes.push(label);

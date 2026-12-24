@@ -36,13 +36,16 @@ mise run cli -- html examples/agreement-order.infra --style agreement --out arti
 mise run cli -- svg examples/agreement-order.infra --style agreement --perspective network --detail full --out artifacts/agreement/network.svg
 ```
 
-| 指定                       | 値                                                    | 省略時    |
-| -------------------------- | ----------------------------------------------------- | --------- |
-| `--perspective`            | `process` / `network` / `authentication` / `security` | `process` |
-| `--chapter`                | DSL の章の ID（流れをまたいで一意）                   | 最初の章  |
-| `--detail`                 | `simple` / `full` / `source`（アプリの処理）          | `simple`  |
-| `--allow-free`             | `true` / `false`（HTML の自由操作を表示するか）       | `false`   |
-| `--include-private-source` | `true` / `false`（非公開のコードとの対応を含めるか）  | `false`   |
+| 指定                       | 値                                                                         | 省略時    |
+| -------------------------- | -------------------------------------------------------------------------- | --------- |
+| `--perspective`            | `process` / `network` / `authentication` / `security`                      | `process` |
+| `--chapter`                | DSL の章の ID（流れをまたいで一意）                                        | 最初の章  |
+| `--detail`                 | `simple` / `full` / `source`（アプリの処理）                               | `simple`  |
+| `--allow-free`             | `true` / `false`（HTML の自由操作を表示するか）                            | `false`   |
+| `--include-private-source` | `true` / `false`（非公開のコードとの対応を含めるか）                       | `false`   |
+| `--single-points`          | `true` / `false`（ネットワークの観点で止まる部品の印と点検の範囲を出すか） | `false`   |
+
+点検だけを行う `inspect` と、印の詳しい意味は [止まる部品・障害の筋書き・点検の範囲](2d-inspection.md) を参照してください。
 
 `--include-private-source` は `--style` を指定しない `html` でも使えます。対応を書いた図では、書き出す前に含まれる情報を標準エラー出力に示します。`--detail source` の SVG には、その章・観点の対応を文字の一覧で付けます。詳細は [DSL 仕様](dsl.md#手順とアプリの処理の対応) にあります。
 

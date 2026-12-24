@@ -41,6 +41,14 @@ import {
   agreementSourcePanel,
 } from './source-panel.js';
 import { agreementBranchLegend } from '../core/agreement-legend.js';
+import {
+  agreementSinglePoints,
+  stopFlowSuffix,
+  inspectAgreement,
+  inspectionScopeLine,
+  inspectionSummaryLine,
+} from '../core/inspection.js';
+import { stopImpactLabels } from '../core/flow-stops.js';
 
 const escape = (text: string): string =>
   text.replace(
@@ -63,6 +71,11 @@ const svgText = (
         `<tspan x="${x}" dy="${i ? (fontSize ? fontSize + 5 : 19) : 0}">${escape(line)}</tspan>`,
     )
     .join('')}</text>`;
+/**
+ * 印の注記の枠と、部品・線・番号札・ほかの注記の枠との座標の空き。
+ * 見た目の空き 16px に、注記の枠線（0.5）と、相手のいちばん太い線（止める印 5、印付きの部品の枠 3.5）の半分ずつを足す。
+ */
+const pointNoteGap = 16 + 0.5 / 2 + 5 / 2;
 export interface AgreementViewState {
   chapterIndex: number;
   perspective: AgreementPerspective;
@@ -72,6 +85,8 @@ export interface AgreementViewState {
   sourceView?: boolean;
   loop?: boolean;
   wideSteps?: boolean;
+  /** ネットワーク観点で、1 か所で止まる部品に印を付ける。 */
+  singlePoints?: boolean;
   build: boolean;
   free: boolean;
   position: number;
@@ -127,6 +142,7 @@ export function mountAgreement(
   };
   let loop = initial?.loop ?? false;
   let wideSteps = initial?.wideSteps ?? false;
+  let singlePoints = initial?.singlePoints ?? false;
   let playing = false;
   let hoverIndex: number | undefined, focusIndex: number | undefined;
   let remaining = 3200,
@@ -139,6 +155,9 @@ export function mountAgreement(
   let followedSequenceKey = '';
   let focusFirst = false;
   let printing = false;
+  // 印の注記の文字の大きさ。描いた後に画面上の縮小を測り直し、14px を割るときは描き直す。
+  let pointFont = 0;
+  let pointFontFloor = 0;
   const preview = () =>
     printing ? undefined : focusFirst ? (focusIndex ?? hoverIndex) : (hoverIndex ?? focusIndex);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -148,8 +167,9 @@ export function mountAgreement(
     <section class="agreement" aria-label="合意用の図">
       <div class="toolbar"><div role="group" aria-label="観点" aria-describedby="perspective-help" id="perspectives"></div><div role="group" aria-label="詳しさ" id="detail"></div></div>
       <p class="perspective-help" id="perspective-help">薄い文字の観点は、この章に手順がないため選べません。</p>
-      <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><span id="tentative-count"></span></div>
+      <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><button id="single-points" aria-pressed="false" title="ネットワークの観点で、図の線だけから判定します">止まる部品の印 オフ</button><span id="tentative-count"></span></div>
       <p class="emphasis-key"><span class="current-key">太線：現在の手順</span><span class="preview-key" id="preview-status">点線：一覧で確認中（手順 —）</span></p>
+      <p class="inspection-scope" id="inspection-scope" hidden></p>
       <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け。説明が1つなら共通表示。</p>
       <div class="diagram-layout"><div class="diagram-main"><p class="map-scroll-note"><span></span> <button id="locate-step" type="button" disabled>いまの手順へ</button></p><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動、Shiftと矢印キーでスクロールできます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
       <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><div class="step-heading"><h3 aria-live="polite" aria-atomic="true">手順の説明</h3><button id="reading-width" aria-controls="agreement-steps">最大幅で読む</button></div><ol id="agreement-steps" class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
@@ -429,6 +449,27 @@ export function mountAgreement(
       ...layout.steps.flatMap((s) => s.facts),
     ].filter((f) => f.state === 'tentative').length;
     el('#tentative-count').textContent = `この図の仮の情報：残り ${pending} 件`;
+    const pointsButton = el<HTMLButtonElement>('#single-points');
+    pointsButton.disabled = perspective !== 'network';
+    pointsButton.setAttribute('aria-pressed', String(singlePoints));
+    pointsButton.textContent = `止まる部品の印 ${singlePoints ? 'オン' : 'オフ'}`;
+    const inspecting = singlePoints && perspective === 'network' && !!currentChapter();
+    const componentLabel = (id: string) =>
+      agreement.components.find((c) => c.id === id)?.label ?? id;
+    const points = inspecting
+      ? agreementSinglePoints(currentChapter()!, componentLabel)
+      : undefined;
+    // 印に使った判定をそのまま渡し、再描画のたびに同じ判定を 2 回しない。
+    const inspection = inspecting
+      ? inspectAgreement(agreement, currentChapter()!.id, points)
+      : undefined;
+    const scope = el('#inspection-scope');
+    scope.hidden = !inspection;
+    // 図を下へ押し出さないよう、決まった場所には範囲の 1 行だけを置き、件数と印の説明は title に持たせる。
+    scope.textContent = inspection ? inspectionScopeLine(inspection) : '';
+    if (inspection)
+      scope.title = `${inspectionSummaryLine(inspection)}。${points?.unknown ? `判断できない：${points.unknown}。` : `二重枠と ${stopImpactLabels.stop.mark}：${stopImpactLabels.stop.text}・太枠と ${stopImpactLabels.partial.mark}：${stopImpactLabels.partial.text}。`}`;
+    else scope.removeAttribute('title');
     const seenNodes = new Set(
       route
         .filter((i) => i <= displayedPosition)
@@ -495,6 +536,7 @@ export function mountAgreement(
       el('.branch-panel').setAttribute('aria-live', 'off');
       el('.sequence-scroll').replaceChildren();
       delete svg.dataset.branchLegend;
+      delete svg.dataset.inspectionLegend;
       delete svg.dataset.sourceLegend;
       renderSource(layout.steps);
       branchKey = '';
@@ -685,12 +727,44 @@ export function mountAgreement(
           });
         }
     }
+    // 印の注記は部品のすぐ上に寄せ、隣に置けたときだけ部品名を省く。全文は title と凡例に残す。
+    const pointText = (id: string, named: boolean) => {
+      const impact = points!.marks.get(id)!;
+      const label = layout.nodes.find((n) => n.component.id === id)!.component.label;
+      return `${stopImpactLabels[impact].mark} ${stopImpactLabels[impact].text}${stopFlowSuffix(points!.flows?.get(id), componentLabel)}${named ? `：${label}` : ''}`;
+    };
+    // 図は枠に合わせて縮むため、画面上で 14px を割らないよう図の座標での大きさを上げる。
+    const shown = svg.getBoundingClientRect();
+    const scale =
+      shown.width > 0 && shown.height > 0
+        ? Math.min(shown.width / layout.width, shown.height / layout.height)
+        : 1;
+    pointFont = 0;
+    // 自由な拡大縮小（camera.scale）で縮めたときも、画面上で 14px を割らないようにする。
+    const font = Math.max(14, Math.ceil(14 / Math.min(1, scale * camera.scale)), pointFontFloor);
+    for (const n of layout.nodes) {
+      const impact = points?.marks.get(n.component.id);
+      if (!impact || (build && !visible(n.component.id))) continue;
+      pointFont = font;
+      requests.push({
+        fontSize: font,
+        // 手順の ID と重ならないよう、ID に使えない空白で区切り、種類は point で示す。
+        id: `point ${n.component.id}`,
+        point: n.component.id,
+        // 描かれた枠線・線の外側の縁どうしで 16px 以上あける。
+        gap: pointNoteGap,
+        text: pointText(n.component.id, false),
+        provisional: false,
+        anchor: { x: n.x + n.width / 2, y: n.y - pointNoteGap - (font + 12) / 2 },
+      });
+    }
     const currentGroups = new Set(
       layout.nodes
         .filter((n) => step && (n.component.id === step.source || n.component.id === step.target))
         .map((n) => n.group),
     );
-    const priority = (r: { id: string }) =>
+    const priority = (r: { id: string; point?: string }) =>
+      r.point !== undefined ||
       r.id === step?.id ||
       currentGroups.has(r.id) ||
       r.id === `node:${step?.source}` ||
@@ -700,19 +774,51 @@ export function mountAgreement(
       (a, b) =>
         Number(priority(b)) - Number(priority(a)) || Number(!!b.bounds) - Number(!!a.bounds),
     );
-    let annotations = agreementAnnotations(layout, requests);
-    if (layout.nodes.length > 8 && annotations.length < requests.length) {
-      annotations = agreementAnnotations(
-        layout,
-        requests.filter(
-          (r) =>
-            r.id === step?.id ||
-            currentGroups.has(r.id) ||
-            r.id === `node:${step?.source}` ||
-            r.id === `node:${step?.target}`,
-        ),
+    const place = () => {
+      let placed = agreementAnnotations(layout, requests);
+      if (layout.nodes.length > 8 && placed.length < requests.length) {
+        placed = agreementAnnotations(
+          layout,
+          requests.filter(
+            (r) =>
+              r.point !== undefined ||
+              r.id === step?.id ||
+              currentGroups.has(r.id) ||
+              r.id === `node:${step?.source}` ||
+              r.id === `node:${step?.target}`,
+          ),
+        );
+      }
+      return placed;
+    };
+    let annotations = place();
+    const apart = (a: (typeof annotations)[number]) => {
+      const n = layout.nodes.find((n) => n.component.id === a.point)!;
+      return (
+        a.x + a.width < n.x ||
+        a.x > n.x + n.width ||
+        a.y - (n.y + n.height) > pointNoteGap ||
+        n.y - (a.y + a.height) > pointNoteGap
       );
+    };
+    const distant = new Set([
+      ...annotations.filter((a) => a.point !== undefined && apart(a)).map((a) => a.point!),
+      ...requests
+        .filter((r) => r.point !== undefined && !annotations.some((a) => a.id === r.id))
+        .map((r) => r.point!),
+    ]);
+    if (distant.size) {
+      for (const r of requests)
+        if (r.point !== undefined && distant.has(r.point)) r.text = pointText(r.point, true);
+      annotations = place();
     }
+    // 印の注記は、置けたかどうかに関わらず、読み上げと一覧に部品名付きの全文を残す。
+    for (const a of annotations)
+      if (a.point !== undefined) {
+        a.text = pointText(a.point, true);
+        if (a.fullText !== undefined) a.fullText = a.text;
+      }
+    for (const r of requests) if (r.point !== undefined) r.text = pointText(r.point, true);
     const overflowDetails = requests.filter((r) => {
       const note = annotations.find((a) => a.id === r.id);
       return !note || note.shortened;
@@ -720,7 +826,7 @@ export function mountAgreement(
     content += annotations
       .map(
         (a) =>
-          `<g class="diagram-annotation ${a.provisional ? 'tentative' : ''} ${step && !priority(a) ? 'unrelated' : ''}" data-detail="${escape(a.id)}" data-shortened="${a.shortened}"><title>${escape(a.fullText ?? a.text)}</title><rect x="${a.x}" y="${a.y}" width="${a.width}" height="${a.height}" rx="3"/><text class="diagram-detail-label" x="${a.x + 5}" y="${a.y + 16}">${a.lines.map((l, i) => `<tspan x="${a.x + 5}" dy="${i ? 18 : 0}">${escape(l)}</tspan>`).join('')}</text></g>`,
+          `<g class="diagram-annotation ${a.provisional ? 'tentative' : ''} ${step && !priority(a) ? 'unrelated' : ''}" data-detail="${escape(a.id)}"${a.point === undefined ? '' : ` data-point="${escape(a.point)}"`} data-shortened="${a.shortened}"><title>${escape(a.fullText ?? a.text)}</title><rect x="${a.x}" y="${a.y}" width="${a.width}" height="${a.height}" rx="3"/><text class="diagram-detail-label" x="${a.x + 5}" y="${a.y + (a.fontSize ?? 14) + 2}" ${a.fontSize ? `style="font-size:${a.fontSize}px"` : ''}>${a.lines.map((l, i) => `<tspan x="${a.x + 5}" dy="${i ? (a.fontSize ?? 14) + 4 : 0}">${escape(l)}</tspan>`).join('')}</text></g>`,
       )
       .join('');
     const maskBoxes = [
@@ -778,7 +884,8 @@ export function mountAgreement(
           n.y + n.height - 3,
           labelY + (labelLines.length - 1) * (n.fontSize + 5) + subGap,
         );
-        return `<g class="node ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${provisional ? `<text class="node-badge" x="${badge.x + badge.width / 2}" y="${badge.y + badge.height / 2}" dominant-baseline="central">仮</text>` : ''}</g>`;
+        const impact = points?.marks.get(c.id);
+        return `<g class="node${impact ? ` single-point ${impact}` : ''} ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" ${visible(c.id) ? '' : 'visibility="hidden"'}><title>${escape(c.label)}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${impact === 'stop' ? `<rect class="single-point-inner" x="${n.x + 4}" y="${n.y + 4}" width="${n.width - 8}" height="${n.height - 8}" rx="4"/>` : ''}${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${provisional ? `<text class="node-badge" x="${badge.x + badge.width / 2}" y="${badge.y + badge.height / 2}" dominant-baseline="central">仮</text>` : ''}</g>`;
       })
       .join('');
     content += '</g>';
@@ -788,6 +895,21 @@ export function mountAgreement(
     const legend = agreementBranchLegend(layout.steps);
     if (legend.length) svg.dataset.branchLegend = JSON.stringify(legend);
     else delete svg.dataset.branchLegend;
+    if (inspection)
+      svg.dataset.inspectionLegend = JSON.stringify([
+        inspectionScopeLine(inspection),
+        inspectionSummaryLine(inspection),
+        // 判断できない流れも消さずに凡例へ残す。
+        ...inspection.results
+          .filter((r) => r.note)
+          .map((r) => (r.status === 'unknown' ? `判断できない：${r.note}` : r.note!)),
+        ...(points?.unknown
+          ? []
+          : [
+              `二重枠と ${stopImpactLabels.stop.mark}：${stopImpactLabels.stop.detail}／太枠と ${stopImpactLabels.partial.mark}：${stopImpactLabels.partial.detail}`,
+            ]),
+      ]);
+    else delete svg.dataset.inspectionLegend;
     // OS ごとの混植フォントの上下幅を測り、箱を動かさず名前と補助行を収める。
     for (const node of svg.querySelectorAll<SVGGElement>('.node')) {
       const subtitle = node.querySelector<SVGTextElement>('.node-subtitle');
@@ -1150,7 +1272,7 @@ export function mountAgreement(
       el('#current-facts').insertAdjacentHTML('afterbegin', agreementSourceBadge(step));
     renderSource(layout.steps, step);
     el('.details').innerHTML =
-      `<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
+      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}</section>` : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], [...new Set([...componentKeys, 'product'])])}</p>`).join('')}</div>` : ''}`;
     const newListKey = `${cachedKey}:${detailed}:${sourceShown()}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;
@@ -1307,6 +1429,18 @@ export function mountAgreement(
           button.getBoundingClientRect().bottom - branchPanel.getBoundingClientRect().bottom + 4,
         );
     }
+    // 描く前の見積もりは前の図の枠で測るため、描いた後の実際の縮小で確かめる。
+    const needed = neededPointFont();
+    if (needed > pointFont && pointFont && !pointFontFloor) {
+      pointFontFloor = needed;
+      draw(true);
+      pointFontFloor = 0;
+    }
+  }
+  /** 今の図の縮小で、印の注記が画面上 14px 以上になる図の座標での大きさ。 */
+  function neededPointFont(): number {
+    const scale = svg.getScreenCTM()?.a;
+    return scale ? Math.max(14, Math.ceil(14 / Math.min(1, scale * camera.scale))) : 14;
   }
   function go(delta: number): void {
     resetPreview();
@@ -1391,6 +1525,11 @@ export function mountAgreement(
     playing = true;
     go(1);
     if (playing) schedule(3200);
+  };
+  el<HTMLButtonElement>('#single-points').onclick = () => {
+    singlePoints = !singlePoints;
+    draw(true);
+    el<HTMLButtonElement>('#single-points').focus();
   };
   el<HTMLButtonElement>('#loop').onclick = () => {
     loop = !loop;
@@ -1660,6 +1799,8 @@ export function mountAgreement(
     svg
       .querySelector('.world')
       ?.setAttribute('transform', `translate(${camera.x} ${camera.y}) scale(${camera.scale})`);
+    // 縮小の割合が変わったら、印の注記の大きさを合わせて描き直す。
+    if (pointFont && neededPointFont() !== pointFont) draw(true);
   };
   canvas.onpointerdown = (event) => {
     if (!free) return;
@@ -1740,6 +1881,13 @@ export function mountAgreement(
   };
   window.addEventListener('scroll', followList, { passive: true });
   window.addEventListener('resize', resize);
+  // 文字の読み込みや周りの欄の高さの変化でも図の枠は変わるため、枠の大きさの変化を見て測り直す。
+  const pointFontWatcher = new ResizeObserver(() =>
+    requestAnimationFrame(() => {
+      if (pointFont && neededPointFont() !== pointFont) draw(true);
+    }),
+  );
+  pointFontWatcher.observe(svg);
   const beforePrint = () => {
     printing = true;
     draw(true);
@@ -1761,6 +1909,7 @@ export function mountAgreement(
     canvas.removeEventListener('wheel', wheel);
     reduced.removeEventListener('change', motionChange);
     window.removeEventListener('resize', resize);
+    pointFontWatcher.disconnect();
     window.removeEventListener('scroll', followList);
     cancelAnimationFrame(listScrollFrame);
     window.removeEventListener('beforeprint', beforePrint);
@@ -1778,6 +1927,7 @@ export function mountAgreement(
         ...(sourceView ? { sourceView } : {}),
         loop,
         wideSteps,
+        ...(singlePoints ? { singlePoints } : {}),
         build,
         free,
         position,

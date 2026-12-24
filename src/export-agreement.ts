@@ -24,6 +24,7 @@ export async function exportAgreementFile(
     chapter?: string;
     detail?: string;
     allowFree?: string;
+    singlePoints?: string;
     includePrivateSource?: string;
     notify?: (lines: string[]) => void;
   } = {},
@@ -61,6 +62,10 @@ export async function exportAgreementFile(
     );
   if (options.allowFree && !['true', 'false'].includes(options.allowFree))
     throw new Error('自由操作は true/false を指定してください。');
+  if (options.singlePoints && !['true', 'false'].includes(options.singlePoints))
+    throw new Error('止まる部品の印は true/false を指定してください。');
+  if (options.singlePoints === 'true' && perspective !== 'network')
+    throw new Error('止まる部品の印は --perspective network で指定してください。');
   const template = await readFile(
     fileURLToPath(new URL('../dist/agreement-template.html', import.meta.url)),
     'utf8',
@@ -76,6 +81,7 @@ export async function exportAgreementFile(
       perspective: perspective as AgreementPerspective,
       detailed: options.detail === 'full' || options.detail === 'source',
       ...(options.detail === 'source' ? { sourceView: true } : {}),
+      ...(options.singlePoints === 'true' ? { singlePoints: true } : {}),
       position: 0,
       build: false,
       free: false,

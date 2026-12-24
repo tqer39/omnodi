@@ -826,6 +826,25 @@ nav button {
   }
 }
 
+/* 止まる部品の印は枠の太さと注記の記号・文字で示し、色だけに頼らない。 */
+.node.single-point rect {
+  stroke: var(--danger);
+  stroke-width: 3.5;
+}
+.node.single-point.partial rect {
+  stroke: var(--ink);
+}
+.node .single-point-inner {
+  fill: none;
+  stroke-width: 1.5;
+}
+.inspection-scope {
+  margin: 0 12px 8px;
+  padding: 4px 8px;
+  border-left: 4px solid var(--accent);
+  background: var(--surface);
+  font-size: 14px;
+}
 .annotation-details {
   overflow-wrap: anywhere;
 }

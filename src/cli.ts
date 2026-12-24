@@ -21,8 +21,16 @@ import {
   includesPrivateSource,
   AgreementSVGUnavailableError,
 } from './export-agreement.js';
+import { readAWSBoard } from './core/aws-board.js';
+import {
+  inspectAWSBoard,
+  inspectAgreement,
+  inspectionExitCode,
+  inspectionLines,
+  type InspectionReport,
+} from './core/inspection.js';
 
-const help = `Omnodi\n\n  validate <file.infra>\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|source] [--allow-free true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
+const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|source] [--allow-free true|false] [--single-points true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
 export async function loadDiagram(path: string): Promise<Diagram> {
   const source = await readFile(path, 'utf8');
@@ -36,6 +44,29 @@ export async function loadDiagram(path: string): Promise<Diagram> {
     throw new Error('DSL を修正してください。');
   }
   return result.diagram;
+}
+
+/** AWS 構成図の保存ファイルか、合意用の設計か AWS 構成図の DSL を点検する。 */
+async function inspectFile(path: string, chapter?: string): Promise<InspectionReport> {
+  const source = await readFile(path, 'utf8');
+  if (path.endsWith('.json')) {
+    if (chapter !== undefined) throw new Error('--chapter は合意用の設計で指定してください。');
+    return inspectAWSBoard(readAWSBoard(source));
+  }
+  const diagram = await loadDiagram(path);
+  if (diagram.agreement) {
+    if (
+      chapter !== undefined &&
+      !diagram.agreement.flows.some((f) => f.chapters.some((c) => c.id === chapter))
+    )
+      throw new Error('存在する章の ID を指定してください。');
+    return inspectAgreement(diagram.agreement, chapter);
+  }
+  if (chapter !== undefined) throw new Error('--chapter は合意用の設計で指定してください。');
+  // DSL には点検の方針を書けないため、置き場所の点検（Well-Architected）として扱う。
+  const board = readAWSBoard(source, true);
+  board.mode = 'wa';
+  return inspectAWSBoard(board);
 }
 
 async function main(args: string[]) {
@@ -75,6 +106,7 @@ async function main(args: string[]) {
         '--chapter',
         '--detail',
         '--allow-free',
+        '--single-points',
         '--include-private-source',
       ].includes(key) ||
       !value ||
@@ -94,11 +126,21 @@ async function main(args: string[]) {
   const notify = (lines: string[]): void => console.error(lines.join('\n'));
   if (
     command === 'import' &&
-    ['--style', '--perspective', '--chapter', '--detail', '--allow-free'].some(
+    ['--style', '--perspective', '--chapter', '--detail', '--allow-free', '--single-points'].some(
       (key) => options[key] !== undefined,
     )
   )
     throw new Error('合意用の書き出し指定は html または svg で使ってください。');
+  if (command === 'inspect') {
+    if (Object.keys(options).some((key) => key !== '--chapter'))
+      throw new Error('inspect に指定できるのは --chapter だけです。');
+    const report = await inspectFile(input, options['--chapter']);
+    for (const line of inspectionLines(report)) console.log(line);
+    if (!report.results.length)
+      console.log('点検した項目がないため、問題なしとは判断していません。');
+    process.exitCode = inspectionExitCode(report);
+    return;
+  }
   if (command === 'import') {
     const diagram = await importTerraformRepository({
       repository: input,
@@ -119,7 +161,7 @@ async function main(args: string[]) {
   const diagram = await loadDiagram(input);
   if (
     options['--style'] !== undefined ||
-    ['--perspective', '--chapter', '--detail', '--allow-free'].some(
+    ['--perspective', '--chapter', '--detail', '--allow-free', '--single-points'].some(
       (key) => options[key] !== undefined,
     )
   ) {
@@ -139,6 +181,7 @@ async function main(args: string[]) {
       chapter: options['--chapter'],
       detail: options['--detail'],
       allowFree: options['--allow-free'],
+      singlePoints: options['--single-points'],
       includePrivateSource: options['--include-private-source'],
       notify,
     });
@@ -236,7 +279,7 @@ main(process.argv.slice(2)).catch((error: unknown) => {
     return;
   }
   if (
-    (['html', 'svg', 'png', 'pdf', 'trace-check'].includes(process.argv[2] ?? '') ||
+    (['html', 'svg', 'png', 'pdf', 'trace-check', 'inspect'].includes(process.argv[2] ?? '') ||
       process.argv.includes('--style')) &&
     error instanceof Error
   )
