@@ -28,8 +28,10 @@ diagram "架空の催し予約" {
         step reach desk -> board perspective=network action="控えへ届ける" description="受付から Redis へ接続する設計で、ポート、暗号化、接続できない場合の応答は未定です。" simpleDescription="受付から空き状況の控えへつなぎます。" intent=allow {
           fact port state=undecided
         }
-        step deny visitor -> records perspective=security action="直接接続を止める" description="利用者から記録への直接接続を止める設計で、遮断方式と確認方法は未定です。" simpleDescription="利用者が予約の記録を直接開くことはできません。" intent=block
-        step denyBoard visitor -> board perspective=security action="直接接続を止める" description="利用者から Redis への直接接続を止める提案で、遮断方式と確認方法は未定です。" simpleDescription="利用者が空き状況の控えを直接開くことはできません。" intent=block
+        step deny visitor -> records perspective=security action="直接接続を止める" description="利用者から記録への直接接続を止める設計で、遮断方式、確認方法、止めたときの応答は未定です。" simpleDescription="利用者が予約の記録を直接開けないようにする設計です。" intent=block
+        step denyBoard visitor -> board perspective=security action="直接接続を止める" description="利用者から Redis への直接接続を止める提案で、遮断方式、確認方法、止めたときの応答は未定です。" simpleDescription="利用者が空き状況の控えを直接開けないようにする設計です。" intent=block {
+          fact flowStatus state=tentative value="提案した遮断"
+        }
       }
     }
   }

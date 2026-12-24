@@ -19,7 +19,7 @@ diagram "架空の会員名簿" {
         step identify member -> desk perspective=authentication action="本人を確かめる" description="窓口が会員本人であることを確かめる設計で、認証方式と失敗時の応答は未定です。" simpleDescription="窓口が会員本人かどうかを確かめます。" intent=allow {
           fact authMethod state=undecided
         }
-        step deny member -> roster perspective=security action="直接接続を止める" description="会員から名簿への直接接続を止める設計で、遮断方式と確認方法は未定です。" simpleDescription="会員が名簿を直接開くことはできません。" intent=block
+        step deny member -> roster perspective=security action="直接接続を止める" description="会員から名簿への直接接続を止める設計で、遮断方式、確認方法、止めたときの応答は未定です。" simpleDescription="会員が名簿を直接開けないようにする設計です。" intent=block
       }
     }
   }

@@ -20,7 +20,7 @@ diagram "架空の催し予約" {
         step store desk -> records perspective=network action="記録へ届ける" description="受付からデータ区画の記録へ接続する設計で、ポートと接続できない場合の応答は未定です。" simpleDescription="受付から予約の記録へつなぎます。" intent=allow {
           fact port state=undecided
         }
-        step deny visitor -> records perspective=security action="直接接続を止める" description="利用者から記録への直接接続を止める設計で、遮断方式と確認方法は未定です。" simpleDescription="利用者が予約の記録を直接開くことはできません。" intent=block
+        step deny visitor -> records perspective=security action="直接接続を止める" description="利用者から記録への直接接続を止める設計で、遮断方式、確認方法、止めたときの応答は未定です。" simpleDescription="利用者が予約の記録を直接開けないようにする設計です。" intent=block
       }
     }
   }

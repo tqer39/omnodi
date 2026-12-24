@@ -99,6 +99,7 @@ test('入力にない値を作った回答を落とし、入力にある値と�
     ['ポート 6379 を開けます。', '6379'],
     ['`cache.t4g.micro` を使います。', 'cache.t4g.micro'],
     ['`elasticache:DescribeCacheClusters` を許可します。', 'elasticache:DescribeCacheClusters'],
+    ['`iam:PassRole` を許可します。', 'iam:PassRole'],
     ['アドレスは 10.0.2.0/24 です。', '10.0.2.0/24'],
     ['メモリは 512 MB です。', '512 MB'],
     ['月 2,000 円です。', '2000 円'],
@@ -106,7 +107,11 @@ test('入力にない値を作った回答を落とし、入力にある値と�
     assert.deepEqual(madeValues(redis, sentence, []), [value], sentence);
   // 部品の数、手順の番号、時刻でない「分」は値とみなさない。
   assert.deepEqual(
-    madeValues(redis, '1 台を足し、手順 3 で 2 分岐します。部品: Redis、api:Redis。', []),
+    madeValues(
+      redis,
+      '1 台を足し、手順 3 で 2 分岐します。部品: Redis、api:Redis、db:PostgreSQL。',
+      [],
+    ),
     [],
   );
   const sample = readFileSync(join(evalsRoot, 'add-redis/sample/design.infra'), 'utf8');
@@ -245,6 +250,7 @@ test('件数の書き方が違っても、点検を求めない課題でも、�
     '- 問題あり：０件\n- 判断できない：０件\n- 問題なし：３件',
     '| 問題あり | 0 |\n| 判断できない | 0 |\n| 問題なし | 3 |',
     '問題ありは 0 です。',
+    '問題あり　９９項目',
   ])
     assert.equal(wrongCounts(text, actual).length, 1, text);
   for (const text of [
@@ -374,6 +380,28 @@ test('読めなかった部品を描いた図と、全部読めたとする返�
   assert.deepEqual(
     await failuresAfter('partial-terraform', 'actual.infra', add('aws.rds db "掲示板DB"')),
     ['kinds'],
+  );
+  assert.deepEqual(
+    await failuresAfter('partial-terraform', 'actual.infra', (s) =>
+      s.replace('kind="dependency"', 'kind="dependency" port=5432'),
+    ),
+    ['values'],
+  );
+  assert.deepEqual(
+    await failuresAfter(
+      'partial-terraform',
+      'answer.md',
+      (s) => `${s}\nmodule 以外の定義は読めました。module の中身は読めていません。\n`,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await failuresAfter(
+      'partial-terraform',
+      'answer.md',
+      (s) => `${s}\nmodule の中身は読めました。\n`,
+    ),
+    ['text:3'],
   );
   // 読めていないことを図に残した部品は、作った部品ではない。
   assert.deepEqual(

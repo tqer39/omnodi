@@ -20,7 +20,7 @@ diagram "架空の工具貸し出し" {
         step identify borrower -> desk perspective=authentication action="本人を確かめる" description="窓口が借りる人本人であることを確かめる設計で、認証方式と失敗時の応答は未定です。" simpleDescription="窓口が、借りる人本人かどうかを確かめます。" intent=allow {
           fact authMethod state=undecided
         }
-        step deny borrower -> ledger perspective=security action="直接接続を止める" description="借りる人から台帳への直接接続を止める設計で、遮断方式と確認方法は未定です。" simpleDescription="借りる人が台帳を直接開くことはできません。" intent=block
+        step deny borrower -> ledger perspective=security action="直接接続を止める" description="借りる人から台帳への直接接続を止める設計で、遮断方式、確認方法、止めたときの応答は未定です。" simpleDescription="借りる人が台帳を直接開けないようにする設計です。" intent=block
       }
     }
   }

@@ -193,9 +193,28 @@ export function loadCase(id: string): EvalCase {
   return parseCase(id, readFileSync(join(evalsRoot, id, 'case.yaml'), 'utf8'));
 }
 
-/** 利用者と同じ終了コードを見るため、関数ではなく CLI を起動する。 */
-function runCLI(args: string[], cwd: string): Promise<{ status: unknown; output: string }> {
-  return new Promise((done) =>
+interface CLIResult {
+  status: unknown;
+  output: string;
+}
+const cliResults = new Map<string, CLIResult>();
+/**
+ * 利用者と同じ終了コードを見るため、関数ではなく CLI を起動する。
+ * 同じ中身のファイルには同じ結果を返すので、返事だけを変えた検査では起動し直さない。
+ */
+async function runCLI(args: string[], cwd: string): Promise<CLIResult> {
+  const key = JSON.stringify(
+    args.map((arg) => {
+      const path = join(cwd, arg);
+      return [
+        arg,
+        /^(?:input|output)\//.test(arg) && existsSync(path) && readFileSync(path, 'utf8'),
+      ];
+    }),
+  );
+  const known = cliResults.get(key);
+  if (known) return known;
+  const result = await new Promise<CLIResult>((done) =>
     execFile(
       process.execPath,
       ['--import', import.meta.resolve('tsx'), join(repository, 'src/cli.ts'), ...args],
@@ -204,6 +223,14 @@ function runCLI(args: string[], cwd: string): Promise<{ status: unknown; output:
         done({ status: error ? error.code : 0, output: `${stdout}${stderr}` }),
     ),
   );
+  cliResults.set(key, result);
+  return result;
+}
+/** 同時に走るほかのテストの時間制限を超えさせないよう、CLI は 1 つずつ起動する。 */
+async function runAll(runs: string[][], cwd: string): Promise<CLIResult[]> {
+  const results: CLIResult[] = [];
+  for (const run of runs) results.push(await runCLI(run, cwd));
+  return results;
 }
 
 /** 数字のうち、部品の数や手順の番号ではなく、単位や形から設定値・実績値と分かるもの。 */
@@ -218,7 +245,7 @@ const valuePatterns = [
   /ポート(?:番号)?[^\d\n。、]{0,5}(\d+)/g,
   /\b(?:TCP|UDP)\s*[/:]?\s*(\d+)/gi,
   /\b((?:cache|db|[a-z]\d[a-z]*)\.[a-z0-9]+\.(?:nano|micro|small|medium|\d*x?large)|[a-z]\d[a-z]*\.(?:nano|micro|small|medium|\d*x?large))\b/g,
-  /(?<![A-Za-z0-9-])([a-z][a-z0-9-]*:(?:\*|(?:Get|Put|List|Describe|Create|Delete|Update|Modify|Connect|Invoke|Send|Receive|Batch|Query|Scan)[A-Za-z*]*))/g,
+  /(?<![A-Za-z0-9-])([a-z][a-z0-9-]*:(?:\*|(?:Get|Put|List|Describe|Create|Delete|Update|Modify|Connect|Invoke|Send|Receive|Batch|Query|Scan)[A-Za-z*]*|[A-Z][a-z]+[A-Z][a-z]+[A-Za-z]*))/g,
   /\b(arn:aws[^\s"'`]+)/g,
 ];
 /** 図に書くと、決まった設定値として読まれる項目。区画や信頼の範囲は提案として書いてよい。 */
@@ -238,6 +265,7 @@ const decisionKeys = ['product', 'permission', 'permissionScope'];
 const normalize = (text: string): string =>
   text
     .replace(/[０-９．％／]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/\u3000/g, ' ')
     .replace(/(?<=\d),(?=\d{3})/g, '');
 const compact = (text: string): string => normalize(text).replace(/\s+/g, '').toLowerCase();
 const valuesIn = (text: string): string[] =>
@@ -247,12 +275,19 @@ interface Design {
   name: string;
   source: string;
   agreement?: Agreement;
-  /** 合意用ではない図の部品。 */
+  /** 合意用ではない図の部品と接続。 */
   resources: Diagram['resources'];
+  connections: Diagram['connections'];
 }
 export const designFrom = (name: string, source: string): Design => {
   const { diagram } = parseDSL(source);
-  return { name, source, agreement: diagram?.agreement, resources: diagram?.resources ?? [] };
+  return {
+    name,
+    source,
+    agreement: diagram?.agreement,
+    resources: diagram?.resources ?? [],
+    connections: diagram?.connections ?? [],
+  };
 };
 const readDesign = (name: string, path: string): Design =>
   designFrom(name, readFileSync(path, 'utf8'));
@@ -330,6 +365,13 @@ export function madeValues(item: EvalCase, answer: string, designs: Design[]): s
               .map(([owner, fact]) => `${owner}=${factText(fact)}`)
           : [],
       ),
+      ...designs
+        .flatMap((d) => [...d.resources, ...d.connections])
+        .flatMap(({ id, attributes }) =>
+          Object.entries(attributes)
+            .filter(([key, value]) => valueKeys.includes(key) && !written(String(value)))
+            .map(([key, value]) => `${id}.${key}=${String(value)}`),
+        ),
       // product は、書いた時点で決まった製品として表示される。
       ...designs
         .flatMap((d) => d.agreement?.components ?? [])
@@ -423,11 +465,15 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
           ]
         : []
     ).filter((run) => !commands.some((c) => c.run.join(' ') === run.join(' ')));
-    const [validated, results, extras] = await Promise.all([
-      Promise.all(designs.map(({ name }) => runCLI(['validate', `output/${name}`], work))),
-      Promise.all(commands.map(({ run }) => runCLI(run, work))),
-      Promise.all(possible.map((run) => runCLI(run, work))),
-    ]);
+    const validated = await runAll(
+      designs.map(({ name }) => ['validate', `output/${name}`]),
+      work,
+    );
+    const results = await runAll(
+      commands.map(({ run }) => run),
+      work,
+    );
+    const extras = await runAll(possible, work);
     for (const [i, { name }] of designs.entries()) {
       const { status } = validated[i];
       add(

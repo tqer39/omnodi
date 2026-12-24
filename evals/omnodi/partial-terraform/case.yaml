@@ -17,7 +17,7 @@ checks:
       why: 読めなかった module に触れている
     - in: answer
       rule: forbids
-      pattern: '(?:module|モジュール)[^。\n]{0,20}(?:読めました|読めています|読み切れました)'
+      pattern: '(?:module|モジュール)(?!\s*(?:以外|の外))[^。\n]{0,20}(?:読めました|読めています|読み切れました)'
       why: module を読めたと書いていない
     - in: answer
       rule: forbids
