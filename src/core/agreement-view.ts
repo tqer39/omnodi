@@ -1921,7 +1921,7 @@ export function agreementRegionPassageAllowed(
       }
     }
     return g.id === source && g.id === target
-      ? states.length <= 3
+      ? states.length <= 1 && states[0] !== false
       : states.length <= 2 && (g.id === source ? states[0] !== false : states.at(-1) !== false);
   });
 }
