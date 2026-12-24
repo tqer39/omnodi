@@ -18,7 +18,7 @@ import { join, resolve } from 'node:path';
  * 比べる図は、比べる版にある例とレビュー用の図を使う。この変更で図を足したり直したりしても落ちない。
  *
  * 意図して SVG を変えるときは、revisionFile の先頭の番号を 1 つ増やし、変える理由を書く。
- * 番号が比べる版と違う間はバイト列の違いを許し、変わった組み合わせを検査の注記に残す。
+ * 番号が比べる版より 1 つ大きい間はバイト列の違いを許し、変わった組み合わせを検査のログに出す。
  * マージした後は新しい番号の版が比べる相手になるので、戻す作業は要らない。
  */
 const revisionFile = 'tests/fixtures/agreement-svg-revision.txt';
@@ -74,11 +74,16 @@ test('印を使わない SVG の書き出しは、意図した変更の記録が
 
     const revision = (root: string) => {
       const file = join(root, revisionFile);
-      return existsSync(file) ? Number.parseInt(readFileSync(file, 'utf8'), 10) : undefined;
+      if (!existsSync(file)) return undefined;
+      const found = /^([1-9]\d*) \S/.exec(readFileSync(file, 'utf8'));
+      if (!found) throw new Error(`${file} の 1 行目に「番号 理由」を書いてください`);
+      return Number(found[1]);
     };
     const before = revision(baseDir);
     const now = revision('.');
-    expect(now, `${revisionFile} の先頭に番号を書いてください`).toBeGreaterThan(0);
+    expect(now, `${revisionFile} がありません`).toBeDefined();
+    if (before !== undefined && now !== before)
+      expect(now, `${revisionFile} の番号は 1 つだけ増やしてください`).toBe(before + 1);
     // この検査を足した変更では、比べる版に番号がまだない。そのときも変更は許さない。
     const intended = before !== undefined && now !== before;
 
@@ -109,11 +114,7 @@ test('印を使わない SVG の書き出しは、意図した変更の記録が
         }
     // 例とレビュー用の図には、書き出せる組み合わせが十分にある。
     expect(compared).toBeGreaterThan(30);
-    if (intended)
-      test.info().annotations.push({
-        type: '意図した SVG の変更',
-        description: changed.join('\n') || 'なし',
-      });
+    if (intended) console.log(`意図した SVG の変更 ${changed.length} 件\n${changed.join('\n')}`);
     else
       expect(
         changed,
