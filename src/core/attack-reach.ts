@@ -21,6 +21,8 @@ export interface AttackLine {
   target: string;
   /** 「1 台で届く」の根拠にできる線。処理の流れと認証だけにある線は、届くとみなす側でだけ使う。 */
   sure: boolean;
+  /** 認証の観点だけにある線。本人確認の相手なので、機密データの受け渡しとはみなさない。 */
+  authOnly: boolean;
   /** 許可が仮の手順を含む線。ほかの手順があっても、許可済みに見せない。 */
   tentative: boolean;
 }
@@ -61,6 +63,8 @@ interface Mode {
   assume: boolean;
   /** 種類の分からない部品の扱い。either は、素通りと乗っ取りの低いほうを取る。 */
   unknown: 'stop' | 'take' | 'either';
+  /** 処理の部品が、受けた機密データをその先へ渡すとみなす。 */
+  handed?: true;
 }
 /** 図に書かれた線と種類だけで言えること。 */
 const proven: Mode = { assume: false, unknown: 'stop' };
@@ -68,6 +72,8 @@ const proven: Mode = { assume: false, unknown: 'stop' };
 const assumed: Mode = { assume: true, unknown: 'take' };
 /** 種類の分からない部品がどちらでも、これより少ない台数にはならない下限。 */
 const lowest: Mode = { assume: true, unknown: 'either' };
+/** 下限に、処理の部品をまたぐデータの受け渡しを足したもの。問題なしにする前に確かめる。 */
+const handed: Mode = { ...lowest, handed: true };
 
 const isFree = (part: AttackPart, mode: Mode) =>
   part.entry ||
@@ -136,17 +142,54 @@ function spread(graph: AttackGraph, index: Index, mode: Mode): Map<string, Visit
   }
   return visits;
 }
-/** 機密データの部品から、描いた線でデータが渡る先。素通りする部品の先まで見る。 */
+/**
+ * 機密データの部品から、描いた線でデータが渡る先と、その渡し元。素通りする部品の先まで見る。
+ * handed では処理の部品の先もたどる。処理の部品から機密データへ向かう線は、読み書きの向きが
+ * 図から分からないため、その部品が中継の部品へ置くデータにも、機密データが入るとみなす。
+ * 機密データへの線がある中継の部品も、同じ理由で機密データを持つとみなす。
+ */
 function receivers(index: Index, target: string, mode: Mode): Map<string, string> {
   const from = new Map<string, string>();
   const queue = [target];
-  for (let at = 0; at < queue.length; at++)
-    for (const line of usable(index.out.get(queue[at]), mode)) {
-      if (line.target === target || from.has(line.target)) continue;
-      from.set(line.target, queue[at]);
-      const part = index.parts.get(line.target)!;
-      if (!part.entry && isFree(part, mode)) queue.push(line.target);
+  const follow = (at: number) => {
+    for (; at < queue.length; at++)
+      for (const line of usable(index.out.get(queue[at]), mode)) {
+        const id = line.target;
+        if (id === target || (from.has(id) && !readers.delete(id))) continue;
+        if (!from.has(id)) from.set(id, queue[at]);
+        const part = index.parts.get(id)!;
+        if (!part.entry && (mode.handed || isFree(part, mode))) queue.push(id);
+      }
+  };
+  // 機密データへ読みに行くだけで、データを受ける線がまだない部品。
+  const readers = new Set<string>();
+  follow(0);
+  if (!mode.handed) return from;
+  const next = queue.length;
+  const doors = gateways(index, target, mode);
+  // 中継の部品から機密データへの線も、書いた向きだけでは、データを受けていないとは言えない。
+  for (const door of doors)
+    if (door !== target && !from.has(door) && index.parts.get(door)!.kind !== 'pass') {
+      from.set(door, target);
+      queue.push(door);
     }
+  for (const door of doors)
+    for (const read of usable(index.into.get(door), mode)) {
+      const reader = index.parts.get(read.source)!;
+      if (read.authOnly || !isTakeable(reader, mode) || reader.id === target) continue;
+      for (const put of usable(index.out.get(reader.id), mode)) {
+        const kind = index.parts.get(put.target)!;
+        if (put.authOnly || kind.entry || !['relay', 'unknown'].includes(kind.kind)) continue;
+        if (put.target === target || from.has(put.target)) continue;
+        if (!from.has(reader.id)) {
+          from.set(reader.id, target);
+          readers.add(reader.id);
+        }
+        from.set(put.target, reader.id);
+        queue.push(put.target);
+      }
+    }
+  follow(next);
   return from;
 }
 /** 描いた線と素通りする部品だけで機密データに着く部品。機密データ自身も含む。 */
@@ -184,9 +227,12 @@ function routeTo(
   for (const id of received.keys()) {
     const visit = visits.get(id);
     const part = index.parts.get(id)!;
-    if (!visit || !(part.entry || isTakeable(part, mode))) continue;
-    const count = visit.count + (part.entry ? 0 : 1);
-    if (!holder || count < holder.count) holder = { id, taken: !part.entry, count };
+    if (!visit) continue;
+    // 素通りや中継の部品は、着いただけでデータを読めるかが分からないので、根拠にはせず、届くとみなす。
+    const free = part.entry || (mode.assume && isFree(part, mode));
+    if (!free && !isTakeable(part, mode)) continue;
+    const count = visit.count + (free ? 0 : 1);
+    if (!holder || count < holder.count) holder = { id, taken: !free, count };
   }
   if (holder && (!direct || holder.count < direct.count)) {
     const route = back(holder.id, holder.taken);
@@ -213,6 +259,8 @@ export function attackReaches(graph: AttackGraph, whole?: AttackGraph): AttackRe
   const visits = new Map(
     [proven, assumed, lowest].map((mode) => [mode, spread(graph, index, mode)]),
   );
+  // 受け渡しの有無は、部品に着くまでの台数を変えない。
+  visits.set(handed, visits.get(lowest)!);
   const find = (target: string, mode: Mode) => routeTo(index, visits.get(mode)!, target, mode);
   const entries = graph.parts.filter((p) => p.entry).map((p) => p.id);
   const started = entries.some((id) => index.out.has(id));
@@ -237,6 +285,11 @@ export function attackReaches(graph: AttackGraph, whole?: AttackGraph): AttackRe
   const missingFor = (target: string, routes: AttackStep[][]): [string, string][] => {
     const goals = gateways(index, target, assumed);
     const holders = receivers(index, target, assumed);
+    // 機密データが渡った素通りや中継の部品も、止める相手に数える。
+    for (const id of holders.keys()) {
+      const part = index.parts.get(id)!;
+      if (!part.entry && isFree(part, assumed)) goals.add(id);
+    }
     const missing = new Map<string, [string, string]>();
     const add = (source: string, to: string) => {
       if (source !== to && !isBlocked(graph, source, to))
@@ -283,8 +336,9 @@ export function attackReaches(graph: AttackGraph, whole?: AttackGraph): AttackRe
         };
       const shown = find(target, assumed);
       const least = find(target, lowest);
+      const passedOn = find(target, handed);
       // 表示する経路があればその理由だけを出し、なければ下限の経路の理由を出す。
-      const close = [shown, least].find((f) => !!f && f.count <= 1);
+      const close = [shown, least, passedOn].find((f) => !!f && f.count <= 1);
       const routes = close ? [close.route] : [];
       const missing = missingFor(target, routes);
       const reasons: string[] = [];
@@ -317,6 +371,26 @@ export function attackReaches(graph: AttackGraph, whole?: AttackGraph): AttackRe
       if (named('unknown'))
         reasons.push(`${named('unknown')} は種類が書かれていないため、処理を動かす部品とみなした`);
       if (named('relay')) reasons.push(`${named('relay')} を通り抜けられるかは図から分からない`);
+      if (close) {
+        const { route } = close;
+        const back = route.findIndex((s) => s.via === 'reverse');
+        const meeting = back > 0 ? route[back - 1] : undefined;
+        if (meeting && !meeting.taken) {
+          const part = index.parts.get(meeting.id)!;
+          if (!part.entry && part.kind === 'pass')
+            reasons.push(`${part.label} に渡った機密データを受け取れるかは図から分からない`);
+        }
+        const handing = route
+          .filter(
+            (s) =>
+              s.via === 'reverse' &&
+              s.id !== target &&
+              ['compute', 'unknown'].includes(index.parts.get(s.id)!.kind),
+          )
+          .map((s) => label(s.id));
+        if (handing.length)
+          reasons.push(`${nameList(handing)} が機密データをその先へ渡すかは図から分からない`);
+      }
       const unsure = [
         ...new Set(
           routes
@@ -332,7 +406,7 @@ export function attackReaches(graph: AttackGraph, whole?: AttackGraph): AttackRe
           `${nameList(graph.maybeEntries.map(label))} は、どこからも受けない送り手で、外からの入口かもしれない`,
         );
       if (!reasons.length && whole) {
-        const joined = routeTo(wholeIndex!, wholeVisits!, target, lowest);
+        const joined = routeTo(wholeIndex!, wholeVisits!, target, handed);
         if (joined && joined.count <= 1)
           reasons.push('ほかの章の線をつなぐと、2 台以上とは言えない');
       }
@@ -432,6 +506,7 @@ function agreementGraph(components: AgreementComponent[], steps: AgreementStep[]
         source: step.source,
         target: step.target,
         sure: enforced || !!known?.sure,
+        authOnly: step.perspective === 'authentication' && (known?.authOnly ?? true),
         tentative: tentative || !!known?.tentative,
       });
     } else if (enforced && blocks.get(key) !== true) blocks.set(key, weakBlock(step) ?? true);
@@ -577,6 +652,7 @@ export function boardAttackReaches(board: AWSBoard): AttackReach[] {
       target,
       sure: true,
       tentative: false,
+      authOnly: false,
     })),
     // SG の印だけでは、何を許しているかが分からないため、止まる所はない。
     blocks: new Map(),

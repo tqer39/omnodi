@@ -269,110 +269,338 @@ test('判定は章ごとで、ほかの章の線をつなぐと届く図は問�
   assert.equal(attackOf(other('booking -> store')).length, 2);
 });
 
+/** 種類・線・止める所だけを書いた図の、機密データごとの判定。 */
+const graphOf = (
+  kinds: Record<string, AttackKind | 'entry'>,
+  lines: [string, string][],
+  blocks: [string, string][],
+  targets = ['db'],
+): AttackGraph => ({
+  parts: Object.entries(kinds).map(([id, kind]) => ({
+    id,
+    label: id,
+    kind: kind === 'entry' ? 'unknown' : kind,
+    entry: kind === 'entry',
+    target: targets.includes(id),
+  })),
+  lines: lines.map(([source, target]) => ({
+    source,
+    target,
+    sure: true,
+    tentative: false,
+    authOnly: false,
+  })),
+  blocks: new Map(blocks.map(([source, target]) => [`${source}\n${target}`, true])),
+  maybeEntries: [],
+});
+
+test('機密データが渡った S3・SQS・ElastiCache などに外から届く図は、線をどちら向きに書いても問題なしにしない', () => {
+  const figures: [Record<string, AttackKind | 'entry'>, [string, string][], [string, string][]][] =
+    [
+      [
+        { user: 'entry', s3: 'relay', db: 'relay' },
+        [
+          ['user', 's3'],
+          ['db', 's3'],
+        ],
+        [['user', 'db']],
+      ],
+      [
+        { user: 'entry', cdn: 'pass', s3: 'relay', db: 'relay' },
+        [
+          ['user', 'cdn'],
+          ['cdn', 's3'],
+          ['db', 's3'],
+        ],
+        [['user', 'db']],
+      ],
+      ...(['sqs', 'cache'] as const).map(
+        (store): [Record<string, AttackKind | 'entry'>, [string, string][], [string, string][]] => [
+          { user: 'entry', worker: 'compute', [store]: 'relay', db: 'relay' },
+          [
+            ['user', 'worker'],
+            ['worker', store],
+            ['db', store],
+          ],
+          [
+            ['user', 'db'],
+            ['worker', 'db'],
+          ],
+        ],
+      ),
+    ];
+  for (const [kinds, lines, blocks] of figures) {
+    const [reach] = attackReaches(graphOf(kinds, lines, blocks));
+    assert.equal(reach.status, 'unknown', JSON.stringify(lines));
+    assert.equal(reach.count, 'worker' in kinds ? 1 : 0);
+    assert.match(reach.reasons.join(), /^(s3|sqs|cache) を通り抜けられるかは図から分からない$/);
+    // 利用者からの最初の線は残し、ほかの線の向きを入れ替える。
+    for (let mask = 0; mask < 1 << (lines.length - 1); mask++) {
+      const turned = lines.map(([a, b], n): [string, string] =>
+        n && mask & (1 << (n - 1)) ? [b, a] : [a, b],
+      );
+      const [other] = attackReaches(graphOf(kinds, turned, blocks));
+      assert.notEqual(other.status, 'pass', JSON.stringify(turned));
+    }
+  }
+});
+
+test('機密データを受けた S3 への近道も、止めると書いていなければ示す', () => {
+  const kinds = { user: 'entry', web: 'compute', s3: 'relay', db: 'relay' } as const;
+  const lines: [string, string][] = [
+    ['user', 'web'],
+    ['db', 's3'],
+  ];
+  const blocks: [string, string][] = [
+    ['user', 'db'],
+    ['web', 'db'],
+  ];
+  const [open] = attackReaches(graphOf(kinds, lines, blocks));
+  assert.equal(open.status, 'unknown');
+  assert.deepEqual(open.missing, [['web', 's3']]);
+  const [closed] = attackReaches(graphOf(kinds, lines, [...blocks, ['web', 's3']]));
+  assert.equal(closed.status, 'pass');
+});
+
+test('素通りする部品で利用者と機密データが出会う図は、問題なしにしない', () => {
+  const [reach] = attackReaches(
+    graphOf(
+      { user: 'entry', cdn: 'pass', files: 'relay' },
+      [
+        ['user', 'cdn'],
+        ['files', 'cdn'],
+      ],
+      [['user', 'files']],
+      ['files'],
+    ),
+  );
+  assert.equal(reach.status, 'unknown');
+  assert.match(reach.reasons.join(), /cdn に渡った機密データを受け取れるかは図から分からない/);
+});
+
+test('処理の部品をまたぐ受け渡しは、問題なしにしない', () => {
+  const kinds = {
+    user: 'entry',
+    job: 'compute',
+    next: 'compute',
+    s3: 'relay',
+    db: 'relay',
+  } as const;
+  for (const read of [
+    ['user', 's3'],
+    ['s3', 'user'],
+  ] as [string, string][])
+    for (const lines of [
+      [
+        ['db', 'job'],
+        ['job', 's3'],
+      ],
+      // 処理の部品から読みに行く向きで書いても、同じにする。
+      [
+        ['job', 'db'],
+        ['job', 's3'],
+      ],
+      [
+        ['db', 'job'],
+        ['job', 'next'],
+        ['next', 's3'],
+      ],
+    ] as [string, string][][]) {
+      const [reach] = attackReaches(graphOf(kinds, [read, ...lines], [['user', 'db']]));
+      assert.equal(reach.status, 'unknown', JSON.stringify([read, lines]));
+      if (read[0] === 'user')
+        assert.match(
+          reach.reasons.join(),
+          /job.* が機密データをその先へ渡すかは図から分からない/,
+          JSON.stringify(lines),
+        );
+    }
+  // 本人確認の線は、機密データの受け渡しとみなさない。
+  const login = graphOf(
+    { user: 'entry', web: 'compute', app: 'compute', cognito: 'relay', db: 'relay' },
+    [
+      ['user', 'web'],
+      ['web', 'app'],
+      ['app', 'db'],
+      ['user', 'cognito'],
+      ['app', 'cognito'],
+    ],
+    [
+      ['user', 'db'],
+      ['web', 'db'],
+    ],
+  );
+  assert.equal(attackReaches(login)[0].status, 'unknown');
+  for (const line of login.lines) if (line.target === 'cognito') line.authOnly = true;
+  assert.equal(attackReaches(login)[0].status, 'pass');
+});
+
 test('2 台以上かどうかは、小さな図をたくさん作った総当たりと一致する', () => {
+  // 続けて引いた値どうしが偏らない乱数を、決まった種から作る。
   let seed = 20261225;
   const random = (n: number) => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return Math.floor((seed / 2147483648) * n);
+    seed = (seed + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(seed ^ (seed >>> 15), seed | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296) * n);
   };
   const seen = { pass: 0, fail: 0, unknown: 0 };
-  for (let k = 0; k < 6000; k++) {
+  const passes = { computeTarget: 0, manyEntries: 0, manyTargets: 0 };
+  let handedOnly = 0;
+  for (let k = 0; k < 20000; k++) {
     const size = 3 + random(4);
+    const entryCount = size > 3 ? 1 + random(2) : 1;
+    const targetCount = size > 3 ? 1 + random(2) : 1;
     const kinds: AttackKind[] = ['compute', 'compute', 'compute', 'pass', 'relay', 'unknown'];
     const parts = Array.from({ length: size }, (_, i) => ({
       id: `p${i}`,
       label: `部品${i}`,
-      kind: i === size - 1 ? ('relay' as const) : kinds[random(kinds.length)],
-      entry: i === 0,
-      target: i === size - 1,
+      kind: kinds[random(kinds.length)],
+      entry: i < entryCount,
+      target: i >= size - targetCount,
     }));
     const graph: AttackGraph = { parts, lines: [], blocks: new Map(), maybeEntries: [] };
+    const drawn = 1 + random(2);
     for (const a of parts)
       for (const b of parts) {
         if (a === b) continue;
         const pick = random(10);
-        if (pick < 2)
+        if (pick < drawn) {
+          const sure = random(5) > 0;
           graph.lines.push({
             source: a.id,
             target: b.id,
-            sure: random(5) > 0,
+            sure,
             tentative: false,
+            authOnly: !sure && random(2) === 0,
           });
-        else if (pick < 8) graph.blocks.set(`${a.id}\n${b.id}`, true);
+        } else if (pick < 9) graph.blocks.set(`${a.id}\n${b.id}`, true);
       }
-    const target = parts.at(-1)!;
-    // 乗っ取る部品を 1 つ以下に決め、届く範囲が増えなくなるまで広げる独立の判定。
-    const reached = (passing: Set<string>, sureOnly: boolean, taken?: string): boolean => {
-      const lines = graph.lines.filter((l) => l.sure || !sureOnly);
-      const flows = (from: Set<string>, through: (id: string) => boolean): Set<string> => {
-        for (let grown = true; grown;) {
-          grown = false;
-          for (const l of lines)
-            if (from.has(l.source) && through(l.source) && !from.has(l.target)) {
-              from.add(l.target);
-              grown = true;
-            }
+    const entries = parts.filter((p) => p.entry).map((p) => p.id);
+    const isEntry = (id: string) => entries.includes(id);
+    const compute = parts.filter((p) => !p.entry && p.kind === 'compute').map((p) => p.id);
+    const unknown = parts.filter((p) => !p.entry && p.kind === 'unknown').map((p) => p.id);
+    const reaches = attackReaches(graph);
+    assert.equal(reaches.length, targetCount);
+    for (const [at, target] of parts.filter((p) => p.target).entries()) {
+      // 乗っ取る部品を 1 つ以下に決め、届く範囲が増えなくなるまで広げる独立の判定。
+      const reached = (
+        passing: Set<string>,
+        sureOnly: boolean,
+        handing: boolean,
+        taken?: string,
+      ): boolean => {
+        const lines = graph.lines.filter((l) => l.sure || !sureOnly);
+        const flows = (from: Set<string>, through: (id: string) => boolean): Set<string> => {
+          for (let grown = true; grown;) {
+            grown = false;
+            for (const l of lines)
+              if (from.has(l.source) && through(l.source) && !from.has(l.target)) {
+                from.add(l.target);
+                grown = true;
+              }
+          }
+          return from;
+        };
+        const outside = flows(new Set(entries), (id) => isEntry(id) || passing.has(id));
+        const held = new Set(entries);
+        if (taken && outside.has(taken)) {
+          held.add(taken);
+          const start = new Set(outside).add(taken);
+          if (!sureOnly)
+            for (const p of parts)
+              if (p.id !== taken && !graph.blocks.has(`${taken}\n${p.id}`)) start.add(p.id);
+          for (const id of flows(start, (id) => held.has(id) || passing.has(id))) outside.add(id);
         }
-        return from;
+        // 素通りや中継の部品に外から着けば、そこへ渡ったデータも読めるとみなす。
+        if (!sureOnly) for (const id of outside) if (passing.has(id)) held.add(id);
+        const start = new Set([target.id]);
+        if (handing) {
+          const doors = new Set([target.id]);
+          for (let grown = true; grown;) {
+            grown = false;
+            for (const l of lines)
+              if (doors.has(l.target) && passing.has(l.source) && !doors.has(l.source)) {
+                doors.add(l.source);
+                grown = true;
+              }
+          }
+          for (const id of doors)
+            if (parts.find((p) => p.id === id)!.kind !== 'pass') start.add(id);
+          const talks = lines.filter((l) => !l.authOnly);
+          for (const read of talks)
+            if (
+              doors.has(read.target) &&
+              (compute.includes(read.source) || unknown.includes(read.source))
+            )
+              for (const put of talks)
+                if (
+                  put.source === read.source &&
+                  !isEntry(put.target) &&
+                  ['relay', 'unknown'].includes(parts.find((p) => p.id === put.target)!.kind)
+                )
+                  start.add(put.target);
+        }
+        const given = flows(start, (id) =>
+          handing ? !isEntry(id) : id === target.id || passing.has(id),
+        );
+        return outside.has(target.id) || [...held].some((id) => given.has(id));
       };
-      const outside = flows(new Set(['p0']), (id) => id === 'p0' || passing.has(id));
-      const held = new Set(['p0']);
-      if (taken && outside.has(taken)) {
-        held.add(taken);
-        const start = new Set(outside).add(taken);
-        if (!sureOnly)
-          for (const p of parts)
-            if (p.id !== taken && !graph.blocks.has(`${taken}\n${p.id}`)) start.add(p.id);
-        for (const id of flows(start, (id) => held.has(id) || passing.has(id))) outside.add(id);
-      }
-      const given = flows(new Set([target.id]), (id) => id === target.id || passing.has(id));
-      return outside.has(target.id) || [...held].some((id) => given.has(id));
-    };
-    const reachable = (unknownPasses: string[], sureOnly: boolean): boolean => {
-      const passing = new Set(
-        parts
-          .filter(
-            (p) =>
-              !p.entry &&
-              !p.target &&
-              (p.kind === 'pass' ||
-                (p.kind === 'relay' && !sureOnly) ||
-                unknownPasses.includes(p.id)),
-          )
-          .map((p) => p.id),
+      const reachable = (unknownPasses: string[], sureOnly: boolean, handing: boolean): boolean => {
+        const passing = new Set(
+          parts
+            .filter(
+              (p) =>
+                !p.entry &&
+                (p.kind === 'pass' ||
+                  (p.kind === 'relay' && !sureOnly) ||
+                  unknownPasses.includes(p.id)),
+            )
+            .map((p) => p.id),
+        );
+        return [
+          undefined,
+          ...compute,
+          ...(sureOnly ? [] : unknown.filter((id) => !unknownPasses.includes(id))),
+        ].some((taken) => reached(passing, sureOnly, handing, taken));
+      };
+      const choices = Array.from({ length: 1 << unknown.length }, (_, mask) =>
+        unknown.filter((_, i) => mask & (1 << i)),
       );
-      return [
-        undefined,
-        ...parts
-          .filter(
-            (p) =>
-              !p.entry &&
-              (p.kind === 'compute' ||
-                (p.kind === 'unknown' && !sureOnly && !unknownPasses.includes(p.id))),
-          )
-          .map((p) => p.id),
-      ].some((taken) => reached(passing, sureOnly, taken));
-    };
-    const unknown = parts.filter((p) => p.kind === 'unknown' && !p.entry).map((p) => p.id);
-    const choices = Array.from({ length: 1 << unknown.length }, (_, mask) =>
-      unknown.filter((_, i) => mask & (1 << i)),
-    );
-    const blocked =
-      graph.blocks.has(`p0\n${target.id}`) ||
-      graph.lines.some((l) => l.source === 'p0' && l.target === target.id);
-    const expected = reachable([], true)
-      ? 'fail'
-      : choices.some((c) => reachable(c, false)) ||
-          !blocked ||
-          !graph.lines.some((l) => l.source === 'p0')
-        ? 'unknown'
-        : 'pass';
-    const [reach] = attackReaches(graph);
-    assert.equal(reach.status, expected, JSON.stringify({ ...graph, blocks: [...graph.blocks] }));
-    assert.ok(!reach.reasons.includes('2 台以上になる根拠が図にない'));
-    seen[expected]++;
+      const blocked = entries.every(
+        (id) =>
+          graph.blocks.has(`${id}\n${target.id}`) ||
+          graph.lines.some((l) => l.source === id && l.target === target.id),
+      );
+      const sure = reachable([], true, false);
+      const plain =
+        choices.some((c) => reachable(c, false, false)) ||
+        !blocked ||
+        !graph.lines.some((l) => isEntry(l.source));
+      const handed = choices.some((c) => reachable(c, false, true));
+      const expected = sure ? 'fail' : plain || handed ? 'unknown' : 'pass';
+      const reach = reaches[at];
+      assert.equal(reach.target, target.id);
+      assert.equal(
+        reach.status,
+        expected,
+        JSON.stringify({ target: target.id, ...graph, blocks: [...graph.blocks] }),
+      );
+      assert.ok(!reach.reasons.includes('2 台以上になる根拠が図にない'));
+      seen[expected]++;
+      if (!sure && !plain && handed) handedOnly++;
+      if (expected === 'pass') {
+        if (target.kind === 'compute') passes.computeTarget++;
+        if (entryCount > 1) passes.manyEntries++;
+        if (targetCount > 1) passes.manyTargets++;
+      }
+    }
   }
-  assert.ok(Math.min(...Object.values(seen)) > 100, JSON.stringify(seen));
+  // 作った図が偏って、どれかの場合を確かめていないことに気付くため。
+  assert.ok(
+    Math.min(...Object.values(seen), ...Object.values(passes), handedOnly) > 50,
+    JSON.stringify({ seen, passes, handedOnly }),
+  );
 });
 
 test('部品と機密データが多い図でも、固まらずに判定する', () => {
@@ -390,6 +618,7 @@ test('部品と機密データが多い図でも、固まらずに判定する',
       target: `p${i + 1}`,
       sure: true,
       tentative: false,
+      authOnly: false,
     })),
     blocks: new Map(),
     maybeEntries: [],
