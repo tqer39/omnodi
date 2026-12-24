@@ -1,0 +1,23 @@
+[
+  { "seed": 333, "big": false, "width": 960, "height": 3180, "escaped": 3 },
+  { "seed": 1, "big": true, "width": 1632, "height": 936, "escaped": 6 },
+  { "seed": 15, "big": true, "width": 1344, "height": 3000, "escaped": 5 },
+  { "seed": 47, "big": true, "width": 1344, "height": 1476, "escaped": 7 },
+  { "seed": 127, "big": true, "width": 1536, "height": 2652, "escaped": 6 },
+  { "seed": 147, "big": true, "width": 1440, "height": 913, "escaped": 5 },
+  { "seed": 167, "big": true, "width": 1536, "height": 1332, "escaped": 2 },
+  { "seed": 191, "big": true, "width": 1344, "height": 1440, "escaped": 6 },
+  { "seed": 395, "big": true, "width": 960, "height": 696, "escaped": 39 },
+  { "seed": 411, "big": true, "width": 1344, "height": 1140, "escaped": 1 },
+  { "seed": 489, "big": true, "width": 1344, "height": 1200, "escaped": 11 },
+  { "seed": 497, "big": true, "width": 1344, "height": 2340, "escaped": 11 },
+  { "seed": 515, "big": true, "width": 1344, "height": 1764, "escaped": 7 },
+  { "seed": 525, "big": true, "width": 1344, "height": 1584, "escaped": 1 },
+  { "seed": 563, "big": true, "width": 960, "height": 673, "escaped": 8 },
+  { "seed": 586, "big": true, "width": 960, "height": 672, "escaped": 5 },
+  { "seed": 643, "big": true, "width": 1344, "height": 841, "escaped": 10 },
+  { "seed": 687, "big": true, "width": 1344, "height": 1092, "escaped": 7 },
+  { "seed": 705, "big": true, "width": 1728, "height": 1296, "escaped": 1 },
+  { "seed": 731, "big": true, "width": 960, "height": 600, "escaped": 37 },
+  { "seed": 737, "big": true, "width": 960, "height": 1141, "escaped": 23 }
+]

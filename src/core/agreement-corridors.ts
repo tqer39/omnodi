@@ -111,6 +111,8 @@ function grid(
   expansion = 0,
   regionGap = regionSeparation,
   variant = 0,
+  // 区画の左右の枠と部品の間に足す通路の数。
+  sideLanes = 0,
 ): AgreementMap {
   const grouped = base.groups.length
     ? base.groups
@@ -121,6 +123,7 @@ function grid(
   });
   const regional = base.groups.length > 0;
   const outerMargin = regionMargin + Math.min(2, expansion) * agreementLanePitch;
+  const inset = agreementLanePitch * (1 + (regional ? sideLanes : 0));
   const preferredGap = 96 + expansion * agreementLanePitch;
   const regionCapacity = 3 * 180 + 2 * preferredGap + 48 <= width - outerMargin * 2 ? 3 : 2;
   // 外へつながる密な区画は二列にし、中央の部品も横から出入りできるようにする。
@@ -186,7 +189,7 @@ function grid(
         unit
     : nodeWidth + Math.min(regional ? preferredGap : 60 + expansion * 24, maxGap);
   const regionWidths = slots.map((count) =>
-    regional ? parameterWidth + (count - 1) * cell + 48 : count * cell,
+    regional ? parameterWidth + (count - 1) * cell + inset * 2 : count * cell,
   );
   const bands: number[][] = [[]];
   let occupied = 0,
@@ -215,7 +218,7 @@ function grid(
     groups: AgreementMap['groups'] = [];
   let top = regional ? outerMargin + agreementLanePitch : 24;
   for (const band of bands) {
-    let left = regional ? outerMargin + agreementLanePitch : 48;
+    let left = regional ? outerMargin + inset : 48;
     let bottom = top;
     for (const index of band) {
       const { g, nodes: members } = entries[index];
@@ -297,7 +300,7 @@ function grid(
         (regional ? (base.steps.some((s) => tentative(s.facts)) ? 120 : 72) : 36);
       groups.push({
         ...g,
-        x: left - (regional ? 24 : 12),
+        x: left - (regional ? inset : 12),
         y: top - (regional ? 24 : 12),
         width: regionWidths[index],
         height: height + (regional ? 24 : 12),
@@ -334,33 +337,53 @@ function grid(
     nodes,
     groups: base.groups.length ? groups : [],
     steps: base.steps,
+    escapes: base.escapes,
     // 「詳細」は列の間を広げるので、区画の右の枠まで図に入れる。
     width: Math.max(
       width,
       ...nodes.map((n) => n.x + n.width + 48),
-      ...(base.parameters && base.groups.length ? groups.map((g) => g.x + g.width + 24) : []),
+      ...((base.parameters || sideLanes) && base.groups.length
+        ? groups.map((g) => g.x + g.width + 24)
+        : []),
     ),
     height: Math.max(312, top - 48),
   };
 }
 
-/** 内容に合う箱を二次元に置き、有限の格子で空いている行・列の通路を使う。 */
-export function corridorAgreement(base: AgreementMap): AgreementMap {
-  const grouped = new Map<string, number[]>();
-  base.steps.forEach((s, i) => {
-    const key = agreementLineKey(s);
-    grouped.set(key, [...(grouped.get(key) ?? []), i]);
-  });
-  const bundleCount = grouped.size;
-  const regionGap = Math.max(
+/** 線ごとに専用の通路を割り当てる、横に長い退避配置。 */
+export function fallbackAgreement(base: AgreementMap): AgreementMap {
+  return assignedAgreement(grid(base, 960, 0, corridorGap(base)));
+}
+
+function corridorGap(base: AgreementMap): number {
+  const grouped = lineBundles(base);
+  return Math.max(
     regionSeparation,
     ...[...grouped.values()].map(
       (indexes) =>
         Math.ceil((agreementReachableBadgeWidth(base.steps, indexes) + 48) / unit) * unit,
     ),
   );
+}
+
+function lineBundles(base: AgreementMap): Map<string, number[]> {
+  const grouped = new Map<string, number[]>();
+  base.steps.forEach((s, i) => {
+    const key = agreementLineKey(s);
+    grouped.set(key, [...(grouped.get(key) ?? []), i]);
+  });
+  return grouped;
+}
+
+/**
+ * 内容に合う箱を二次元に置き、有限の格子で空いている行・列の通路を使う配置。
+ * 予算内に見つからなければ、横へ広がる退避配置にせず undefined を返す。
+ */
+export function routedAgreement(base: AgreementMap): AgreementMap | undefined {
+  const bundleCount = lineBundles(base).size;
+  const regionGap = corridorGap(base);
   // 束が多いと格子の候補検査が増えるため、初めから本数で決まる通路へ割り当てる。
-  if (bundleCount > 32) return assignedAgreement(grid(base, 960, 0, regionGap));
+  if (bundleCount > 32) return;
   const tentativeBundles = new Set(
     base.steps.filter((s) => tentative(s.facts)).map(agreementLineKey),
   ).size;
@@ -368,6 +391,11 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
     bundleCount > 16 ? 4 : 0,
     tentativeBundles > 2 ? Math.ceil(tentativeBundles / 3) : 0,
   );
+  const groupOf = new Map(base.nodes.map((n) => [n.component.id, n.group]));
+  const internal =
+    !base.escapes &&
+    base.groups.length > 0 &&
+    base.steps.some((s) => s.intent !== 'block' && groupOf.get(s.source) === groupOf.get(s.target));
   // 横へ広がる退避配置の前に、列を減らして行を足す配置を試す。それでも通らなければ、
   // 最後に区画内の部品の順を逆にした配置も試す。記述順と列数を保つ配置を優先する。
   // どの配置も同じ間隔の検査で確かめる。
@@ -377,9 +405,20 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
     ...Array.from({ length: Math.max(0, 8 - start) }, (_, i) => [start + 4 + i, 0]),
     ...Array.from({ length: 4 }, (_, i) => [start + i, 2]),
   ].filter(([expansion]) => expansion < 12);
-  const budget = { remaining: 240_000 };
-  for (const [expansion, variant] of attempts) {
-    if (budget.remaining <= 0) break;
+  // 枠の内側へ通路を足す配置は、同じ広がりのまま区画内の線だけが通らなかったときに試す。
+  // 探索の予算は別に持ち、通路を足さない配置の分を先に使い切って退避配置へ落とさない。
+  const order = attempts.flatMap(([expansion, variant]) =>
+    (internal ? [0, 1, 2] : [0]).map((sideLanes) => [expansion, variant, sideLanes]),
+  );
+  const budgets = {
+    plain: { remaining: 240_000, stuckInside: false },
+    laned: { remaining: 80_000, stuckInside: false },
+  };
+  let stuckInside = false;
+  for (const [expansion, variant, sideLanes] of order) {
+    if (sideLanes && !stuckInside) continue;
+    const budget = sideLanes ? budgets.laned : budgets.plain;
+    if (budget.remaining <= 0) continue;
     const crowded = bundleCount > 16;
     const original = grid(
       base,
@@ -387,6 +426,7 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
       expansion,
       regionGap,
       variant,
+      sideLanes,
     );
     const map = {
       ...original,
@@ -394,6 +434,7 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
       height: original.height + Math.max(120, base.steps.length * 4) + expansion * 48,
     };
     const routes = routeGrid(map, budget);
+    stuckInside = !routes && budget.stuckInside;
     if (routes) {
       const height = Math.max(
         312,
@@ -410,12 +451,13 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
       if (!violations.length) return ready;
     }
   }
-  return assignedAgreement(grid(base, 960, 0, regionGap));
+  return;
 }
 
 function routeGrid(
   map: AgreementMap,
-  budget: { remaining: number },
+  // stuckInside は、通らなかった線が同じ区画の中どうしの線だったかを返す。
+  budget: { remaining: number; stuckInside: boolean },
 ): Map<string, AgreementLine> | undefined {
   const nx = Math.floor(map.width / unit) + 1,
     ny = Math.floor(map.height / unit) + 1;
@@ -691,9 +733,17 @@ function routeGrid(
           if (!headings.some((h) => hits(p.end, out, h))) p.out = out;
         }
     }
+    if (activeBoundary && !map.escapes) {
+      // 右の口は48px先で曲がる。枠までにその幅がなければ、左の口と同じ24px先で曲げる。
+      const right = activeBoundary.x + activeBoundary.width - agreementLanePitch;
+      for (const p of list)
+        if (p.end.x === n.x + n.width && p.out.x > right)
+          p.out = { ...p.out, x: p.end.x + agreementLanePitch };
+    }
     return list.filter(
       (p) =>
         inside(p.out) &&
+        within(p.out) &&
         groupAllowed(p.end, p.out) &&
         separated([p.end]) &&
         !leaderBoxes.some((r) => hits(p.end, p.out, r, 1)) &&
@@ -859,6 +909,9 @@ function routeGrid(
     sourceGroup = source.group;
     targetGroup = step.intent === 'block' ? undefined : target.group;
     externalTransit = step.intent !== 'block' && source.group !== target.group;
+    // 同じ区画の部品どうしの線は枠の外へ回さない。外へ出ると、区画をまたぐ通信に見える。
+    const internal = !map.escapes && step.intent !== 'block' && source.group === target.group;
+    if (internal) activeBoundary = map.groups.find((g) => g.id === source.group);
     let from = ports(source).filter(
         (p) =>
           ![...result.values()].some(
@@ -965,6 +1018,7 @@ function routeGrid(
       }
     }
     if (!from.length || !to.length) {
+      budget.stuckInside = internal;
       return;
     }
     const width = widths.get(key)!,
@@ -1087,6 +1141,7 @@ function routeGrid(
                   };
                   if (
                     !groupAllowed(anchor, center) ||
+                    (internal && !within(center)) ||
                     frames.some((r) => overlap(badge, r, 20)) ||
                     [...fixed, ...labels].some(
                       (r) => overlap(badge, r, 16) || hits(anchor, center, r),
@@ -1246,7 +1301,10 @@ function routeGrid(
       routed = true;
       break;
     }
-    if (!routed) return;
+    if (!routed) {
+      budget.stuckInside = internal;
+      return;
+    }
   }
 
   return result;

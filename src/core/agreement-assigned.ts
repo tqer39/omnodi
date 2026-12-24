@@ -117,9 +117,10 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
     };
     const a = exit(source, rail.source),
       z = exit(target, rail.target, true),
-      y = trackStart + i * 48;
-    const group = groups.find((g) => g.id === source.group),
-      other = groups.find((g) => g.id === target.group);
+      group = groups.find((g) => g.id === source.group),
+      other = groups.find((g) => g.id === target.group),
+      // 同じ区画の部品どうしの線は、枠の下の共通通路へ出さず区画の中で折り返す。
+      y = separated && group === other ? bottom + 144 + i * 48 : trackStart + i * 48;
     const factKey = step.perspective === 'network' ? 'zone' : 'trustLevel';
     const boundary =
       step.intent === 'block' &&

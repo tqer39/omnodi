@@ -1,5 +1,6 @@
 import {
-  corridorAgreement,
+  fallbackAgreement,
+  routedAgreement,
   agreementClearance,
   agreementLanePitch,
 } from './agreement-corridors.js';
@@ -514,6 +515,8 @@ export interface AgreementMap {
   corridors?: Map<string, AgreementLine>;
   /** 「詳細」の図。通路の格子でも部品の中の設定値が入る幅と高さを保つ。 */
   parameters?: boolean;
+  /** 同じ区画の線を枠内に収める配置がなく、枠の外へ出ることを許した図。 */
+  escapes?: boolean;
   /** 製品名の折り返しの分を、部品の大きさに含めて配置するか。 */
   subtitles?: boolean;
 }
@@ -827,7 +830,8 @@ export function layoutAgreement(
   // 直接つなぐ配置のままで製品名が入るなら、それを使う。
   if (!plain.corridors) {
     const direct = arrange(true);
-    if (!direct.corridors) return direct;
+    // 製品名を入れると枠の外へ出る線が増えるなら、枠内の配置を保って部品の行だけを広げる。
+    if (!direct.corridors && (plain.escapes || !direct.escapes)) return direct;
   }
   return stretchForSubtitles(plain) ?? arrange(true);
 }
@@ -852,64 +856,27 @@ function arrangeAgreement(
   let layouts = agreementLayouts.get(agreement);
   const cached = layouts?.get(key);
   if (cached) return structuredClone(cached);
-  const map = layoutAgreementColumns(
-    agreement,
-    chapter,
-    perspective,
-    compact,
-    new Set(),
-    parameters,
-    subtitles,
-  );
-  const ids = new Set(map.nodes.map((n) => n.component.id));
-  if (map.steps.some((s) => !ids.has(s.source) || !ids.has(s.target))) return map;
-  // 十二文字程度の短い名前も、狭い列へ押し込まず幅を広げて読む。
-  const narrowName = map.nodes.some(
-    (n) =>
-      agreementTextWidth(n.component.label) <= 12 &&
-      agreementTextLines(n.component.label, (n.width - 16) / n.fontSize).length > 1,
-  );
+  const columns = (detailed: boolean, named: boolean) =>
+    layoutAgreementColumns(agreement, chapter, perspective, compact, new Set(), detailed, named);
+  const base = columns(parameters, subtitles);
+  const ids = new Set(base.nodes.map((n) => n.component.id));
+  if (base.steps.some((s) => !ids.has(s.source) || !ids.has(s.target))) return base;
   // 「詳細」は通常の図と同じ配置の方式を使い、部品の幅と文字の大きさを通常より小さくしない。
-  const corridorFirst =
-    parameters &&
-    !!arrangeAgreement(agreement, chapter, perspective, compact, false, false).corridors;
-  try {
-    if (
-      !corridorFirst &&
-      !narrowName &&
-      !agreementSpacingViolations(map).length &&
-      (!['network', 'security'].includes(perspective) ||
-        map.steps.every((s, i) => {
-          const points = routeAgreement(map, s, i).points;
-          return points.slice(1).every((p, j) => p.x === points[j].x || p.y === points[j].y);
-        }))
-    ) {
-      if (!map.groups.length) {
-        const lines = [
-          ...new Map(
-            map.steps.map((s, i) => [agreementLineKey(s), routeAgreement(map, s, i)]),
-          ).values(),
-        ];
-        const height = Math.max(
-          180,
-          ...map.nodes.map((n) => n.y + n.height + 24),
-          ...lines.flatMap((r) => [
-            r.badge.y + r.badge.height + 24,
-            ...r.points.map((p) => p.y + 24),
-            ...(r.leader?.map((p) => p.y + 24) ?? []),
-          ]),
-        );
-        const trimmed = { ...map, height };
-        const routes = routeCache.get(map);
-        if (routes) routeCache.set(trimmed, routes);
-        return trimmed;
-      }
-      return map;
-    }
-  } catch {
-    // 短い直接経路が収まらなければ、線の本数から通路を割り当てる。
-  }
-  const expanded = corridorAgreement(map);
+  const plain = parameters ? columns(false, false) : undefined;
+  const direct = (escapes?: true) =>
+    plain && !directAgreement({ ...plain, escapes }, perspective)
+      ? undefined
+      : directAgreement({ ...base, escapes }, perspective);
+  const kept = direct();
+  if (kept) return kept;
+  // 同じ区画の線を枠内に収める配置がなければ、枠の外へ出ることを許す。
+  // 横へ広がる退避配置は、線が少し枠の外へ出る図より読みにくいため、最後に使う。
+  const expanded =
+    routedAgreement(base) ??
+    (base.groups.length
+      ? (direct(true) ?? routedAgreement({ ...base, escapes: true }))
+      : undefined) ??
+    fallbackAgreement(base);
   if (agreementSpacingViolations(expanded).length)
     throw new Error('必要な間隔を保つ配置を作れませんでした。');
   if (!layouts) {
@@ -919,6 +886,79 @@ function arrangeAgreement(
   if (layouts.size >= 16) layouts.delete(layouts.keys().next().value!);
   layouts.set(key, structuredClone(expanded));
   return expanded;
+}
+
+/** 短い直接経路で間隔を保てる図だけを返す。 */
+function directAgreement(
+  map: AgreementMap,
+  perspective: AgreementPerspective,
+): AgreementMap | undefined {
+  // 十二文字程度の短い名前も、狭い列へ押し込まず幅を広げて読む。
+  const narrowName = map.nodes.some(
+    (n) =>
+      agreementTextWidth(n.component.label) <= 12 &&
+      agreementTextLines(n.component.label, (n.width - 16) / n.fontSize).length > 1,
+  );
+  if (narrowName) return;
+  try {
+    if (
+      agreementSpacingViolations(map).length ||
+      (['network', 'security'].includes(perspective) &&
+        !map.steps.every((s, i) => {
+          const points = routeAgreement(map, s, i).points;
+          return points.slice(1).every((p, j) => p.x === points[j].x || p.y === points[j].y);
+        }))
+    )
+      return;
+    if (map.groups.length) return map;
+    const lines = [
+      ...new Map(
+        map.steps.map((s, i) => [agreementLineKey(s), routeAgreement(map, s, i)]),
+      ).values(),
+    ];
+    const height = Math.max(
+      180,
+      ...map.nodes.map((n) => n.y + n.height + 24),
+      ...lines.flatMap((r) => [
+        r.badge.y + r.badge.height + 24,
+        ...r.points.map((p) => p.y + 24),
+        ...(r.leader?.map((p) => p.y + 24) ?? []),
+      ]),
+    );
+    const trimmed = { ...map, height };
+    const routes = routeCache.get(map);
+    if (routes) routeCache.set(trimmed, routes);
+    return trimmed;
+  } catch {
+    // 短い直接経路が収まらなければ、線の本数から通路を割り当てる。
+    return;
+  }
+}
+
+/** 同じ区画の部品どうしの線・番号札・引き出し線が、区画の枠の外へ出た手順の番号（0 始まり）。 */
+export function agreementEscapedSteps(map: AgreementMap): number[] {
+  return map.steps.flatMap((step, i) => {
+    const group = (id: string) => map.nodes.find((n) => n.component.id === id)!.group;
+    if (step.intent === 'block' || group(step.source) !== group(step.target)) return [];
+    const frame = map.groups.find((g) => g.id === group(step.source));
+    if (!frame) return [];
+    const { points, badge, leader = [] } = routeAgreement(map, step, i);
+    const corners = [
+      ...points,
+      ...leader,
+      badge,
+      { x: badge.x + badge.width, y: badge.y + badge.height },
+    ];
+    return corners.some(
+      (p) =>
+        p.x < frame.x ||
+        p.y < frame.y ||
+        p.x > frame.x + frame.width ||
+        p.y > frame.y + frame.height,
+    )
+      ? [i]
+      : [];
+  });
 }
 
 /** 名前の高さで収まらない区画だけを、元の順番を保つ二つの縦列へ分ける。 */
@@ -2097,7 +2137,9 @@ export function agreementRegionPassageAllowed(
       }
     }
     return g.id === source && g.id === target
-      ? states.length <= 3
+      ? map.escapes
+        ? states.length <= 3
+        : states.length <= 1 && states[0] !== false
       : states.length <= 2 && (g.id === source ? states[0] !== false : states.at(-1) !== false);
   });
 }

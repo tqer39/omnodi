@@ -15,6 +15,7 @@ import {
   agreementParameterBlock,
   agreementParameterRows,
   agreementParameterSubtitle,
+  agreementEscapedSteps,
   agreementSpacingViolations,
   agreementSplitsWord,
   agreementTextLines,
@@ -526,6 +527,7 @@ test('長い製品名があっても配置を組み替えず、部品の行だ�
           [...map.nodes].sort((a, b) => a.y - b.y || a.x - b.x).map((n) => n.component.id);
         assert.deepEqual(rows(after), rows(before), label);
         assert.deepEqual(agreementSpacingViolations(after), [], label);
+        assert.deepEqual(agreementEscapedSteps(after), [], label);
         if (['network', 'security'].includes(perspective))
           after.steps.forEach((step, i) => {
             const { points } = routeAgreement(after, step, i);

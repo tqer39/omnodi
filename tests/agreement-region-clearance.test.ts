@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { assignedAgreement } from '../src/core/agreement-assigned.js';
-import { corridorAgreement } from '../src/core/agreement-corridors.js';
+import { routedAgreement } from '../src/core/agreement-corridors.js';
 import { agreementAnnotations } from '../src/core/agreement-details.js';
 import { parseDSL } from '../src/core/parser.js';
 import {
@@ -524,7 +524,8 @@ test('送り手と受け手の区画は出入口だけを許し、同区画と�
     true,
   );
   map.nodes[1].group = 'left';
-  assert.equal(agreementRegionPassageAllowed(map, step, points([120, 300, 180])), true);
+  assert.equal(agreementRegionPassageAllowed(map, step, points([120, 180, 200])), true);
+  assert.equal(agreementRegionPassageAllowed(map, step, points([120, 300, 180])), false);
   assert.equal(agreementRegionPassageAllowed(map, step, points([120, 300, 180, 300, 180])), false);
 });
 
@@ -566,7 +567,7 @@ for (const perspective of ['process', 'authentication'] as const)
       chapter = data.flows[0].chapters[0];
     const base = layoutAgreement(data, chapter, 'network');
     base.steps = base.steps.map((s) => ({ ...s, perspective }));
-    const map = corridorAgreement(base);
+    const map = routedAgreement(base)!;
     for (const [i, s] of map.steps.entries()) {
       const source = map.nodes.find((n) => n.component.id === s.source)!;
       const target = map.nodes.find((n) => n.component.id === s.target)!;
@@ -602,3 +603,97 @@ for (const count of [5, 6])
     assert.deepEqual(agreementSpacingViolations(map), []);
     for (const g of map.groups) assert.equal(agreementHeading(g).lines.join(''), g.label);
   });
+
+const insideRegions = (map: AgreementMap): number => {
+  let count = 0;
+  if (!map.groups.length) return count;
+  map.steps.forEach((step, i) => {
+    const group = (id: string) => map.nodes.find((n) => n.component.id === id)!.group;
+    if (step.intent === 'block' || group(step.source) !== group(step.target)) return;
+    const region = map.groups.find((g) => g.id === group(step.source))!,
+      line = routeAgreement(map, step, i),
+      { badge } = line;
+    count++;
+    for (const p of [
+      ...line.points,
+      ...(line.leader ?? []),
+      { x: badge.x, y: badge.y },
+      { x: badge.x + badge.width, y: badge.y + badge.height },
+    ])
+      assert.ok(
+        p.x >= region.x + 16 &&
+          p.y >= region.y + 16 &&
+          p.x <= region.x + region.width - 16 &&
+          p.y <= region.y + region.height - 16,
+        `手順${i + 1}（${step.perspective}）が区画の枠の外か縁に出る: ${JSON.stringify(p)}`,
+      );
+  });
+  return count;
+};
+const crowdedRegions = (sizes: number[], pairs: number[][], perspective = 'authentication') => {
+  const names = sizes.flatMap((size, g) => Array.from({ length: size }, () => g));
+  const components = names.map(
+    (g, i) =>
+      `component n${i} "窓口${i}" role="架空の窓口" { fact trustLevel state=confirmed value="${['internal', 'external'][g]}" }`,
+  );
+  const steps = pairs.map(
+    ([a, b], i) =>
+      `step s${i} n${a} -> n${b} perspective=${perspective} action="確認${i}" description="資料を確認します。" intent=allow`,
+  );
+  return parseDSL(
+    `diagram "架空の窓口" { agreement {\n${components.join('\n')}\nflow f "確認" { chapter ch "確認の章" components=[${names.map((_, i) => `n${i}`).join(',')}] {\n${steps.join('\n')}\n} } } }`,
+  ).diagram!.agreement!;
+};
+
+test('同じ区画の部品どうしの線と番号札は、全観点・幅・詳しさで枠の外へ回らない', () => {
+  const data = parseDSL(
+    readFileSync('tests/fixtures/agreement-review/spacing-roadmap.infra', 'utf8'),
+  ).diagram!.agreement!;
+  let count = 0;
+  for (const perspective of ['process', 'network', 'authentication', 'security'] as const)
+    for (const compact of [false, true])
+      for (const parameters of [false, true]) {
+        const map = layoutAgreement(
+          data,
+          data.flows[0].chapters[0],
+          perspective,
+          compact,
+          parameters,
+        );
+        assert.deepEqual(agreementSpacingViolations(map), []);
+        count += insideRegions(map);
+      }
+  assert.ok(count > 0);
+});
+
+test('一つの窓口へ往復が集まる区画でも、線を枠の外へ回さない', () => {
+  const pairs = [1, 2, 3, 4, 5, 6].flatMap((i) => [
+    [0, i],
+    [i, 0],
+  ]);
+  const data = crowdedRegions([7], [...pairs, [1, 6]]);
+  for (const parameters of [false, true]) {
+    const map = layoutAgreement(
+      data,
+      data.flows[0].chapters[0],
+      'authentication',
+      false,
+      parameters,
+    );
+    assert.deepEqual(agreementSpacingViolations(map), []);
+    assert.equal(insideRegions(map), 13);
+  }
+});
+
+test('線が多く通路を割り当てる配置でも、同じ区画の線を枠の下の共通通路へ出さない', () => {
+  const pairs: number[][] = [];
+  for (const start of [0, 5])
+    for (let a = 0; a < 5; a++)
+      for (let b = 0; b < 5; b++) if (a !== b) pairs.push([start + a, start + b]);
+  pairs.push([0, 5]);
+  const data = crowdedRegions([5, 5], pairs, 'security');
+  const map = layoutAgreement(data, data.flows[0].chapters[0], 'security');
+  assert.equal(map.groups.length, 2);
+  assert.deepEqual(agreementSpacingViolations(map), []);
+  assert.equal(insideRegions(map), 40);
+});
