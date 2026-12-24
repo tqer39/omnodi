@@ -169,6 +169,48 @@ for (const [name, extra] of [
     await expect(page.locator('.resilience-result')).toContainText('結果：問題なく続く');
   });
 
+test('距離が同じ往復があっても唯一の DB は「止まる」とし、読み方で分かれることを添える', async ({
+  page,
+}) => {
+  let b = emptyAWSBoard();
+  for (const [kind, zone, az] of [
+    ['user', 'external', 'both'],
+    ['alb', 'public', 'both'],
+    ['ecs', 'application', 'a'],
+    ['ec2', 'application', 'a'],
+    ['rds', 'data', 'a'],
+  ] as const)
+    b = addBoardNode(b, kind, zone, az);
+  for (const [from, to] of [
+    ['user1', 'alb1'],
+    ['alb1', 'ecs1'],
+    ['alb1', 'ec21'],
+    ['ecs1', 'ec21'],
+    ['ec21', 'ecs1'],
+    ['ecs1', 'rds1'],
+  ])
+    b = connectBoardNodes(b, from, to);
+  await page.goto(offline);
+  await page.locator('#board-open').setInputFiles({
+    name: 'peers.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(writeAWSBoard(b)),
+  });
+  await expect(page.locator('.board-node .node-box')).toHaveCount(5);
+  const split = '対等なやり取りと読むか中継と読むかで結果が分かれるため、重いほうを示しています';
+  await page.locator('#board-scenario').selectOption('node:rds1');
+  await expect(page.locator('.resilience-result')).toContainText('結果：止まる');
+  await expect(page.locator('.resilience-result')).toContainText(split);
+  await expect(page.locator('.board-edge.remaining')).toHaveCount(0);
+  await page.locator('#board-scenario').selectOption('node:alb1');
+  await expect(page.locator('.resilience-result')).toContainText('結果：止まる');
+  await expect(page.locator('.resilience-result')).not.toContainText(split);
+  await page.getByRole('button', { name: '止まる部品の印 オフ' }).click();
+  await expect(page.locator('.board-node.single-point.stop')).toHaveCount(2);
+  await expect(page.locator('.board-node.single-point.partial')).toHaveCount(1);
+  await expect(page.locator('.resilience-note')).toContainText(split);
+});
+
 test('要件の耐えたい障害を、そのまま筋書きとして選べる', async ({ page }) => {
   await page.goto(offline);
   await page.getByRole('button', { name: '要件から始める' }).click();
