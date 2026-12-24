@@ -1,0 +1,16 @@
+diagram "架空の忘れ傘の貸し出し" {
+  agreement {
+    component borrower "借りる人" role="利用者"
+    component api "貸出 API" role="API"
+    component db "貸出 DB" role="データベース"
+    flow lend "傘を借りる" {
+      chapter borrow "貸し出しを受け付ける" components=[borrower, api, db] {
+        step request borrower -> api perspective=process action="貸し出しを頼む" description="借りる人のブラウザーから貸出 API へ HTTPS でリクエストを送り、失敗時の応答は未定です。" simpleDescription="借りる人が、傘を借りたいと窓口に伝えます。" intent=allow
+        step insert api -> db perspective=process action="記録する" description="貸出 API が貸出 DB へレコードを追加し、書き込めない場合の応答は未定です。" simpleDescription="窓口が、誰に傘を貸したかを書き留めます。" intent=allow
+        step connect api -> db perspective=network action="DB へ接続する" description="貸出 API から貸出 DB へ接続し、ポートとタイムアウトは未定です。" simpleDescription="窓口から貸し出しの記録へつなぎます。" intent=allow
+        step verify borrower -> api perspective=authentication action="トークンを確かめる" description="貸出 API がアクセストークンを検証し、トークンの方式と有効期限は未定です。" simpleDescription="窓口が、借りる人本人かどうかを確かめます。" intent=allow
+        step deny borrower -> db perspective=security action="直接接続を止める" description="借りる人から貸出 DB への直接接続を止め、遮断方式は未定です。" simpleDescription="借りる人が貸し出しの記録を直接開くことはできません。" intent=block
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+diagram "架空の落とし物の届け出" {
+  agreement {
+    component finder "届ける人" role="利用者"
+    component desk "届け出の窓口" role="依頼を受ける窓口"
+    component ledger "落とし物の台帳" role="保存先"
+    flow report "落とし物を届ける" {
+      chapter receive "届け出を受け付ける" components=[finder, desk, ledger] {
+        step tell finder -> desk perspective=process action="届け出る" description="届ける人から窓口へ落とし物の特徴を送る設計で、通信方式と失敗時の応答は未定です。" simpleDescription="拾った人が、落とし物の特徴を窓口に伝えます。" intent=allow
+        step write desk -> ledger perspective=process action="台帳に書く" description="窓口から台帳へ届け出の内容を書き込む設計で、保存方式と失敗時の応答は未定です。" simpleDescription="窓口が台帳に書き留めます。" intent=allow
+        step deny finder -> ledger perspective=security action="直接接続を止める" description="届ける人から台帳への直接接続を止める設計で、遮断方式と確認方法は未定です。" simpleDescription="届ける人が台帳を直接開くことはできません。" intent=block
+      }
+    }
+  }
+}

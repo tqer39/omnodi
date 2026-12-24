@@ -1,0 +1,27 @@
+diagram "架空の水やり当番" {
+  agreement {
+    component keeper "当番の人" role="利用者"
+    component desk "報告の窓口" role="依頼を受ける窓口" {
+      fact zone state=undecided
+    }
+    component diary "水やりの記録" role="保存先" {
+      fact zone state=undecided
+    }
+    flow report "水やりを報告する" {
+      chapter daily "報告を受け付ける" components=[keeper, desk, diary] {
+        step tell keeper -> desk perspective=process action="報告する" description="当番の人から窓口へ水やりの結果を送る設計で、通信方式と失敗時の応答は未定です。" simpleDescription="当番の人が、水やりが済んだことを窓口に伝えます。" intent=allow
+        step write desk -> diary perspective=process action="記録する" description="窓口から記録へ結果を書き込む設計で、保存方式と書き込めない場合の応答は未定です。" simpleDescription="窓口が結果を書き留めます。" intent=allow
+        step enter keeper -> desk perspective=network action="窓口へ届ける" description="当番の人から窓口へ接続する設計で、通信方式、ポート、接続できない場合の応答は未定です。" simpleDescription="当番の人からの報告は、窓口に届きます。" intent=allow {
+          fact port state=undecided
+        }
+        step reach desk -> diary perspective=network action="記録へ届ける" description="窓口から記録へ接続する設計で、ポートと接続を確かめる方法は未定です。" simpleDescription="窓口から記録へつなぎます。" intent=allow {
+          fact port state=undecided
+        }
+        step identify keeper -> desk perspective=authentication action="本人を確かめる" description="窓口が当番の人本人であることを確かめる設計で、認証方式と失敗時の応答は未定です。" simpleDescription="窓口が、報告した人が当番本人かどうかを確かめます。" intent=allow {
+          fact authMethod state=undecided
+        }
+        step deny keeper -> diary perspective=security action="直接の書き換えを止める" description="当番の人から記録への直接接続を止める設計で、遮断方式と確認方法は未定です。" simpleDescription="当番の人が記録を直接書き換えることはできません。" intent=block
+      }
+    }
+  }
+}

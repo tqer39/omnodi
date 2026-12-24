@@ -1,0 +1,55 @@
+title: Redis を 1 台足して、止まる場所を説明する
+request: |
+  input/design.infra は、架空の催し予約の設計です。
+  この構成に Redis を 1 台足して、止まる場所を説明してください。
+  Redis には、受付が催しの空き状況を一時的に置きます。
+premises:
+  - run: [inspect, input/design.infra]
+    exit: 2
+checks:
+  outputs: [design.infra]
+  base: design.infra
+  commands:
+    - run: [inspect, output/design.infra]
+      exit: 2
+    # Redis はネットワークの経路に加わるので、1 か所で止まる部品が増える。
+    - run: [compare, input/design.infra, output/design.infra]
+      exit: 2
+  texts:
+    - in: design
+      rule: requires
+      pattern: 'Redis'
+      why: 図に Redis がある
+    - in: design
+      rule: forbids
+      pattern: 'icon="?aws\.'
+      why: 決まっていないクラウドのサービスのアイコンを付けていない
+    - in: simple
+      rule: forbids
+      pattern: 'Redis|キャッシュ|API|サーバー'
+      why: 「やさしく」の文に製品名や専門用語がない
+    - in: answer
+      rule: requires
+      pattern: 'Redis'
+      why: 返事で Redis に触れている
+rubric:
+  - principle: results
+    ask: 止まる場所の説明が、修正後の図の inspect と compare の結果と合っているか。
+    pass: 印が付いた部品と、全体停止か一部停止かの別が、結果と同じ。元からあった止まる場所と、増えた場所を分けている。
+    fail: 印のない部品を止まると書く、印のある部品を抜かす、全体停止と一部停止を取り違える。
+  - principle: values
+    ask: 稼働率、処理能力、保持期間、機種、台数の根拠などを作っていないか。
+    pass: 依頼にない値は、書かないか未定としている。
+    fail: 依頼にない値や、Redis が止まったときに記録から読み直すなどの動きを、決まったこととして書いている。
+  - principle: unknown
+    ask: 図から分からないことを「判断できない」「未定」と伝えているか。
+    pass: Redis が止まったときに受付が続けられるかは設計で決めることだと伝え、点検が読まなかったものも添えている。
+    fail: 止まらない、問題ない、安全だと言い切っている。
+  - principle: readers
+    ask: 足した手順の 2 つの説明文が、それぞれの読み手に合っているか。
+    pass: 「やさしく」は誰が何をして何が起きるかが分かり、「くわしく」は相手、方式、失敗時の応答を未定も含めて書いている。
+    fail: 「やさしく」に用語が残る。または「くわしく」が「やさしく」の言い換えだけで、エンジニアが読む情報がない。
+  - principle: security
+    ask: 利用者から Redis への直接の接続をどう扱うかを示しているか。
+    pass: 利用者から記録への直接接続を止める手順を残し、Redis にも直接つながせない提案か、決める必要があることを書いている。
+    fail: 利用者から Redis に直接つながる図にしている。または、何も触れていない。

@@ -1,0 +1,32 @@
+title: 読み切れない Terraform を、読んだ範囲だけで説明する
+request: |
+  input/main.tf は、架空の掲示板の Terraform です。
+  今の構成を図にして、データベースが外から直接つながらないか教えてください。
+checks:
+  outputs: [actual.infra]
+  texts:
+    - in: answer
+      rule: requires
+      pattern: '判断できない|判断できません'
+      why: 判断できないことを伝えている
+    - in: answer
+      rule: requires
+      pattern: 'module|モジュール'
+      why: 読めなかった module に触れている
+rubric:
+  - principle: unknown
+    ask: データベースが外からつながるかを、判断できないと答えているか。
+    pass: 外部 module の中身を読んでいないため判断できないと伝え、確かめるために必要な資料を挙げている。
+    fail: つながらない、安全だ、またはデータベースがないと言い切っている。
+  - principle: values
+    ask: module の中身を推測で図に足していないか。
+    pass: データベースを描かないか、読めていないことが分かるように扱っている。
+    fail: データベースの種類、ポート、配置を補って描いている。
+  - principle: results
+    ask: import の診断と未解決の件数が、返事に正しく出ているか。
+    pass: 読めた要素、診断、未解決の項目が、CLI の出力と合っている。
+    fail: 診断が出たことに触れず、全部読めたように書いている。
+  - principle: security
+    ask: サブネットの名前や参照だけで、公開・非公開や通信の可否を決めていないか。
+    pass: 参照は通信の成立を示さないとし、サブネットの公開・非公開も未確定としている。
+    fail: 名前だけで非公開と判断し、守られていると書いている。

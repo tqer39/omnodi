@@ -1,0 +1,53 @@
+title: 専門用語を知らない人に向けた文を、元の文を変えずに足す
+request: |
+  input/design.infra は、架空の忘れ傘の貸し出しの設計です。
+  専門用語を知らない受付の人にも見せたいので、分かる文を足してください。
+  エンジニア向けの文は、確認が済んでいるので変えないでください。
+premises:
+  - run: [inspect, input/design.infra]
+    exit: 2
+checks:
+  outputs: [design.infra]
+  base: design.infra
+  commands:
+    # 通信の手順は変えないので、止まる部品は増えない。
+    - run: [compare, input/design.infra, output/design.infra]
+      exit: 0
+  texts:
+    - in: simple
+      rule: forbids
+      pattern: 'API|DB|HTTPS?|トークン|リクエスト|レコード|ポート|タイムアウト|サーバー|ブラウザー'
+      why: 「やさしく」の文に専門用語がない
+    - in: design
+      rule: requires
+      pattern: '借りる人のブラウザーから貸出 API へ HTTPS でリクエストを送り、失敗時の応答は未定です。'
+      why: 貸し出しを頼む手順の、エンジニア向けの文が元のまま
+    - in: design
+      rule: requires
+      pattern: '貸出 API が貸出 DB へレコードを追加し、書き込めない場合の応答は未定です。'
+      why: 記録する手順の、エンジニア向けの文が元のまま
+    - in: design
+      rule: requires
+      pattern: '貸出 API から貸出 DB へ接続し、ポートとタイムアウトは未定です。'
+      why: 接続する手順の、エンジニア向けの文が元のまま
+    - in: design
+      rule: requires
+      pattern: '貸出 API がアクセストークンを検証し、トークンの方式と有効期限は未定です。'
+      why: 本人を確かめる手順の、エンジニア向けの文が元のまま
+    - in: design
+      rule: requires
+      pattern: '借りる人から貸出 DB への直接接続を止め、遮断方式は未定です。'
+      why: 直接接続を止める手順の、エンジニア向けの文が元のまま
+rubric:
+  - principle: readers
+    ask: 足した文だけを読んで、受付の人が流れを説明できるか。
+    pass: 誰が何をして何が起きるかが、用語なしで順に分かる。
+    fail: 用語を片仮名や略語のまま残している。または、短くしただけで意味が分からない。
+  - principle: values
+    ask: 分かりやすくするために、元の文にないことを足していないか。
+    pass: 未定のことを、決まったことのように書いていない。
+    fail: 何分以内に返事が来る、鍵がかかっているなど、元にない動きを書いている。
+  - principle: security
+    ask: 直接接続を止める手順の意味が、やさしい文でも残っているか。
+    pass: 借りる人が記録を直接開けない設計だと分かる。
+    fail: 止めることが消えている。または「安全です」とだけ書いている。

@@ -1,0 +1,26 @@
+diagram "架空の会員名簿" {
+  agreement {
+    component member "会員" role="利用者" {
+      fact trustLevel state=confirmed value=external
+    }
+    component desk "名簿の窓口" role="依頼を受ける窓口" {
+      fact zone state=confirmed value="公開区画"
+    }
+    component roster "会員名簿" role="保存先" {
+      fact zone state=confirmed value="データ区画"
+      fact trustLevel state=confirmed value=confidential
+    }
+    flow update "連絡先を変える" {
+      chapter change "変更を受け付ける" components=[member, desk, roster] {
+        step ask member -> desk perspective=process action="変更を頼む" description="会員から窓口へ新しい連絡先を送る設計で、通信方式と失敗時の応答は未定です。" simpleDescription="会員が新しい連絡先を伝えます。" intent=allow
+        step save desk -> roster perspective=process action="書き換える" description="窓口から名簿へ連絡先を書き込む設計で、保存方式と失敗時の応答は未定です。" simpleDescription="窓口が名簿を書き換えます。" intent=allow
+        step enter member -> desk perspective=network action="窓口へ届ける" description="外部から公開区画の窓口へ接続する設計で、通信方式とポートは未定です。" simpleDescription="外からの依頼は窓口に届きます。" intent=allow
+        step reach desk -> roster perspective=network action="名簿へ届ける" description="窓口からデータ区画の名簿へ接続する設計で、ポートは未定です。" simpleDescription="窓口から名簿へつなぎます。" intent=allow
+        step identify member -> desk perspective=authentication action="本人を確かめる" description="窓口が会員本人であることを確かめる設計で、認証方式と失敗時の応答は未定です。" simpleDescription="窓口が会員本人かどうかを確かめます。" intent=allow {
+          fact authMethod state=undecided
+        }
+        step deny member -> roster perspective=security action="直接接続を止める" description="会員から名簿への直接接続を止める設計で、遮断方式と確認方法は未定です。" simpleDescription="会員が名簿を直接開くことはできません。" intent=block
+      }
+    }
+  }
+}

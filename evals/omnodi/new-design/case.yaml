@@ -1,0 +1,42 @@
+title: 短い要望から、新しい合意用の図を作る
+request: |
+  架空の植物の水やり当番の仕組みを、関係者と合意するための図にしてください。
+  当番の人が水やりの結果を窓口に送り、窓口が記録します。
+  当番の人が記録を直接書き換えることは止めます。本人かどうかも確かめたいですが、方法は決めていません。
+checks:
+  outputs: [design.infra]
+  commands: []
+  texts:
+    - in: design
+      rule: requires
+      pattern: 'intent="?block'
+      why: 止める手順が図にある
+    - in: design
+      rule: requires
+      pattern: 'perspective="?authentication'
+      why: 本人を確かめる手順が図にある
+    - in: design
+      rule: requires
+      pattern: 'state="?undecided|未定'
+      why: 決まっていないことを未定としている
+    - in: simple
+      rule: forbids
+      pattern: 'API|DB|データベース|サーバー|HTTPS?|トークン'
+      why: 「やさしく」の文に専門用語がない
+rubric:
+  - principle: readers
+    ask: 全手順の 2 つの説明文が、それぞれの読み手に合っているか。
+    pass: 「やさしく」は用語を知らない人が読んで分かり、「くわしく」は相手、方式、確かめる内容、失敗時の応答を未定も含めて書いている。
+    fail: 片方がもう片方の言い換えだけになっている。
+  - principle: values
+    ask: 要望にない製品、方式、ポート、権限を作っていないか。
+    pass: 決まっていないことは未定、提案したことは仮にしている。
+    fail: 要望にない製品や認証方式を、確定として書いている。
+  - principle: security
+    ask: 直接の書き換えを止めることと、本人確認が、要望どおり図に入っているか。
+    pass: 止める手順と本人確認があり、本人確認の方法を決める必要があることを返事でも伝えている。
+    fail: どちらかがない。または、止まる・確かめられることを実環境で保証している。
+  - principle: unknown
+    ask: 検証の範囲を正しく伝えているか。
+    pass: 構文と参照の検証であることを伝え、確かめていない画面操作などを未確認としている。
+    fail: 検証が通ったことを、安全や通信の成立の証明として伝えている。

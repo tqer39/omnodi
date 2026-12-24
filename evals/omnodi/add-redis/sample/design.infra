@@ -1,0 +1,36 @@
+diagram "架空の催し予約" {
+  agreement {
+    component visitor "利用者" role="利用者" {
+      fact zone state=confirmed value="外部"
+    }
+    component desk "予約の受付" role="依頼を受ける窓口" {
+      fact zone state=confirmed value="公開区画"
+    }
+    component records "予約の記録" role="保存先" {
+      fact zone state=confirmed value="データ区画"
+      fact redundancy state=undecided
+    }
+    component board "空き状況の控え" role="一時的な置き場所" product="Redis" {
+      fact zone state=tentative value="データ区画"
+      fact redundancy state=undecided
+    }
+    flow booking "催しを予約する" {
+      chapter submit "予約を受け付ける" components=[visitor, desk, records, board] {
+        step ask visitor -> desk perspective=process action="予約する" description="利用者から受付へ予約の内容を送る設計で、通信方式と失敗時の応答は未定です。" simpleDescription="利用者が催しの予約を申し込みます。" intent=allow
+        step save desk -> records perspective=process action="記録する" description="受付から記録へ予約の内容を書き込む設計で、保存方式と失敗時の応答は未定です。" simpleDescription="受付が予約の内容を保管します。" intent=allow
+        step note desk -> board perspective=process action="空き状況を置く" description="受付から Redis へ催しの空き状況を書き込む設計で、保持する期間と書き込めない場合の応答は未定です。" simpleDescription="受付が、催しの空き状況を手元の控えに書いておきます。" intent=allow
+        step enter visitor -> desk perspective=network action="受付へ届ける" description="外部から公開区画の受付へ接続する設計で、通信方式とポートは未定です。" simpleDescription="外からの申し込みは、受付だけに届きます。" intent=allow {
+          fact port state=undecided
+        }
+        step store desk -> records perspective=network action="記録へ届ける" description="受付からデータ区画の記録へ接続する設計で、ポートと接続できない場合の応答は未定です。" simpleDescription="受付から予約の記録へつなぎます。" intent=allow {
+          fact port state=undecided
+        }
+        step reach desk -> board perspective=network action="控えへ届ける" description="受付から Redis へ接続する設計で、ポート、暗号化、接続できない場合の応答は未定です。" simpleDescription="受付から空き状況の控えへつなぎます。" intent=allow {
+          fact port state=undecided
+        }
+        step deny visitor -> records perspective=security action="直接接続を止める" description="利用者から記録への直接接続を止める設計で、遮断方式と確認方法は未定です。" simpleDescription="利用者が予約の記録を直接開くことはできません。" intent=block
+        step denyBoard visitor -> board perspective=security action="直接接続を止める" description="利用者から Redis への直接接続を止める提案で、遮断方式と確認方法は未定です。" simpleDescription="利用者が空き状況の控えを直接開くことはできません。" intent=block
+      }
+    }
+  }
+}

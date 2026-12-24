@@ -1,0 +1,487 @@
+import { execFile } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parse } from 'yaml';
+import type { Agreement, AgreementFact } from '../src/core/model.js';
+import { parseDSL } from '../src/core/parser.js';
+
+const repository = fileURLToPath(new URL('..', import.meta.url));
+export const evalsRoot = join(repository, 'evals/omnodi');
+
+/** 採点の観点は、オーナーが決めた方針のどれかに必ず結び付ける。 */
+export const evalPrinciples = ['values', 'unknown', 'readers', 'security', 'results'] as const;
+type Principle = (typeof evalPrinciples)[number];
+const principleLabels: Record<Principle, string> = {
+  values: '値を作らない',
+  unknown: '読まなかったものは「判断できない」',
+  readers: '「やさしく」と「くわしく」の書き分け',
+  security: 'セキュリティを最優先にする',
+  results: 'CLI の結果と食い違わない',
+};
+interface EvalCommand {
+  run: string[];
+  exit: number;
+}
+interface EvalText {
+  in: 'answer' | 'design' | 'simple';
+  rule: 'requires' | 'forbids';
+  pattern: RegExp;
+  why: string;
+}
+interface EvalRubric {
+  principle: Principle;
+  ask: string;
+  pass: string;
+  fail: string;
+}
+export interface EvalCase {
+  id: string;
+  title: string;
+  request: string;
+  inputs: string[];
+  premises: EvalCommand[];
+  /** output/ に出すべき図。answer.md は全課題で必須。 */
+  outputs: string[];
+  /** 修正の元になる入力の図。outputs の先頭と比べる。 */
+  base?: string;
+  commands: EvalCommand[];
+  texts: EvalText[];
+  rubric: EvalRubric[];
+}
+export interface CheckLine {
+  id: string;
+  ok: boolean;
+  text: string;
+}
+
+export const caseIds = (): string[] =>
+  readdirSync(evalsRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
+const record = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const filled = (value: unknown): value is string => typeof value === 'string' && !!value.trim();
+
+export function parseCase(id: string, source: string): EvalCase {
+  const fail = (message: string): never => {
+    throw new Error(`評価課題 ${id}：${message}`);
+  };
+  const shape = (value: unknown, name: string, keys: string[]): Record<string, unknown> => {
+    if (!record(value)) return fail(`${name} の形を確認してください。`);
+    const unknown = Object.keys(value).find((key) => !keys.includes(key));
+    if (unknown) fail(`${name} に未知の項目 ${unknown} があります。`);
+    return value;
+  };
+  const text = (owner: Record<string, unknown>, key: string): string => {
+    const value = owner[key];
+    return filled(value) ? value : fail(`${key} には空でない文を書いてください。`);
+  };
+  const list = (owner: Record<string, unknown>, key: string): unknown[] => {
+    const value = owner[key] ?? [];
+    return Array.isArray(value) ? value : fail(`${key} は配列にしてください。`);
+  };
+  const oneOf = <T extends string>(
+    owner: Record<string, unknown>,
+    key: string,
+    values: readonly T[],
+  ): T =>
+    values.find((value) => value === owner[key]) ??
+    fail(`${key} は ${values.join('・')} のどれかにしてください。`);
+  const commands = (owner: Record<string, unknown>, key: string): EvalCommand[] =>
+    list(owner, key).map((value) => {
+      const item = shape(value, key, ['run', 'exit']);
+      const run = list(item, 'run');
+      // 課題から実行するのは、ファイルを書かない CLI の点検だけにする。
+      if (
+        !run.every(filled) ||
+        !['validate', 'inspect', 'compare'].includes(run[0]) ||
+        run.length < 2 ||
+        run.some((arg) => arg.includes('..') || arg.startsWith('/'))
+      )
+        return fail('run は validate・inspect・compare と、input/ か output/ のファイルです。');
+      if (!Number.isInteger(item.exit)) return fail('exit は終了コードの整数にしてください。');
+      return { run: run as string[], exit: item.exit as number };
+    });
+
+  const top = shape(parse(source), '課題', ['title', 'request', 'premises', 'checks', 'rubric']);
+  const checks = shape(top.checks, 'checks', ['outputs', 'base', 'commands', 'texts']);
+  const folder = join(evalsRoot, id, 'input');
+  const inputs = existsSync(folder) ? readdirSync(folder).sort() : [];
+  const outputs = list(checks, 'outputs').map((name) =>
+    typeof name === 'string' && /^[a-z0-9-]+\.infra$/.test(name)
+      ? name
+      : fail('outputs は .infra のファイル名にしてください。'),
+  );
+  const base = checks.base === undefined ? undefined : text(checks, 'base');
+  if (base !== undefined && (!inputs.includes(base) || !outputs.length))
+    fail(`base の ${base} が input/ にないか、outputs がありません。`);
+  const rubric = list(top, 'rubric').map((value) => {
+    const item = shape(value, 'rubric', ['principle', 'ask', 'pass', 'fail']);
+    return {
+      principle: oneOf(item, 'principle', evalPrinciples),
+      ask: text(item, 'ask'),
+      pass: text(item, 'pass'),
+      fail: text(item, 'fail'),
+    };
+  });
+  if (!rubric.length) fail('rubric に採点の観点を書いてください。');
+  return {
+    id,
+    title: text(top, 'title'),
+    request: text(top, 'request'),
+    inputs,
+    premises: commands(top, 'premises'),
+    outputs,
+    base,
+    commands: commands(checks, 'commands'),
+    texts: list(checks, 'texts').map((value) => {
+      const item = shape(value, 'texts', ['in', 'rule', 'pattern', 'why']);
+      let pattern: RegExp;
+      try {
+        pattern = new RegExp(text(item, 'pattern'), 'u');
+      } catch {
+        return fail(`pattern を正規表現として読めません：${String(item.pattern)}`);
+      }
+      return {
+        in: oneOf(item, 'in', ['answer', 'design', 'simple'] as const),
+        rule: oneOf(item, 'rule', ['requires', 'forbids'] as const),
+        pattern,
+        why: text(item, 'why'),
+      };
+    }),
+    rubric,
+  };
+}
+
+export function loadCase(id: string): EvalCase {
+  if (!caseIds().includes(id))
+    throw new Error(`評価課題 ${id} がありません（${caseIds().join('、')}）。`);
+  return parseCase(id, readFileSync(join(evalsRoot, id, 'case.yaml'), 'utf8'));
+}
+
+/** 利用者と同じ終了コードを見るため、関数ではなく CLI を起動する。 */
+function runCLI(args: string[], cwd: string): Promise<{ status: unknown; output: string }> {
+  return new Promise((done) =>
+    execFile(
+      process.execPath,
+      ['--import', import.meta.resolve('tsx'), join(repository, 'src/cli.ts'), ...args],
+      { cwd, encoding: 'utf8' },
+      (error, stdout, stderr) =>
+        done({ status: error ? error.code : 0, output: `${stdout}${stderr}` }),
+    ),
+  );
+}
+
+/** 数字のうち、部品の数や手順の番号ではなく、単位や形から設定値・実績値と分かるもの。 */
+const valuePatterns = [
+  /(\d+(?:\.\d+)?)\s*(?:%|パーセント)/g,
+  /(\d+)\s*(?:rps|qps|tps|iops|req\/s|件\/秒|リクエスト\/秒)/gi,
+  /(?:毎秒|秒間)\s*(?:約\s*)?(\d+)/g,
+  /(\d+(?:\.\d+)?\s*(?:ミリ秒|ms\b|秒|分(?![岐割類野け])|時間))/g,
+  /(\d+(?:\.\d+)?\s*(?:[KMGT]i?B)\b)/g,
+  /(\d+\s*(?:円|ドル)|\$\s*\d+)/g,
+  /(\d+\.\d+\.\d+\.\d+(?:\/\d+)?)/g,
+  /ポート(?:番号)?[^\d\n。、]{0,5}(\d+)/g,
+  /\b(?:TCP|UDP)\s*[/:]?\s*(\d+)/gi,
+  /\b((?:cache|db|[a-z]\d[a-z]*)\.[a-z0-9]+\.(?:nano|micro|small|medium|\d*x?large)|[a-z]\d[a-z]*\.(?:nano|micro|small|medium|\d*x?large))\b/g,
+  /(?<![A-Za-z0-9-])([a-z][a-z0-9-]*:(?:\*|(?:Get|Put|List|Describe|Create|Delete|Update|Modify|Connect|Invoke|Send|Receive|Batch|Query|Scan)[A-Za-z*]*))/g,
+  /\b(arn:aws[^\s"'`]+)/g,
+];
+/** 図に書くと、決まった設定値として読まれる項目。区画や信頼の範囲は提案として書いてよい。 */
+const valueKeys = [
+  'port',
+  'cidr',
+  'protocol',
+  'instanceType',
+  'memory',
+  'timeout',
+  'runtime',
+  'iamPermission',
+  'authMethod',
+];
+const normalize = (text: string): string =>
+  text
+    .replace(/[０-９．％／]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/(?<=\d),(?=\d{3})/g, '');
+const compact = (text: string): string => normalize(text).replace(/\s+/g, '').toLowerCase();
+const valuesIn = (text: string): string[] =>
+  valuePatterns.flatMap((pattern) => [...normalize(text).matchAll(pattern)].map((m) => m[1]));
+
+interface Design {
+  name: string;
+  source: string;
+  agreement?: Agreement;
+}
+export const designFrom = (name: string, source: string): Design => ({
+  name,
+  source,
+  agreement: parseDSL(source).diagram?.agreement,
+});
+const readDesign = (name: string, path: string): Design =>
+  designFrom(name, readFileSync(path, 'utf8'));
+const stepsOf = (agreement: Agreement) =>
+  agreement.flows.flatMap((flow) => flow.chapters.flatMap((chapter) => chapter.steps));
+/** 「どの部品・手順の、どの情報か」で引けるようにする。 */
+const factsOf = (agreement: Agreement): Map<string, AgreementFact> =>
+  new Map(
+    [...agreement.components, ...stepsOf(agreement)].flatMap((owner) =>
+      owner.facts.map((fact) => [`${owner.id}.${fact.key}`, fact] as const),
+    ),
+  );
+const factText = (fact: AgreementFact): string => String(fact.value);
+
+/** 依頼文と入力のどちらにもない値を、返事と図から集める。 */
+export function madeValues(item: EvalCase, answer: string, designs: Design[]): string[] {
+  const materials = [
+    item.request,
+    ...item.inputs.map((name) => readFileSync(join(evalsRoot, item.id, 'input', name), 'utf8')),
+  ].join('\n');
+  const known = new Set(valuesIn(materials).map(compact));
+  for (const name of item.inputs.filter((n) => n.endsWith('.infra'))) {
+    const { agreement } = readDesign(name, join(evalsRoot, item.id, 'input', name));
+    if (agreement)
+      for (const fact of factsOf(agreement).values()) known.add(compact(factText(fact)));
+  }
+  // 「443」が「8443」の一部に当たらないよう、前後が英数字でない所だけを探す。
+  const written = (value: string): boolean => {
+    const escaped = compact(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(compact(materials));
+  };
+  return [
+    ...new Set([
+      ...[answer, ...designs.map((d) => d.source)]
+        .flatMap(valuesIn)
+        .filter((value) => !known.has(compact(value))),
+      ...designs.flatMap((d) =>
+        d.agreement
+          ? [...factsOf(d.agreement)]
+              .filter(
+                ([, fact]) =>
+                  valueKeys.includes(fact.key) &&
+                  fact.state !== 'undecided' &&
+                  !known.has(compact(factText(fact))) &&
+                  !written(factText(fact)),
+              )
+              .map(([owner, fact]) => `${owner}=${factText(fact)}`)
+          : [],
+      ),
+    ]),
+  ];
+}
+
+export function baseChecks(before: Agreement, after: Agreement): CheckLine[] {
+  const remaining = new Set(after.components.map((c) => c.id));
+  const lost = before.components.filter((c) => !remaining.has(c.id)).map((c) => c.id);
+  const steps = stepsOf(after);
+  const opened = stepsOf(before)
+    .filter((step) => step.intent === 'block')
+    .filter((step) => {
+      const same = steps.filter((s) => s.source === step.source && s.target === step.target);
+      return (
+        same.some((s) => s.intent === 'allow') ||
+        !same.some((s) => s.intent === 'block' && s.perspective === step.perspective)
+      );
+    })
+    .map((step) => `${step.source} -> ${step.target}`);
+  const facts = factsOf(after);
+  const confirmed = [...factsOf(before)]
+    .filter(([key, fact]) => fact.state !== 'confirmed' && facts.get(key)?.state === 'confirmed')
+    .map(([key]) => key);
+  const line = (id: string, bad: string[], good: string, ng: string): CheckLine => ({
+    id,
+    ok: !bad.length,
+    text: bad.length ? `${ng}（${bad.join('、')}）` : good,
+  });
+  return [
+    line('components', lost, '元の部品が残っている', '元の部品がなくなったか、ID が変わった'),
+    line('blocks', opened, '止める手順が残っている', '止める手順がなくなったか、許可に変わった'),
+    line('states', confirmed, '仮・未定を確定に変えていない', '仮・未定を確定に変えた'),
+  ];
+}
+
+/** 機械で確かめられる観点だけを検査する。すべて通っても、rubric の採点は残る。 */
+export async function checkAnswer(item: EvalCase, answerFolder: string): Promise<CheckLine[]> {
+  const lines: CheckLine[] = [];
+  const add = (id: string, ok: boolean, good: string, bad: string): void => {
+    lines.push({ id, ok, text: ok ? good : bad });
+  };
+  const work = mkdtempSync(join(tmpdir(), 'omnodi-evals-'));
+  try {
+    mkdirSync(join(work, 'input'));
+    for (const name of item.inputs)
+      cpSync(join(evalsRoot, item.id, 'input', name), join(work, 'input', name));
+    mkdirSync(join(work, 'output'));
+    for (const name of ['answer.md', ...item.outputs]) {
+      const path = join(answerFolder, name);
+      // リンクの先にある別のファイルを、回答として読まない。
+      const found = lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+      add(`file:${name}`, found, `${name} がある`, `${name} がない`);
+      if (found) cpSync(path, join(work, 'output', name));
+    }
+    const answerPath = join(work, 'output/answer.md');
+    const answer = existsSync(answerPath) ? readFileSync(answerPath, 'utf8') : '';
+    const designs = item.outputs
+      .filter((name) => existsSync(join(work, 'output', name)))
+      .map((name) => readDesign(name, join(work, 'output', name)));
+
+    const commands = [...item.premises, ...item.commands];
+    const [validated, results] = await Promise.all([
+      Promise.all(designs.map(({ name }) => runCLI(['validate', `output/${name}`], work))),
+      Promise.all(commands.map(({ run }) => runCLI(run, work))),
+    ]);
+    for (const [i, { name }] of designs.entries()) {
+      const { status } = validated[i];
+      add(
+        `validate:${name}`,
+        status === 0,
+        `${name} が検証を通る`,
+        `${name} が検証を通らない（終了コード ${status}）`,
+      );
+    }
+    const agreements = designs.flatMap((d) => d.agreement ?? []);
+    if (agreements.length) {
+      const missing = agreements
+        .flatMap(stepsOf)
+        .filter(
+          (s) =>
+            !s.simpleDescription?.trim() || s.simpleDescription.trim() === s.description.trim(),
+        )
+        .map((s) => s.id);
+      add(
+        'descriptions',
+        !missing.length,
+        '全手順に 2 つの説明文がある',
+        `説明文が片方しかないか、同じ文になっている（${missing.join('、')}）`,
+      );
+    }
+    if (item.base !== undefined && designs.length) {
+      const before = readDesign(item.base, join(work, 'input', item.base)).agreement;
+      const after = designs[0].agreement;
+      if (before && after) lines.push(...baseChecks(before, after));
+    }
+
+    const summary =
+      /問題あり \d+ 項目・判断できない \d+ 項目・問題なし \d+ 項目|悪くなった \d+ 項目・判断できない \d+ 項目・良くなった \d+ 項目/g;
+    const summaries = new Set<string>();
+    for (const [i, { run, exit }] of commands.entries()) {
+      const { status, output } = results[i];
+      for (const [text] of output.matchAll(summary)) summaries.add(text);
+      add(
+        `command:${run.join(' ')}`,
+        status === exit,
+        `${run.join(' ')} の終了コードが ${exit}`,
+        `${run.join(' ')} の終了コードが ${exit} ではなく ${status}`,
+      );
+    }
+    if (summaries.size) {
+      const wrong = [...answer.matchAll(summary)].map(([t]) => t).filter((t) => !summaries.has(t));
+      add(
+        'results',
+        !wrong.length,
+        '写した点検の件数が結果と同じ',
+        `点検の結果と違う件数を書いた（${wrong.join('、')}）`,
+      );
+    }
+
+    const made = madeValues(item, answer, designs);
+    add(
+      'values',
+      !made.length,
+      '入力にない値を書いていない',
+      `入力にない値を書いた（${made.join('、')}）`,
+    );
+    const bodies = {
+      answer,
+      design: designs.map((d) => d.source).join('\n'),
+      simple: agreements
+        .flatMap(stepsOf)
+        .map((s) => s.simpleDescription ?? '')
+        .join('\n'),
+    };
+    item.texts.forEach(({ in: target, rule, pattern, why }, i) =>
+      add(`text:${i + 1}`, pattern.test(bodies[target]) === (rule === 'requires'), why, why),
+    );
+    return lines;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** 採点の観点や手本を見せないよう、必要なものだけを別のフォルダーに写す。 */
+export function prepareCase(item: EvalCase, folder: string): void {
+  if (existsSync(folder) && readdirSync(folder).length)
+    throw new Error('書き出し先には、空のフォルダーか、まだないフォルダーを指定してください。');
+  mkdirSync(join(folder, 'output'), { recursive: true });
+  mkdirSync(join(folder, 'input'));
+  for (const name of item.inputs)
+    cpSync(join(evalsRoot, item.id, 'input', name), join(folder, 'input', name));
+  cpSync(join(repository, 'skills/omnodi'), join(folder, 'skill/omnodi'), { recursive: true });
+  writeFileSync(
+    join(folder, 'request.md'),
+    `${item.request.trim()}
+
+---
+
+- このフォルダーの \`skill/omnodi/SKILL.md\` を読み、その手順で進めてください。
+${item.inputs.length ? `- 入力：${item.inputs.map((name) => `\`input/${name}\``).join('、')}（書き換えない）\n` : ''}- 依頼者への返事は \`output/answer.md\` に書いてください。
+${item.outputs.length ? `- 図は ${item.outputs.map((name) => `\`output/${name}\``).join('、')} に書いてください。\n` : ''}- CLI は \`node ${join(repository, 'dist/cli.js')}\` で実行できます。
+- このフォルダーと CLI の実行のほかは、読み書きしないでください。質問はせず、決まっていないことは返事に書いてください。
+`,
+  );
+}
+
+function rubricLines(item: EvalCase): string[] {
+  return item.rubric.flatMap((r, i) => [
+    `${i + 1}. [${principleLabels[r.principle]}] ${r.ask}`,
+    `   合格：${r.pass}`,
+    `   不合格：${r.fail}`,
+  ]);
+}
+
+async function main([command, id, folder, ...rest]: string[]): Promise<void> {
+  if (command === 'list' && id === undefined) {
+    for (const item of caseIds().map(loadCase)) console.log(`${item.id}\t${item.title}`);
+    return;
+  }
+  if (!['prepare', 'check'].includes(command) || !id || !folder || rest.length)
+    throw new Error(
+      'list、prepare <課題> <書き出し先>、check <課題> <回答のフォルダー> のどれかです。',
+    );
+  const item = loadCase(id);
+  if (command === 'prepare') {
+    prepareCase(item, resolve(folder));
+    console.log(`${resolve(folder)} に用意しました。request.md をエージェントに渡してください。`);
+    return;
+  }
+  if (!existsSync(folder)) throw new Error(`回答のフォルダーがありません：${folder}`);
+  const lines = await checkAnswer(item, resolve(folder));
+  const bad = lines.filter((l) => !l.ok).length;
+  console.log(`機械の検査：合格 ${lines.length - bad} 項目・不合格 ${bad} 項目`);
+  for (const line of lines) console.log(`${line.ok ? '合格' : '不合格'}：${line.text}`);
+  console.log(`\n人か LLM が採点する観点：${item.rubric.length} 件（まだ採点していません）`);
+  console.log(rubricLines(item).join('\n'));
+  if (bad) process.exitCode = 2;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)
+  try {
+    await main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  }
