@@ -1,0 +1,21 @@
+diagram "架空の資料の引き継ぎ" {
+  agreement {
+    component a "依頼係" role="資料を依頼する担当" { fact zone state=confirmed value="外側の担当" }
+    component b "確認係" role="資料を確認する担当" { fact zone state=confirmed value="外側の担当" }
+    component c "連絡係" role="連絡を受け持つ担当" { fact zone state=confirmed value="中間の連絡と確認を受け持つ担当の区画" }
+    component d "加工係" role="資料を加工する担当" { fact zone state=confirmed value="内側の担当" }
+    component e "記録係" role="記録を作る担当" { fact zone state=confirmed value="内側の担当" }
+    component f "保存係" role="資料を保存する担当" { fact zone state=confirmed value="内側の担当" }
+    flow handoff "資料を引き継ぐ" {
+      chapter first "担当間の引き継ぎ" components=[a,b,c,d,e,f] {
+        step send a -> d perspective=network action="資料を渡す" description="加工する担当へ資料を渡します。" intent=allow
+        step verify b -> d perspective=network action="確認を渡す" description="確認の結果を渡します。" intent=allow
+        step contact c -> d perspective=network action="連絡する" description="連絡を渡します。" intent=allow
+        step save d -> f perspective=network action="保存する" description="資料を保存します。" intent=allow
+        step record d -> e perspective=network action="記録する" description="記録を作ります。" intent=allow
+        step keep e -> f perspective=network action="記録を残す" description="記録を保存します。" intent=allow
+        step return f -> a perspective=network action="結果を返す" description="依頼した担当へ結果を返します。" intent=allow
+      }
+    }
+  }
+}

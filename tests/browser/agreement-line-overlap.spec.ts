@@ -54,9 +54,10 @@ for (const surface of ['本体', '共有 HTML'])
           if (fixture === 'boundary-long-stops' && surface === '共有 HTML') {
             const legend = await page.evaluate(() => {
               const svg = (window as unknown as { __agreementSVG: () => string }).__agreementSVG();
-              return new DOMParser()
-                .parseFromString(svg, 'image/svg+xml')
-                .querySelector('.branch-legend')?.textContent;
+              const exported = new DOMParser().parseFromString(svg, 'image/svg+xml');
+              return [...exported.querySelectorAll('.region-label')]
+                .map((n) => n.textContent)
+                .join('');
             });
             expect(legend).toContain('資料を受け付けて確認する内側の区画'.repeat(5));
             expect(legend).toContain('資料を外の担当へ届ける外側の区画'.repeat(5));

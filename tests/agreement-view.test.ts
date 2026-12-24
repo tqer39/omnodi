@@ -670,7 +670,17 @@ test('止める線は送り手の境界で終わり、機密の部品に到達�
       line.endY === boundary.y ||
       line.endY === boundary.y + boundary.height,
   );
-  assert.ok(line.endX < target.x);
+  const dx = target.x - source.x,
+    dy = target.y - source.y;
+  assert.ok(
+    Math.abs(dx) > Math.abs(dy)
+      ? dx > 0
+        ? line.endX < target.x
+        : line.endX > target.x + target.width
+      : dy > 0
+        ? line.endY < target.y
+        : line.endY > target.y + target.height,
+  );
 });
 
 test('境界を示せる停止線は受け手がある側へ向ける', () => {
@@ -696,8 +706,17 @@ test('境界を示せる停止線は受け手がある側へ向ける', () => {
     },
   ];
   const map = layoutAgreement(data, c, 'security');
-  assert.equal(routeAgreement(map, map.steps[0], 0).boundarySide, 'left');
-  assert.equal(routeAgreement(map, map.steps[1], 1).boundarySide, 'right');
+  assert.ok(map.width <= 960, `横幅: ${map.width}`);
+  // 配置で決まった受け手の位置から、横と縦の差が大きい方の辺で止まることを確かめる。
+  for (const [i, step] of map.steps.entries()) {
+    const source = map.nodes.find((n) => n.component.id === step.source)!,
+      target = map.nodes.find((n) => n.component.id === step.target)!;
+    const dx = target.x + target.width / 2 - source.x - source.width / 2,
+      dy = target.y + target.height / 2 - source.y - source.height / 2;
+    const expected =
+      Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'top' : 'bottom';
+    assert.equal(routeAgreement(map, step, i).boundarySide, expected);
+  }
 });
 
 test('375px 用の停止線も送り手の区画内に収まり、隣の信頼段階へ踏み込まない', () => {
@@ -1006,7 +1025,7 @@ test('区画内で三部品が続いても途中の送り手と受け手の枠�
   assert.deepEqual(agreementSpacingViolations(map), []);
 });
 
-test('見出しの短縮は二行以内で仮と未定を残し、長さで配置を変えない', () => {
+test('長い見出しは全文と仮・未定の印を折り返して残す', () => {
   for (const state of [
     { tentative: true, undecided: false, suffix: '（仮）' },
     { tentative: false, undecided: true, suffix: '未定' },
@@ -1017,9 +1036,8 @@ test('見出しの短縮は二行以内で仮と未定を残し、長さで配�
       width: 68,
       ...state,
     });
-    assert.ok(heading.shortened);
-    assert.ok(heading.lines.length <= 2);
-    assert.ok(heading.text.endsWith('…' + state.suffix));
+    assert.equal(heading.lines.join(''), '長'.repeat(120) + state.suffix);
+    assert.ok(heading.text.endsWith(state.suffix));
   }
   const data = structuredClone(agreement);
   const before = layoutAgreement(data, data.flows[0].chapters[0], 'network');
@@ -1029,14 +1047,18 @@ test('見出しの短縮は二行以内で仮と未定を残し、長さで配�
       .forEach((f) => (f.value = String(f.value) + '長'.repeat(120))),
   );
   const after = layoutAgreement(data, data.flows[0].chapters[0], 'network');
-  assert.equal(after.height, before.height);
   assert.deepEqual(
-    after.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize })),
-    before.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize })),
+    after.nodes.map((n) => n.component.id),
+    before.nodes.map((n) => n.component.id),
   );
+  assert.ok(after.nodes.every((n) => n.fontSize >= 14));
+  for (const group of after.groups) {
+    assert.equal(agreementHeading(group).text, group.label);
+  }
+  assert.deepEqual(agreementSpacingViolations(after), []);
 });
 
-test('12区画の見出しを120文字にしても部品の座標と文字サイズが変わらない', () => {
+test('12区画の120文字の見出しは高さを広げ、文字サイズと間隔を保つ', () => {
   const data: Agreement = {
     components: Array.from({ length: 12 }, (_, i) => ({
       id: `z${i}`,
@@ -1076,10 +1098,12 @@ test('12区画の見出しを120文字にしても部品の座標と文字サイ
     (n, i) => (n.facts[0].value = '長'.repeat(118) + String(i).padStart(2, '０')),
   );
   const after = layoutAgreement(data, c, 'network');
-  assert.equal(after.height, before.height);
+  assert.ok(after.height > before.height);
   const geometry = (map: typeof before) =>
-    map.nodes.map(({ x, y, width, height, fontSize }) => ({ x, y, width, height, fontSize }));
+    map.nodes.map(({ x, width, height, fontSize }) => ({ x, width, height, fontSize }));
   assert.deepEqual(geometry(after), geometry(before));
+  assert.ok(after.groups.every((g) => agreementHeading(g).lines.join('') === g.label));
+  assert.deepEqual(agreementSpacingViolations(after), []);
 });
 
 test('狭い画面の内部から外部への停止線は枠の外側を通り上端境界へ向かう', () => {
