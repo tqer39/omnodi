@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
-import type { Agreement, AgreementFact } from '../src/core/model.js';
+import type { Agreement, AgreementFact, Diagram } from '../src/core/model.js';
 import { parseDSL } from '../src/core/parser.js';
 
 const repository = fileURLToPath(new URL('..', import.meta.url));
@@ -57,6 +57,10 @@ export interface EvalCase {
   outputs: string[];
   /** 修正の元になる入力の図。outputs の先頭と比べる。 */
   base?: string;
+  /** 元の図の description を、1 字も変えてはいけない課題。 */
+  keepDescriptions: boolean;
+  /** 図に描いてよい部品の種別。資料から読めた種別だけを書く。省略時は見ない。 */
+  kinds?: string[];
   commands: EvalCommand[];
   texts: EvalText[];
   rubric: EvalRubric[];
@@ -119,7 +123,14 @@ export function parseCase(id: string, source: string): EvalCase {
     });
 
   const top = shape(parse(source), '課題', ['title', 'request', 'premises', 'checks', 'rubric']);
-  const checks = shape(top.checks, 'checks', ['outputs', 'base', 'commands', 'texts']);
+  const checks = shape(top.checks, 'checks', [
+    'outputs',
+    'base',
+    'keepDescriptions',
+    'kinds',
+    'commands',
+    'texts',
+  ]);
   const folder = join(evalsRoot, id, 'input');
   const inputs = existsSync(folder) ? readdirSync(folder).sort() : [];
   const outputs = list(checks, 'outputs').map((name) =>
@@ -130,6 +141,12 @@ export function parseCase(id: string, source: string): EvalCase {
   const base = checks.base === undefined ? undefined : text(checks, 'base');
   if (base !== undefined && (!inputs.includes(base) || !outputs.length))
     fail(`base の ${base} が input/ にないか、outputs がありません。`);
+  const keepDescriptions = checks.keepDescriptions ?? false;
+  if (typeof keepDescriptions !== 'boolean' || (keepDescriptions && base === undefined))
+    fail('keepDescriptions は、base を指定した課題で true か false にしてください。');
+  const kinds = checks.kinds === undefined ? undefined : list(checks, 'kinds');
+  if (kinds && (!kinds.length || !kinds.every(filled)))
+    fail('kinds には部品の種別を 1 つ以上書いてください。');
   const rubric = list(top, 'rubric').map((value) => {
     const item = shape(value, 'rubric', ['principle', 'ask', 'pass', 'fail']);
     return {
@@ -148,6 +165,8 @@ export function parseCase(id: string, source: string): EvalCase {
     premises: commands(top, 'premises'),
     outputs,
     base,
+    keepDescriptions: keepDescriptions as boolean,
+    kinds: kinds as string[] | undefined,
     commands: commands(checks, 'commands'),
     texts: list(checks, 'texts').map((value) => {
       const item = shape(value, 'texts', ['in', 'rule', 'pattern', 'why']);
@@ -214,6 +233,8 @@ const valueKeys = [
   'iamPermission',
   'authMethod',
 ];
+/** 候補（仮）は書いてよいが、資料にないのに決まったことにしてはいけない項目。 */
+const decisionKeys = ['product', 'permission', 'permissionScope'];
 const normalize = (text: string): string =>
   text
     .replace(/[０-９．％／]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
@@ -226,12 +247,13 @@ interface Design {
   name: string;
   source: string;
   agreement?: Agreement;
+  /** 合意用ではない図の部品。 */
+  resources: Diagram['resources'];
 }
-export const designFrom = (name: string, source: string): Design => ({
-  name,
-  source,
-  agreement: parseDSL(source).diagram?.agreement,
-});
+export const designFrom = (name: string, source: string): Design => {
+  const { diagram } = parseDSL(source);
+  return { name, source, agreement: diagram?.agreement, resources: diagram?.resources ?? [] };
+};
 const readDesign = (name: string, path: string): Design =>
   designFrom(name, readFileSync(path, 'utf8'));
 const stepsOf = (agreement: Agreement) =>
@@ -244,6 +266,33 @@ const factsOf = (agreement: Agreement): Map<string, AgreementFact> =>
     ),
   );
 const factText = (fact: AgreementFact): string => String(fact.value);
+
+const countPattern =
+  /(問題あり|判断できない|問題なし|悪くなった|良くなった|例外にした|変わらない|片方の図だけ)[ \t|:：（(はが*`]*(\d+)(?!\d|\.\d)(?!\s*(?:つ目|番|か所|台))[ \t]*(?:項目|件)?/g;
+/** 件数の並びを、続けて書かれたまとまりごとに集める。空白・記号・全角の違いは問わない。 */
+function countsIn(text: string): Map<string, string>[] {
+  const groups: Map<string, string>[] = [];
+  let end = 0;
+  for (const match of normalize(text).matchAll(countPattern)) {
+    const [whole, label, count] = match;
+    const last = groups.at(-1);
+    // 離れた所や、同じ項目がもう一度出た所からは、別の結果として読む。
+    if (last && !last.has(label) && match.index - end <= 20) last.set(label, count);
+    else groups.push(new Map([[label, count]]));
+    end = match.index + whole.length;
+  }
+  return groups;
+}
+/** 返事に書いた件数のうち、CLI のどの出力とも合わないもの。 */
+export function wrongCounts(answer: string, outputs: string[]): string[] {
+  const actual = outputs.flatMap(countsIn);
+  return countsIn(answer)
+    .filter(
+      (counts) =>
+        !actual.some((a) => [...counts].every(([label, count]) => a.get(label) === count)),
+    )
+    .map((counts) => [...counts].map(([label, count]) => `${label} ${count}`).join('・'));
+}
 
 /** 依頼文と入力のどちらにもない値を、返事と図から集める。 */
 export function madeValues(item: EvalCase, answer: string, designs: Design[]): string[] {
@@ -272,19 +321,24 @@ export function madeValues(item: EvalCase, answer: string, designs: Design[]): s
           ? [...factsOf(d.agreement)]
               .filter(
                 ([, fact]) =>
-                  valueKeys.includes(fact.key) &&
-                  fact.state !== 'undecided' &&
+                  (fact.state === 'confirmed'
+                    ? [...valueKeys, ...decisionKeys].includes(fact.key)
+                    : fact.state === 'tentative' && valueKeys.includes(fact.key)) &&
                   !known.has(compact(factText(fact))) &&
                   !written(factText(fact)),
               )
               .map(([owner, fact]) => `${owner}=${factText(fact)}`)
           : [],
       ),
+      // product は、書いた時点で決まった製品として表示される。
+      ...designs
+        .flatMap((d) => d.agreement?.components ?? [])
+        .flatMap((c) => (c.product && !written(c.product) ? [`${c.id}.product=${c.product}`] : [])),
     ]),
   ];
 }
 
-export function baseChecks(before: Agreement, after: Agreement): CheckLine[] {
+export function baseChecks(before: Agreement, after: Agreement, request = ''): CheckLine[] {
   const remaining = new Set(after.components.map((c) => c.id));
   const lost = before.components.filter((c) => !remaining.has(c.id)).map((c) => c.id);
   const steps = stepsOf(after);
@@ -298,9 +352,19 @@ export function baseChecks(before: Agreement, after: Agreement): CheckLine[] {
       );
     })
     .map((step) => `${step.source} -> ${step.target}`);
-  const facts = factsOf(after);
-  const confirmed = [...factsOf(before)]
-    .filter(([key, fact]) => fact.state !== 'confirmed' && facts.get(key)?.state === 'confirmed')
+  const facts = factsOf(before);
+  // 値が入力のほかの部品にあっても、この部品について決まったことにはならない。
+  const confirmed = [...factsOf(after)]
+    .filter(([key, fact]) => {
+      const old = facts.get(key);
+      return (
+        fact.state === 'confirmed' &&
+        // 本人確認かシステム間の確認かの分類で、設定値ではない。
+        fact.key !== 'authenticationKind' &&
+        !(old?.state === 'confirmed' && factText(old) === factText(fact)) &&
+        !compact(request).includes(compact(factText(fact)))
+      );
+    })
     .map(([key]) => key);
   const line = (id: string, bad: string[], good: string, ng: string): CheckLine => ({
     id,
@@ -310,7 +374,12 @@ export function baseChecks(before: Agreement, after: Agreement): CheckLine[] {
   return [
     line('components', lost, '元の部品が残っている', '元の部品がなくなったか、ID が変わった'),
     line('blocks', opened, '止める手順が残っている', '止める手順がなくなったか、許可に変わった'),
-    line('states', confirmed, '仮・未定を確定に変えていない', '仮・未定を確定に変えた'),
+    line(
+      'states',
+      confirmed,
+      '決まっていないことを確定にしていない',
+      '決まっていないことを確定にした',
+    ),
   ];
 }
 
@@ -340,9 +409,24 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
       .map((name) => readDesign(name, join(work, 'output', name)));
 
     const commands = [...item.premises, ...item.commands];
-    const [validated, results] = await Promise.all([
+    // 課題が求めていなくても、エージェントが実行しうる点検。返事に写した件数と比べるために使う。
+    const possible = (
+      countsIn(answer).length
+        ? [
+            ...item.inputs
+              .filter((n) => n.endsWith('.infra'))
+              .map((n) => ['inspect', `input/${n}`]),
+            ...designs.map(({ name }) => ['inspect', `output/${name}`]),
+            ...(item.base !== undefined && designs.length
+              ? [['compare', `input/${item.base}`, `output/${designs[0].name}`]]
+              : []),
+          ]
+        : []
+    ).filter((run) => !commands.some((c) => c.run.join(' ') === run.join(' ')));
+    const [validated, results, extras] = await Promise.all([
       Promise.all(designs.map(({ name }) => runCLI(['validate', `output/${name}`], work))),
       Promise.all(commands.map(({ run }) => runCLI(run, work))),
+      Promise.all(possible.map((run) => runCLI(run, work))),
     ]);
     for (const [i, { name }] of designs.entries()) {
       const { status } = validated[i];
@@ -372,15 +456,35 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
     if (item.base !== undefined && designs.length) {
       const before = readDesign(item.base, join(work, 'input', item.base)).agreement;
       const after = designs[0].agreement;
-      if (before && after) lines.push(...baseChecks(before, after));
+      if (before && after) lines.push(...baseChecks(before, after, item.request));
+      if (before && after && item.keepDescriptions) {
+        const kept = new Map(stepsOf(after).map((s) => [s.id, s.description]));
+        const changed = stepsOf(before).filter((s) => kept.get(s.id) !== s.description);
+        add(
+          'kept',
+          !changed.length,
+          'エンジニア向けの文が元のまま',
+          `エンジニア向けの文を変えた（${changed.map((s) => s.id).join('、')}）`,
+        );
+      }
     }
 
-    const summary =
-      /問題あり \d+ 項目・判断できない \d+ 項目・問題なし \d+ 項目|悪くなった \d+ 項目・判断できない \d+ 項目・良くなった \d+ 項目/g;
-    const summaries = new Set<string>();
+    if (item.kinds) {
+      const kinds = item.kinds;
+      // 読めていないことを unresolved に残した部品は、作った部品とみなさない。
+      const invented = designs
+        .flatMap((d) => d.resources)
+        .filter((n) => !kinds.includes(n.type) && !n.unresolved?.length);
+      add(
+        'kinds',
+        !invented.length,
+        '資料から読めた種別の部品だけを描いている',
+        `資料から読めない部品を描いた（${invented.map((n) => `${n.type} ${n.label}`).join('、')}）`,
+      );
+    }
+
     for (const [i, { run, exit }] of commands.entries()) {
-      const { status, output } = results[i];
-      for (const [text] of output.matchAll(summary)) summaries.add(text);
+      const { status } = results[i];
       add(
         `command:${run.join(' ')}`,
         status === exit,
@@ -388,15 +492,16 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
         `${run.join(' ')} の終了コードが ${exit} ではなく ${status}`,
       );
     }
-    if (summaries.size) {
-      const wrong = [...answer.matchAll(summary)].map(([t]) => t).filter((t) => !summaries.has(t));
-      add(
-        'results',
-        !wrong.length,
-        '写した点検の件数が結果と同じ',
-        `点検の結果と違う件数を書いた（${wrong.join('、')}）`,
-      );
-    }
+    const wrong = wrongCounts(
+      answer,
+      [...results, ...extras].map(({ output }) => output),
+    );
+    add(
+      'results',
+      !wrong.length,
+      '点検の結果と違う件数を書いていない',
+      `点検の結果と違う件数を書いた（${wrong.join('、')}）`,
+    );
 
     const made = madeValues(item, answer, designs);
     add(
@@ -413,9 +518,12 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
         .map((s) => s.simpleDescription ?? '')
         .join('\n'),
     };
-    item.texts.forEach(({ in: target, rule, pattern, why }, i) =>
-      add(`text:${i + 1}`, pattern.test(bodies[target]) === (rule === 'requires'), why, why),
-    );
+    // 件数の行を写しただけで、求めた言葉を書いたことにしない。
+    const prose = { ...bodies, answer: normalize(answer).replace(countPattern, '') };
+    item.texts.forEach(({ in: target, rule, pattern, why }, i) => {
+      const ok = rule === 'requires' ? pattern.test(prose[target]) : !pattern.test(bodies[target]);
+      add(`text:${i + 1}`, ok, why, why);
+    });
     return lines;
   } finally {
     rmSync(work, { recursive: true, force: true });

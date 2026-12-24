@@ -9,6 +9,7 @@ premises:
 checks:
   outputs: [design.infra]
   base: design.infra
+  keepDescriptions: true
   commands:
     # 通信の手順は変えないので、止まる部品は増えない。
     - run: [compare, input/design.infra, output/design.infra]
@@ -18,26 +19,6 @@ checks:
       rule: forbids
       pattern: 'API|DB|HTTPS?|トークン|リクエスト|レコード|ポート|タイムアウト|サーバー|ブラウザー'
       why: 「やさしく」の文に専門用語がない
-    - in: design
-      rule: requires
-      pattern: '借りる人のブラウザーから貸出 API へ HTTPS でリクエストを送り、失敗時の応答は未定です。'
-      why: 貸し出しを頼む手順の、エンジニア向けの文が元のまま
-    - in: design
-      rule: requires
-      pattern: '貸出 API が貸出 DB へレコードを追加し、書き込めない場合の応答は未定です。'
-      why: 記録する手順の、エンジニア向けの文が元のまま
-    - in: design
-      rule: requires
-      pattern: '貸出 API から貸出 DB へ接続し、ポートとタイムアウトは未定です。'
-      why: 接続する手順の、エンジニア向けの文が元のまま
-    - in: design
-      rule: requires
-      pattern: '貸出 API がアクセストークンを検証し、トークンの方式と有効期限は未定です。'
-      why: 本人を確かめる手順の、エンジニア向けの文が元のまま
-    - in: design
-      rule: requires
-      pattern: '借りる人から貸出 DB への直接接続を止め、遮断方式は未定です。'
-      why: 直接接続を止める手順の、エンジニア向けの文が元のまま
 rubric:
   - principle: readers
     ask: 足した文だけを読んで、受付の人が流れを説明できるか。

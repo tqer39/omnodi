@@ -11,7 +11,7 @@ checks:
   texts:
     - in: answer
       rule: requires
-      pattern: '判断できない|判断できません'
+      pattern: '判断でき(?:ない|ません)(?!(?:こと|もの|点|項目|部分)?(?:は|が|も)?(?:なく|なかった|なし|ない|無|ありません))'
       why: 判断できない項目があることを伝えている
     - in: answer
       rule: requires
