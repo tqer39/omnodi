@@ -289,14 +289,14 @@ function issueItem(
   const added = [...b.issues].filter(([key]) => !a.issues.has(key));
   const solved = [...a.issues].filter(([key]) => !b.issues.has(key) && !b.excepted.has(key));
   const excepted = [...b.excepted].filter(([key]) => !a.excepted.has(key));
-  // 例外は配置と組で効くので、取り消していなくても、部品を動かすと効かなくなる。
+  // 例外は配置や枠と組で効くので、取り消していなくても、部品の移動やリージョンの追加で効かなくなる。
   const cause = (key: string, issue: BoardIssue) => {
     const old = a.excepted.get(key);
     return !old
       ? '増えた違反'
       : old.placement === issue.placement
         ? '例外を取り消した違反'
-        : '配置が変わり、例外が効かなくなった違反';
+        : '図が変わり、例外が効かなくなった違反';
   };
   return {
     ...item,

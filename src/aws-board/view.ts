@@ -378,6 +378,7 @@ export function mountAWSBoard(root: HTMLElement): void {
       render();
     } else if (action === 'compare-files') {
       revision++;
+      requirementsOpen = false;
       comparison.openFiles();
       render();
     } else if (action === 'baseline') {

@@ -122,7 +122,7 @@ test('比較: 例外は件数から分け、取り消せば増えた違反に数
   assert.equal(moved.exceptions.length, 0);
   const lapsed = item(excepted, moved, 'placement');
   assert.equal(lapsed.status, 'worse');
-  assert.match(lapsed.notes.join(), /^配置が変わり、例外が効かなくなった違反：/);
+  assert.match(lapsed.notes.join(), /^図が変わり、例外が効かなくなった違反：/);
   assert.equal(item(excepted, excepted, 'placement').status, 'same');
   assert.equal(item(excepted, chain('both'), 'placement').status, 'same');
   const both = moveBoardNode(before, 'rds1', 'data', 'a');
@@ -339,6 +339,18 @@ test('CLI compare: 例の出力と終了コード 0・2・3・1', () => {
   const agreement = cli(two, 'examples/agreement-order.infra');
   assert.equal(agreement.status, 1);
   assert.match(agreement.stderr, /比べられるのは AWS 構成図だけです/);
+});
+test('比較: 部品を動かさず枠を変えて水準の例外が外れたときも、取り消したとは言わない', () => {
+  const board = configureBoard(generateAWSRequirements(initialAnswers()), 3, 2);
+  const issue = boardIssues(board).find((i) => i.rule === 'level-regions')!;
+  const excepted = exceptBoardIssue(board, issue, '架空の検証用の理由');
+  const renamed = structuredClone(excepted);
+  const second = boardRegions(renamed)[1].id;
+  renamed.exceptions = [];
+  assert.match(item(excepted, renamed, 'level').notes.join(), /例外を取り消した違反/);
+  const json = JSON.stringify(renamed).replaceAll(JSON.stringify(second), '"region_other"');
+  const notes = item(excepted, JSON.parse(json) as AWSBoard, 'level').notes.join();
+  assert.match(notes, /図が変わり、例外が効かなくなった違反/);
 });
 test('比較: 1 つの障害を両方の図に当て、図にない AZ と部品は「ない」とする', () => {
   const before = chain('both');

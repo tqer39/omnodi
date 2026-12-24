@@ -210,7 +210,7 @@ test('点検しない図、例外、判断できない項目を分けて出す',
 
   const moved = moveBoardNode(excepted, 'ecs1', 'application', 'c');
   await page.locator('#compare-after').setInputFiles(json('moved.json', moved));
-  await expect(row(page, 'placement')).toContainText('配置が変わり、例外が効かなくなった違反');
+  await expect(row(page, 'placement')).toContainText('図が変わり、例外が効かなくなった違反');
 
   const free = editAWSBoard(base, (d) => {
     d.mode = 'free';
@@ -226,6 +226,8 @@ test('DSL は CLI の compare と同じく配置を点検し、読めないフ�
   page,
 }) => {
   await page.goto(offline);
+  // 要件の質問の途中から比べても、編集画面に戻れる。
+  await page.getByRole('button', { name: '要件から始める' }).click();
   await page.getByRole('button', { name: '2 つの案を比べる' }).click();
   for (const [side, name] of [
     ['before', 'aws-board-2az.infra'],
@@ -242,7 +244,8 @@ test('DSL は CLI の compare と同じく配置を点検し、読めないフ�
   await expect(page.locator('.compare-file').nth(1)).toContainText('aws-board-3az.infra');
   // 修正後の案を編集に移すと、修正前は比べる相手として残る。
   await page.getByRole('button', { name: '修正後を編集' }).click();
-  await expect(page.locator('#board-svg .board-cell')).not.toHaveCount(0);
+  await expect(page.locator('#board-requirements')).toBeHidden();
+  await expect(page.locator('#board-svg')).toBeVisible();
   await expect(page.locator('#board-az-count')).toHaveValue('3');
   await expect(page.locator('#board-baseline')).toContainText('aws-board-2az.infra');
 });
