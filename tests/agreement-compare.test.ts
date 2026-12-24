@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { compareAgreements, type AgreementSide } from '../src/core/agreement-compare.js';
+import { writeAgreementDraft } from '../src/core/agreement-editor.js';
 import { comparisonExitCode, comparisonLines } from '../src/core/comparison.js';
 import { parseDSL } from '../src/core/parser.js';
 
@@ -24,7 +25,7 @@ function chain(steps: string, parts = 'abcd', extra: Record<string, string> = {}
   return side(
     `diagram "x" { agreement {
 ${[...parts].map((id) => `component ${id} "部品 ${id}" role="役割" { ${extra[id] ?? ''} }`).join('\n')}
-flow f "流れ" { chapter one "章" components=[${[...parts].join(', ')}] {
+flow main "流れ" { chapter one "章" components=[${[...parts].join(', ')}] {
 ${steps
   .split(' ')
   .map(
@@ -173,6 +174,57 @@ test('判断できない図を「変わらない」や「問題なく続く」�
   assert.match(stop(entry, 'b').after, /流れの入口/);
 });
 
+test('終点をたどれない流れの部品は、▲/△ の増減に数えず判断できないとする', () => {
+  const good = chain('a>b b>c d>e e>f', 'abcdef');
+  const lost = chain('a>b b>c d>e e>f f>e', 'abcdef');
+  for (const [before, after, counts, note] of [
+    [
+      good,
+      lost,
+      ['▲ 4 件・△ 0 件', '▲ 2 件・△ 0 件・判断できない 2 件'],
+      '▲止まると全体停止 → 判断できない',
+    ],
+    [
+      lost,
+      good,
+      ['▲ 2 件・△ 0 件・判断できない 2 件', '▲ 4 件・△ 0 件'],
+      '判断できない → ▲止まると全体停止',
+    ],
+  ] as const) {
+    const result = compareAgreements(before, after);
+    const [points] = result.items;
+    assert.equal(points.status, 'unknown');
+    assert.deepEqual([points.before, points.after], counts);
+    assert.deepEqual(points.notes, [`部品 e：${note}`, `部品 f：${note}`]);
+    for (const id of ['e', 'f']) assert.equal(stop(result, id).status, 'unknown');
+    for (const id of ['b', 'c']) assert.equal(stop(result, id).status, 'same');
+    assert.equal(comparisonExitCode(result), 3);
+  }
+  // ほかの部品が本当に悪くなっていれば、判断できない部品があっても「悪くなった」とする。
+  const worse = compareAgreements(good, chain('a>g g>b b>c d>e e>f f>e', 'abcdefg'));
+  assert.equal(worse.items[0].status, 'worse');
+  assert.equal(comparisonExitCode(worse), 2);
+  // 良くなった部品だけがほかにあっても、「良くなった」とは言い切らない。
+  const better = compareAgreements(chain('a>g g>b b>c d>e e>f f>e', 'abcdefg'), good);
+  assert.equal(better.items[0].status, 'unknown');
+});
+
+test('終点をたどれない流れも通る △ の部品を、重くなった・軽くなったとしない', () => {
+  // b は a の流れでは一部停止。d の流れの終点をたどれるときだけ、全体停止と分かる。
+  const good = chain('a>b b>c a>g d>b b>e', 'abcdeg');
+  const lost = chain('a>b b>c a>g d>b b>e e>b', 'abcdeg');
+  const [ahead, back] = [compareAgreements(good, lost), compareAgreements(lost, good)];
+  for (const result of [ahead, back]) {
+    assert.equal(result.items[0].status, 'unknown');
+    assert.equal(stop(result, 'b').status, 'unknown');
+    assert.equal(comparisonExitCode(result), 3);
+  }
+  assert.ok(
+    ahead.items[0].notes.some((n) => /部品 b：.*△.*ほかの流れは判断できない/.test(n)),
+    ahead.items[0].notes.join(),
+  );
+});
+
 const cli = (...args: string[]) =>
   spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'compare', ...args], {
     encoding: 'utf8',
@@ -193,6 +245,8 @@ test('CLI は章どうしとファイルどうしを比べ、終了コードで�
     const order = 'examples/agreement-order.infra';
     assert.equal(cli(order, order).status, 0);
     const board = 'tests/fixtures/aws-board-2az.infra';
+    const saved = join(folder, 'saved.json');
+    writeFileSync(saved, writeAgreementDraft(side(plans, 'before').agreement));
     for (const [args, message] of [
       [[file], /--with-chapter/],
       [[file, '--chapter', 'before'], /--with-chapter/],
@@ -202,6 +256,8 @@ test('CLI は章どうしとファイルどうしを比べ、終了コードで�
       [[file, copy, '--chapter'], /章の ID を 1 つ/],
       [[file, copy, '--chapter', 'before', '--out', 'x'], /修正前と修正後のファイル/],
       [[board, board, '--chapter', 'before'], /合意用の設計で指定/],
+      [[saved, saved], /saved\.json：合意用の設計の比較には \.infra を指定/],
+      [[saved, '--chapter', 'before', '--with-chapter', 'after'], /\.infra を指定/],
       [[board, order], /AWS 構成図と合意用の設計は比べられません/],
     ] as const) {
       const result = cli(...args);

@@ -69,6 +69,11 @@ const svgText = (
  * 見た目の空き 16px に、注記の枠線（0.5）と、相手のいちばん太い線（止める印 5、印付きの部品の枠 3.5）の半分ずつを足す。
  */
 const pointNoteGap = 16 + 0.5 / 2 + 5 / 2;
+/**
+ * 部品の上へ入る線を避けるとき、印の注記を折り返す文字数。6 は「▲ 止まると」と「全体停止」、
+ * 9 は「変更・▲ 止まると」と「全体停止」に分かれる幅。
+ */
+const narrowPointColumns = [6, 9];
 /** 部品の中の名前・補助行・設定値の行の間。 */
 const nodeTextGap = 2;
 /** 図に描く箱。1 台あれば動く組をまとめた箱は、入っている部品と箱に書く文を持つ。 */
@@ -576,16 +581,51 @@ export function drawAgreementFigure(
       n.y - (a.y + a.height) > pointNear
     );
   };
-  const distant = new Set([
-    ...annotations.filter((a) => a.point !== undefined && apart(a)).map((a) => a.point!),
-    ...requests
-      .filter((r) => r.point !== undefined && !annotations.some((a) => a.id === r.id))
-      .map((r) => r.point!),
-  ]);
+  const distantPoints = () =>
+    new Set([
+      ...annotations.filter((a) => a.point !== undefined && apart(a)).map((a) => a.point!),
+      ...requests
+        .filter((r) => r.point !== undefined && !annotations.some((a) => a.id === r.id))
+        .map((r) => r.point!),
+    ]);
+  let distant = distantPoints();
+  // 比べる画面では、部品の上へ入る線の横にも置けるよう、離れた注記だけを狭く折り返して置き直す。
+  // 編集画面と書き出しの置き方は変えない。
+  if (marks) {
+    for (const id of distant) {
+      const request = requests.find((r) => r.point === id)!;
+      const node = layout.nodes.find((n) => n.component.id === id)!;
+      const { anchor } = request;
+      const usual = annotations;
+      const fits = narrowPointColumns.some((columns) => {
+        const height = wrap(request.text, columns).length * (font + 4) + 8;
+        request.columns = columns;
+        request.anchor = { x: anchor.x, y: node.y - pointNoteGap - height / 2 };
+        annotations = place();
+        const retried = distantPoints();
+        // 省略した文や、ほかの注記を部品から離す置き方は使わない。
+        return (
+          !retried.has(id) &&
+          !annotations.find((a) => a.id === request.id)!.shortened &&
+          [...retried].every((other) => distant.has(other))
+        );
+      });
+      if (fits) continue;
+      delete request.columns;
+      request.anchor = anchor;
+      annotations = usual;
+    }
+    distant = distantPoints();
+  }
   if (distant.size) {
     for (const r of requests)
       if (r.point !== undefined && distant.has(r.point)) r.text = pointText(r.point, true);
     annotations = place();
+    // 部品名を足して長くなった注記が、部品の隣の場所を奪ったときは、隣に置ける注記から先に置く。
+    if (marks && [...distantPoints()].some((id) => !distant.has(id))) {
+      requests.sort((a, b) => Number(distant.has(a.point!)) - Number(distant.has(b.point!)));
+      annotations = place();
+    }
   }
   // 印の注記は、置けたかどうかに関わらず、読み上げと一覧に部品名付きの全文を残す。
   for (const a of annotations)

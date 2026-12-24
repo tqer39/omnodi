@@ -64,6 +64,34 @@ test('章を 2 つ選び、compare と同じ判定を表と左右の図に出す
   expect(new Set(ids).size).toBe(ids.length);
 });
 
+test('部品名のない注記は、ほかの注記に押し出されず部品の隣に付く', async ({ page }) => {
+  const order = readFileSync('examples/agreement-order.infra', 'utf8');
+  await page.goto(offline);
+  await chooseFiles(page);
+  await page.locator('#compare-before').setInputFiles(infra('before.infra', order));
+  await page
+    .locator('#compare-after')
+    .setInputFiles(infra('after.infra', order.replace(/(component \w+ ")([^"]*)"/g, '$1$2改"')));
+  await page.getByRole('button', { name: /^処理の流れ（/ }).click();
+  const unnamed = await page.locator('[data-point]').evaluateAll((notes) =>
+    notes
+      .filter((note) => !note.querySelector('text')!.textContent!.includes('：'))
+      .map((note) => {
+        const id = (note as SVGElement).dataset.point;
+        const part = note
+          .closest('.compare-figure')!
+          .querySelector<SVGGraphicsElement>(`[data-component="${id}"] > rect`)!
+          .getBBox();
+        const box = note.querySelector('rect')!.getBBox();
+        const across = Math.max(part.x - box.x - box.width, box.x - part.x - part.width);
+        const down = Math.max(part.y - box.y - box.height, box.y - part.y - part.height);
+        return across <= 0 && down <= 20;
+      }),
+  );
+  expect(unnamed.length).toBeGreaterThan(0);
+  expect(unnamed).not.toContain(false);
+});
+
 test('ネットワークのほかの観点では、手順と部品の違いだけを出す', async ({ page }) => {
   await compareChapters(page);
   await page.getByRole('button', { name: /^処理の流れ（/ }).click();
@@ -85,6 +113,22 @@ for (const [width, height] of [
   }) => {
     await page.setViewportSize({ width, height });
     await compareChapters(page);
+    // 上から線が入る部品でも、▲ の注記は部品の上に付ける。離れたときだけ付く部品名はない。
+    for (const side of ['before', 'after']) {
+      const note = figure(page, side).locator('[data-point="records"]');
+      expect((await note.locator('text').textContent())!.replace(/\s/g, '')).toBe(
+        '▲止まると全体停止',
+      );
+      const [label, part] = await Promise.all([
+        note.locator('rect').boundingBox(),
+        figure(page, side).locator('[data-component="records"] > rect').first().boundingBox(),
+      ]);
+      expect(label!.x).toBeGreaterThanOrEqual(part!.x - 8);
+      expect(label!.x + label!.width).toBeLessThanOrEqual(part!.x + part!.width + 8);
+      const gap = part!.y - (label!.y + label!.height);
+      expect(gap).toBeGreaterThanOrEqual(16);
+      expect(gap).toBeLessThanOrEqual(20);
+    }
     const visible = (side: string, selector: string) =>
       figure(page, side).evaluate((section, target) => {
         const area = section.querySelector('.compare-scroll')!.getBoundingClientRect();

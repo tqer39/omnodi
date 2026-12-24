@@ -15,10 +15,13 @@ import {
   type CompareStatus,
   type Comparison,
 } from './comparison.js';
+import { stepReached } from './flow-stops.js';
 import {
   agreementSinglePoints,
+  agreementStepFlows,
   agreementUnread,
   unreachedNote,
+  withRedundancies,
   type AgreementPoints,
 } from './inspection.js';
 import {
@@ -232,7 +235,28 @@ function judge({ agreement, chapter }: AgreementSide) {
   );
   const flowName = (entry: string) =>
     redundant.find((g) => g.members[0] === entry)?.label ?? label(entry);
-  return { parts, redundant, label, points, shown, rows, flowName };
+  // 終点をたどれない流れが通る部品は、ほかの流れで付いた結果より重い可能性が残る。
+  const lost = new Set<string>();
+  if (points.unreached.length) {
+    const { routes } = agreementStepFlows(withRedundancies(chapter, redundant));
+    for (const entry of points.unreached)
+      for (const route of routes) for (const id of stepReached(route, entry)) lost.add(id);
+  }
+  // 手順に出てこない部品も表では「判断できない」だが、流れを止めないことは分かっている。
+  const inFlow = new Set(
+    chapter.steps
+      .filter((s) => s.perspective === 'network' && s.intent === 'allow')
+      .flatMap((s) => [s.source, s.target]),
+  );
+  /** 印（なければ印なし）より重い可能性が残るか。1 台あれば動く組と ▲ は、ほかの流れによらず決まる。 */
+  const unsure = (id: string) => {
+    if (redundant.some((g) => g.members.includes(id))) return false;
+    const impact = points.marks.get(id);
+    if (impact) return impact === 'partial' && lost.has(id);
+    const row = rows.get(id);
+    return !!row && !row.outcome && inFlow.has(id);
+  };
+  return { parts, redundant, label, points, shown, rows, flowName, lost, unsure };
 }
 type Judged = ReturnType<typeof judge>;
 /** 部品が止まったときの、流れごとの重さ。同じ「止まる」でも、影響する流れが増えたら重くなったとみなす。 */
@@ -266,10 +290,18 @@ function stopItems(sides: [Judged, Judged]): CompareItem[] {
     else if (!x || !y) status = 'only';
     else {
       const [a, b] = [flowWeights(sides[0], x), flowWeights(sides[1], y)];
-      const steps = [...new Set([...a.keys(), ...b.keys()])].map(
-        (entry) => (b.get(entry) ?? 0) - (a.get(entry) ?? 0),
-      );
-      status = steps.some((s) => s > 0) ? 'worse' : steps.some((s) => s < 0) ? 'better' : 'same';
+      // 片方の図で終点をたどれない流れは、影響が増えたとも減ったとも言えない。
+      const unreached = new Set(sides.flatMap((s) => s.points.unreached));
+      const steps = [...new Set([...a.keys(), ...b.keys()])]
+        .filter((entry) => !unreached.has(entry))
+        .map((entry) => (b.get(entry) ?? 0) - (a.get(entry) ?? 0));
+      status = steps.some((s) => s > 0)
+        ? 'worse'
+        : sides.some((s) => s.lost.has(id))
+          ? 'unknown'
+          : steps.some((s) => s < 0)
+            ? 'better'
+            : 'same';
     }
     return [
       {
@@ -316,9 +348,12 @@ export function compareAgreements(
   const perspectives = perspective ? [perspective] : agreementPerspectives;
   const network = perspectives.includes('network');
   const judged: [Judged, Judged] | undefined = network ? [judge(before), judge(after)] : undefined;
-  const marked = ({ parts, label, points }: Judged) => ({
+  const marked = ({ parts, label, points, unsure }: Judged) => ({
     parts: new Map(
-      parts.map((c) => [c.id, { label: label(c.id), impact: points.marks.get(c.id) }]),
+      parts.map((c) => [
+        c.id,
+        { label: label(c.id), impact: points.marks.get(c.id), unsure: unsure(c.id) },
+      ]),
     ),
     unknown: points.unknown,
   });

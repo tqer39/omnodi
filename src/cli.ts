@@ -76,6 +76,15 @@ function boardFromDSL(source: string): AWSBoard {
 }
 /** 比べる片方。AWS 構成図か、合意用の設計の 1 つの章。 */
 type CompareInput = { board: AWSBoard } | { side: AgreementSide };
+const agreementCompareFormat =
+  '合意用の設計の比較には .infra を指定してください。保存ファイル（.json）は、流れを書く画面の「別の設計と比べる」で比べられます。';
+function isAgreementDraft(source: string): boolean {
+  try {
+    return /^omnodi-agreement-/.test(JSON.parse(source)?.format);
+  } catch {
+    return false;
+  }
+}
 /** 2 つのうちどちらの入力の誤りかが分かるよう、ファイル名を添える。 */
 async function loadCompareInput(
   path: string,
@@ -85,6 +94,9 @@ async function loadCompareInput(
     const source = await readFile(path, 'utf8');
     const agreement = path.endsWith('.json') ? undefined : (await loadDiagram(path)).agreement;
     if (!agreement) {
+      // 合意用の保存ファイルは画面でだけ比べられるので、使えるファイルの種類を伝える。
+      if (path.endsWith('.json') && (chapterId !== undefined || isAgreementDraft(source)))
+        throw new Error(agreementCompareFormat);
       if (chapterId !== undefined)
         throw new Error('--chapter と --with-chapter は合意用の設計で指定してください。');
       return { board: path.endsWith('.json') ? readAWSBoard(source) : boardFromDSL(source) };

@@ -289,7 +289,7 @@ const tooLargePoints = (): AgreementPoints => ({
     '手順・入口・分岐の列が多く、終点までたどる量が上限を超えるため判断できない（図が大きすぎる）',
 });
 /** 1 台あれば動く組は、残りの部品で続くので、判定の間だけ 1 つの部品とみなす。 */
-function withRedundancies(
+export function withRedundancies(
   chapter: AgreementChapter,
   redundant: AgreementRedundancy[],
 ): AgreementChapter {

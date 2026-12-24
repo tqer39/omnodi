@@ -73,19 +73,33 @@ export const labelWithId = (items: { id: string; label: string }[], id: string) 
 
 export interface MarkedParts {
   /** 2 つの図で同じ部品を指す鍵ごとの、名前と ▲/△。 */
-  parts: Map<string, { label: string; impact?: StopImpact }>;
+  parts: Map<
+    string,
+    {
+      label: string;
+      impact?: StopImpact;
+      /** 終点をたどれない流れがあり、impact（なければ印なし）より重い可能性が残る。 */
+      unsure?: boolean;
+    }
+  >;
   unknown?: string;
 }
 const impactWeight = (impact: StopImpact | undefined) =>
   impact === 'stop' ? 2 : impact === 'partial' ? 1 : 0;
+type MarkedPart = MarkedParts['parts'] extends Map<string, infer T> ? T : never;
+/** 判定できない部品は、最も軽い場合と最も重い場合の幅で見る。幅が重ならないときだけ増減が決まる。 */
+const impactRange = (part: MarkedPart | undefined) => {
+  const least = impactWeight(part?.impact);
+  return { least, most: part?.unsure ? impactWeight('stop') : least };
+};
 /** ▲/△ を件数ではなく部品ごとに比べ、1 つ直して別の 1 つを増やした図を「変わらない」としない。 */
 export function pointItem(a: MarkedParts, b: MarkedParts): CompareItem {
   const count = ({ parts, unknown }: MarkedParts) => {
     const marks = (impact: StopImpact) =>
       [...parts.values()].filter((p) => p.impact === impact).length;
-    return unknown
-      ? '判断できない'
-      : `${stopImpactLabels.stop.mark} ${marks('stop')} 件・${stopImpactLabels.partial.mark} ${marks('partial')} 件`;
+    if (unknown) return '判断できない';
+    const unsure = [...parts.values()].filter((p) => p.unsure && !p.impact).length;
+    return `${stopImpactLabels.stop.mark} ${marks('stop')} 件・${stopImpactLabels.partial.mark} ${marks('partial')} 件${unsure ? `・判断できない ${unsure} 件` : ''}`;
   };
   const item = {
     id: 'single-point',
@@ -98,21 +112,29 @@ export function pointItem(a: MarkedParts, b: MarkedParts): CompareItem {
     ...(b.unknown ? [`修正後：${b.unknown}`] : []),
   ];
   if (unknown.length) return { ...item, status: 'unknown', notes: unknown };
-  const text = (impact: StopImpact | undefined) =>
-    impact ? `${stopImpactLabels[impact].mark}${stopImpactLabels[impact].text}` : '印なし';
+  const text = ({ impact, unsure }: MarkedPart) =>
+    impact
+      ? `${stopImpactLabels[impact].mark}${stopImpactLabels[impact].text}${unsure ? '（ほかの流れは判断できない）' : ''}`
+      : unsure
+        ? '判断できない'
+        : '印なし';
   let worse = false,
-    better = false;
+    better = false,
+    unsure = false;
   const notes = [...new Set([...a.parts.keys(), ...b.parts.keys()])].flatMap((key) => {
     const [x, y] = [a.parts.get(key), b.parts.get(key)];
-    const step = impactWeight(y?.impact) - impactWeight(x?.impact);
-    if (!step) return [];
-    if (step > 0) worse = true;
-    else better = true;
-    return [
-      `${(y ?? x)!.label}：${x ? text(x.impact) : absentBefore} → ${y ? text(y.impact) : absentAfter}`,
-    ];
+    const [from, to] = [impactRange(x), impactRange(y)];
+    if (to.least > from.most) worse = true;
+    else if (to.most < from.least) better = true;
+    else if (x?.unsure || y?.unsure) unsure = true;
+    else return [];
+    return [`${(y ?? x)!.label}：${x ? text(x) : absentBefore} → ${y ? text(y) : absentAfter}`];
   });
-  return { ...item, status: worse ? 'worse' : better ? 'better' : 'same', notes };
+  return {
+    ...item,
+    status: worse ? 'worse' : unsure ? 'unknown' : better ? 'better' : 'same',
+    notes,
+  };
 }
 
 /** inspect と数字の意味をそろえる。悪くなった項目があれば、判断できない項目より先に知らせる。 */
