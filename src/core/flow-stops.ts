@@ -243,7 +243,7 @@ export interface FlowFailure {
   outcome?: FlowOutcome;
   paths: number;
   lostPaths: number;
-  /** 止まった部品に触れる線。 */
+  /** 止まった部品に触れる線と、止まる前は入口から終点まで通れたのに通れなくなった線。 */
   blocked: Set<string>;
   /** 止まった後も入口から終点まで通れる線。 */
   remaining: Set<string>;
@@ -268,6 +268,10 @@ export function flowFailure(graph: FlowGraph, failed: Set<string>): FlowFailure 
     for (const l of lines)
       if (!blocked.has(l.id) && from.has(l.source) && back.has(l.target)) remaining.add(l.id);
   }
+  // 止まった部品に触れていなくても、止まる前に通れて今は通れない線は、通れない線として示す。
+  if (failed.size)
+    for (const id of flowFailure(graph, new Set()).remaining)
+      if (!remaining.has(id)) blocked.add(id);
   const lostPaths = targets.length - alive.length;
   return {
     ...(targets.length

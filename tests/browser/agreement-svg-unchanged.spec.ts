@@ -44,8 +44,13 @@ test('印を使わない SVG の書き出しは、印の処理を通しても同
         { stdio: 'pipe' },
       );
       return readFileSync(output);
-    } catch {
-      return undefined;
+    } catch (error) {
+      // 章に手順のない観点と、コードとの対応がない章の「アプリの処理」だけを、書き出せない組み合わせとして飛ばす。
+      // それ以外の失敗は、比べる組み合わせを減らさず、そのまま落とす。
+      const stderr = String((error as { stderr?: Buffer }).stderr ?? '');
+      if (/は選べません。|書き出しに含められるコードとの対応がありません。/.test(stderr))
+        return undefined;
+      throw error;
     }
   };
   try {

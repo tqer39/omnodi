@@ -86,6 +86,9 @@ for (const [width, height] of [
       await expect(page.locator('.resilience-result')).toContainText('結果：止まる');
       await expect(page.locator('[data-action="node:ecs1"]')).toHaveClass(/failed/);
       await expect(page.locator('[data-action="node:alb1"]')).toHaveClass(/reduced/);
+      // 止まった ECS に触れない利用者→ALB も、終点へ届かなくなるので通れない線にする。
+      await expect(page.locator('.board-edge.blocked')).toHaveCount(4);
+      await expect(page.locator('.board-edge.remaining')).toHaveCount(0);
       // 筋書きを選んでも部品は動かさない。
       expect(await boxes(page)).toEqual(marked);
       await page.screenshot({

@@ -201,6 +201,20 @@ test('止めた部品の線を通れなくし、残る経路だけを数える',
   assert.deepEqual([...one.blocked].sort(), ['l1', 'l3']);
   assert.deepEqual([...one.remaining].sort(), ['l0', 'l2', 'l4']);
   assert.equal(flowFailure(g, new Set(['lb'])).outcome, 'stop');
+  // 止まった部品に触れていなくても、入口から届かなくなった線は通れない線にする。
+  const front = flowFailure(g, new Set(['lb']));
+  assert.deepEqual([...front.blocked].sort(), ['l0', 'l1', 'l2', 'l3', 'l4']);
+  assert.equal(front.remaining.size, 0);
+  // 再現：利用者→ALB→ECS→RDS で ALB を止めると、ECS→RDS も通れない。
+  const chain = graph(
+    ['user'],
+    [
+      ['user', 'alb'],
+      ['alb', 'ecs'],
+      ['ecs', 'rds'],
+    ],
+  );
+  assert.deepEqual([...flowFailure(chain, new Set(['alb'])).blocked].sort(), ['l0', 'l1', 'l2']);
   assert.equal(flowFailure(graph(['u'], []), new Set()).outcome, undefined);
 });
 
