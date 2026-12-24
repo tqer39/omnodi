@@ -48,6 +48,7 @@
   .sequence-preview-line,
   .sequence-preview-core,
   .sequence-preview-core-casing,
+  .sequence-preview-stop-casing,
   [data-preview-only],
   .emphasis-key {
     display: none !important;
@@ -772,6 +773,15 @@ nav button {
 }
 .sequence .sequence-message.preview.active.sequence-blocked path.sequence-preview-core {
   stroke: var(--danger);
+}
+.sequence .sequence-message.preview path.sequence-preview-stop-casing {
+  stroke: var(--paper);
+  stroke-width: 8;
+  stroke-linecap: square;
+  stroke-dasharray: none;
+}
+.sequence .sequence-message.preview path.sequence-stop {
+  stroke-width: 3;
 }
 .sequence .sequence-message.preview:not(.active) text {
   fill: var(--preview);
