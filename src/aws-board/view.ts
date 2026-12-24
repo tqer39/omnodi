@@ -108,7 +108,8 @@ export function mountAWSBoard(root: HTMLElement): void {
   let renderedSelection: string | undefined;
   let hoveredIssue: string | undefined, focusedIssue: string | undefined;
   let lastIssueInteraction: 'pointer' | 'focus' = 'pointer';
-  const history: AWSBoard[] = [];
+  type Session = ReturnType<typeof snapshot>;
+  const history: { board: AWSBoard; session?: Session }[] = [];
   const nameDrafts = new Map<string, string>();
   const reasonDrafts = new Map<string, string>();
   root.innerHTML = `<header><div><span class="brand">Omnodi</span><h1>AWS 構成図</h1></div><section id="board-boundaries" class="tools" aria-label="構成の枠"></section><div class="tools">${button('今の図を修正前にする', 'baseline')}${button('取り消す', 'undo', 'aria-label="変更を取り消す"')}${button('保存', 'save', 'aria-label="ファイルに保存"')}${button('開く', 'open', 'aria-label="保存した設計を開く"')}${button('違反 0 件', 'checks', 'aria-controls="board-checks"')}<input id="board-open" type="file" accept=".json,.infra" hidden /></div></header><div id="board-message" role="alert"></div><section id="board-modes" class="modes" aria-label="設計の自由度"></section><div class="board-workbench"><section class="workspace"><div id="board-palette" class="palette" aria-label="置く部品"></div><div class="guide-row"><p id="board-guide" role="status"></p><div id="board-resilience-controls" class="resilience-controls" role="group" aria-label="止まる部品と障害の筋書き"></div></div><section id="board-resilience" class="resilience" aria-label="止まる部品と障害の筋書きの結果"></section><div class="board-scroll" tabindex="0" aria-label="図のスクロール領域"><svg id="board-svg" role="group" aria-label="AWS 構成図"></svg></div></section><aside id="board-side" class="board-side"><section id="board-inspector" aria-label="選んだ部品の編集"></section><section id="board-checks" aria-label="図から分かる違反の点検"></section></aside></div><footer>${button('悪い例を入れる', 'example')}${button('白紙に戻す', 'clear')}<span>状態と破線の複製は設計上の意図です。保存していない設計は、再読み込みすると失われます。</span></footer>`;
@@ -121,48 +122,54 @@ export function mountAWSBoard(root: HTMLElement): void {
   root.querySelector('header')!.insertBefore(el('board-modes'), el('board-boundaries'));
   // 修正前は保存形式に足さず、画面を開いている間だけ持つ。
   let baseline: { board: AWSBoard; name: string } | undefined;
-  /** 「修正後を編集」で入れ替える前の編集内容。図のほか、履歴に残らないものも戻せるようにする。 */
-  let replaced: { board: AWSBoard; depth: number; closed?: true; restore: () => void } | undefined;
-  function snapshot(): NonNullable<typeof replaced> {
-    const saved = { baseline, answers, selected, selectedEdge, exceptionKey, showChecks };
-    const names = [...nameDrafts],
-      reasons = [...reasonDrafts];
+  /** 直前の「修正後を編集」で入れ替える前の図と編集内容。画面で戻せることを案内する間だけ持つ。 */
+  let replaced: { board: AWSBoard; session: Session } | undefined;
+  /** 図の履歴には残らない編集内容。図を丸ごと入れ替えるときは、図と組にして履歴へ入れる。 */
+  function snapshot() {
     return {
-      board,
-      depth: history.length,
-      restore: () => {
-        ({ baseline, answers, selected, selectedEdge, exceptionKey, showChecks } = saved);
-        nameDrafts.clear();
-        reasonDrafts.clear();
-        for (const [key, value] of names) nameDrafts.set(key, value);
-        for (const [key, value] of reasons) reasonDrafts.set(key, value);
-        replaced = undefined;
-      },
+      baseline,
+      replaced,
+      answers: structuredClone(answers),
+      selected,
+      selectedEdge,
+      exceptionKey,
+      showChecks,
+      names: [...nameDrafts],
+      reasons: [...reasonDrafts],
     };
+  }
+  function restoreSession(session: Session): void {
+    resetInteraction();
+    ({ baseline, replaced, selected, selectedEdge, exceptionKey, showChecks } = session);
+    answers = structuredClone(session.answers);
+    for (const [key, value] of session.names) nameDrafts.set(key, value);
+    for (const [key, value] of session.reasons) reasonDrafts.set(key, value);
   }
   const comparison = mountComparison(el('board-comparison'), {
     close: () => render('compare-files'),
     edit: (before, after) => {
       // 「今の図」と比べていたときは、書きかけの名前や理由を残して戻る。
-      if (after === board) {
-        baseline = before;
+      if (after === board && before === baseline) {
         render('compare-baseline');
         return;
       }
-      const previous = snapshot();
+      const previous = { board, session: snapshot() };
+      const content = writeAWSBoard(board);
       const nothing =
         !baseline &&
         !nameDrafts.size &&
         !reasonDrafts.size &&
-        writeAWSBoard(board) === writeAWSBoard(emptyAWSBoard());
+        [emptyAWSBoard(), after].some((b) => writeAWSBoard(b) === content);
       apply(
         () => after,
         'compare-baseline',
         () => {
           baseline = before;
-          replaced = nothing ? undefined : previous;
-          resetInteraction();
+          // 失うものがない入れ替えでは、前の入れ替えの案内を消さない。
+          if (!nothing) replaced = previous;
+          if (after !== previous.board) resetInteraction();
         },
+        previous.session,
       );
     },
   });
@@ -213,17 +220,23 @@ export function mountAWSBoard(root: HTMLElement): void {
   }
   window.addEventListener('resize', revealSelection);
   root.addEventListener('toggle', revealSelection, true);
-  function apply(next: () => AWSBoard, focus?: string, after?: () => void): boolean {
+  /** session を渡すと、図が同じでも履歴に入れ、取り消したときに編集内容も戻す。 */
+  function apply(
+    next: () => AWSBoard,
+    focus?: string,
+    after?: () => void,
+    session?: Session,
+  ): boolean {
     try {
       const candidate = next();
-      if (writeAWSBoard(candidate) === writeAWSBoard(board)) {
+      if (!session && writeAWSBoard(candidate) === writeAWSBoard(board)) {
         after?.();
         report('');
         render(focus);
         return true;
       }
       const candidateLayout = layoutKeepingEdit(candidate);
-      history.push(board);
+      history.push({ board, session });
       board = candidate;
       layout = candidateLayout.layout;
       if (candidateLayout.pointsOff) showPoints = false;
@@ -247,10 +260,9 @@ export function mountAWSBoard(root: HTMLElement): void {
     ))
       part.hidden = requirementsOpen || comparison.open;
     root.querySelector<HTMLElement>('.board-entry')!.hidden = comparison.open;
-    el('board-baseline').hidden =
-      !(baseline || (replaced && !replaced.closed)) || requirementsOpen || comparison.open;
+    el('board-baseline').hidden = !(baseline || replaced) || requirementsOpen || comparison.open;
     el('board-baseline').innerHTML =
-      `${replaced && !replaced.closed ? `<p role="status">編集中だった図と修正前を、比べたファイルに入れ替えました。書きかけの名前と例外の理由も含めて、元に戻せます。</p>${button('入れ替える前に戻す', 'restore-replaced')}${button('この案内を閉じる', 'dismiss-replaced')}` : ''}${
+      `${replaced ? `<p role="status">編集中だった図と修正前を、比べたファイルに入れ替えました。書きかけの名前と例外の理由も含めて、元に戻せます。</p>${button('入れ替える前に戻す', 'restore-replaced')}${button('この案内を閉じる', 'dismiss-replaced')}` : ''}${
         baseline
           ? `<p>修正前：<strong>${esc(baseline.name)}</strong>。ここからの編集が修正後になります。修正前はこの画面の中だけにあり、再読み込みすると消えます。</p>${button('修正前と比べる', 'compare-baseline')}${button('修正前を外す', 'clear-baseline')}`
           : ''
@@ -429,11 +441,15 @@ export function mountAWSBoard(root: HTMLElement): void {
       report('');
       render('compare-baseline');
     } else if (action === 'restore-replaced' && replaced) {
-      const { board: previous, restore } = replaced;
-      apply(() => previous, 'undo', restore);
+      const { board: previous, session } = replaced;
+      apply(
+        () => previous,
+        'undo',
+        () => restoreSession(session),
+        snapshot(),
+      );
     } else if (action === 'dismiss-replaced') {
-      // 案内を閉じても、「取り消す」で戻したときは修正前と書きかけも戻す。
-      if (replaced) replaced.closed = true;
+      replaced = undefined;
       render('undo');
     } else if (action === 'clear-baseline') {
       baseline = undefined;
@@ -615,13 +631,14 @@ export function mountAWSBoard(root: HTMLElement): void {
       let restored: BoardLayout;
       let pointsOff: string | undefined;
       try {
-        ({ layout: restored, pointsOff } = layoutKeepingEdit(history.at(-1)!));
+        ({ layout: restored, pointsOff } = layoutKeepingEdit(history.at(-1)!.board));
       } catch (error) {
         report(error instanceof Error ? error.message : '元に戻せませんでした。');
         return;
       }
       const previousAnswers = JSON.stringify(board.requirements?.answers);
-      board = history.pop()!;
+      const previous = history.pop()!;
+      board = previous.board;
       if (JSON.stringify(board.requirements?.answers) !== previousAnswers)
         answers = structuredClone(board.requirements?.answers ?? initialAnswers());
       layout = restored;
@@ -630,7 +647,7 @@ export function mountAWSBoard(root: HTMLElement): void {
       report(pointsOff ?? '');
       selected = picked = linking = selectedEdge = exceptionKey = undefined;
       // 入れ替えを取り消したときは、図だけでなく修正前と書きかけも戻す。
-      if (replaced?.board === board && replaced.depth === history.length) replaced.restore();
+      if (previous.session) restoreSession(previous.session);
       render('undo');
     } else if (action === 'clear') apply(() => emptyAWSBoard(), undefined, resetInteraction);
     else if (action === 'example') apply(() => example(board.mode), undefined, resetInteraction);
