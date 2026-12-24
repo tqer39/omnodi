@@ -21,7 +21,8 @@ import {
   includesPrivateSource,
   AgreementSVGUnavailableError,
 } from './export-agreement.js';
-import { readAWSBoard } from './core/aws-board.js';
+import { readAWSBoard, type AWSBoard } from './core/aws-board.js';
+import { compareAWSBoards, comparisonExitCode, comparisonLines } from './core/aws-board-compare.js';
 import {
   inspectAWSBoard,
   inspectAgreement,
@@ -30,7 +31,7 @@ import {
   type InspectionReport,
 } from './core/inspection.js';
 
-const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
+const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra>\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n  compare: AWS 構成図の 2 案を比べます。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
 export async function loadDiagram(path: string): Promise<Diagram> {
   const source = await readFile(path, 'utf8');
@@ -63,10 +64,27 @@ async function inspectFile(path: string, chapter?: string): Promise<InspectionRe
     return inspectAgreement(diagram.agreement, chapter);
   }
   if (chapter !== undefined) throw new Error('--chapter は合意用の設計で指定してください。');
-  // DSL には点検の方針を書けないため、置き場所の点検（Well-Architected）として扱う。
+  return inspectAWSBoard(boardFromDSL(source));
+}
+/** DSL には点検の方針を書けないため、置き場所の点検（Well-Architected）として扱う。 */
+function boardFromDSL(source: string): AWSBoard {
   const board = readAWSBoard(source, true);
   board.mode = 'wa';
-  return inspectAWSBoard(board);
+  return board;
+}
+/** 2 つのうちどちらの入力の誤りかが分かるよう、ファイル名を添える。 */
+async function loadBoard(path: string): Promise<AWSBoard> {
+  try {
+    const source = await readFile(path, 'utf8');
+    if (path.endsWith('.json')) return readAWSBoard(source);
+    if ((await loadDiagram(path)).agreement)
+      throw new Error('compare で比べられるのは AWS 構成図だけです。');
+    return boardFromDSL(source);
+  } catch (error) {
+    throw new Error(`${path}：${error instanceof Error ? error.message : '読み込めません。'}`, {
+      cause: error,
+    });
+  }
 }
 
 async function main(args: string[]) {
@@ -82,6 +100,14 @@ async function main(args: string[]) {
     const result = await checkAgreementSource(await loadDiagram(input), clones);
     console.log(result.lines.join('\n'));
     if (result.unverified) process.exitCode = 2;
+    return;
+  }
+  if (command === 'compare') {
+    if (rest.length !== 1 || rest[0].startsWith('--'))
+      throw new Error('compare には、修正前と修正後のファイルを 1 つずつ指定してください。');
+    const comparison = compareAWSBoards(await loadBoard(input), await loadBoard(rest[0]));
+    console.log(comparisonLines(comparison).join('\n'));
+    process.exitCode = comparisonExitCode(comparison);
     return;
   }
   const options: Record<string, string> = {};
@@ -279,7 +305,9 @@ main(process.argv.slice(2)).catch((error: unknown) => {
     return;
   }
   if (
-    (['html', 'svg', 'png', 'pdf', 'trace-check', 'inspect'].includes(process.argv[2] ?? '') ||
+    (['html', 'svg', 'png', 'pdf', 'trace-check', 'inspect', 'compare'].includes(
+      process.argv[2] ?? '',
+    ) ||
       process.argv.includes('--style')) &&
     error instanceof Error
   )

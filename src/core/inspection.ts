@@ -1,5 +1,5 @@
 import { boardIssues, boardNodes, type AWSBoard, type BoardRule } from './aws-board.js';
-import { boardSinglePoints } from './aws-board-failure.js';
+import { boardSinglePoints, type BoardSinglePoints } from './aws-board-failure.js';
 import {
   splitReadingNote,
   stepFlowImpacts,
@@ -71,7 +71,7 @@ export function inspectionExitCode(report: InspectionReport): 0 | 2 | 3 {
   return c.fail ? 2 : c.unknown || !report.results.length ? 3 : 0;
 }
 
-const boardUnread = [
+export const boardUnread = [
   'IAM の中身',
   '実際の設定',
   '通信の成立',
@@ -114,6 +114,33 @@ const impactNote = (
   return [...groups].map(([key, ids]) => `${key}：${ids.join('、')}`).join('／');
 };
 
+/** 図からは判断できない項目。点検と 2 案の比較で、同じ条件と文を使う。 */
+export function outsideServicesCheck(
+  board: AWSBoard,
+  points: BoardSinglePoints,
+): CheckResult | undefined {
+  if (!points.outside.length) return undefined;
+  const label = (id: string) => boardNodes(board).find((n) => n.id === id)?.label ?? id;
+  return {
+    id: 'outside-services',
+    label: '経路上の VPC の外のサービスの止まり方',
+    group: 'other',
+    status: 'unknown',
+    note: `${points.outside.map(label).join('、')}：AZ の配置が図にないため範囲の外`,
+  };
+}
+export function domesticCheck(board: AWSBoard): CheckResult | undefined {
+  const domestic = board.requirements?.answers.domestic;
+  if (domestic === undefined || domestic === 1) return undefined;
+  return {
+    id: 'domestic',
+    label: 'データを国内だけに置く',
+    group: 'other',
+    status: 'unknown',
+    note: domestic === 2 ? '決まりがあるかが未定' : '実際のリージョン設定を読まないため範囲の外',
+  };
+}
+
 export function inspectAWSBoard(board: AWSBoard): InspectionReport {
   const placement = board.mode === 'wa';
   const requirements = !!board.requirements;
@@ -147,14 +174,8 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
           }
         : { status: 'pass' }),
   });
-  if (points.outside.length)
-    results.push({
-      id: 'outside-services',
-      label: '経路上の VPC の外のサービスの止まり方',
-      group: 'other',
-      status: 'unknown',
-      note: `${points.outside.map(label).join('、')}：AZ の配置が図にないため範囲の外`,
-    });
+  const outside = outsideServicesCheck(board, points);
+  if (outside) results.push(outside);
   if (board.requirements) {
     const twoRegions = board.requirements.recommendation.regions === 2;
     results.push(
@@ -162,16 +183,8 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
         .filter(([rule]) => twoRegions || !['level-recovery', 'level-replication'].includes(rule))
         .map(fromIssues),
     );
-    const domestic = board.requirements.answers.domestic;
-    if (domestic !== 1)
-      results.push({
-        id: 'domestic',
-        label: 'データを国内だけに置く',
-        group: 'other',
-        status: 'unknown',
-        note:
-          domestic === 2 ? '決まりがあるかが未定' : '実際のリージョン設定を読まないため範囲の外',
-      });
+    const domestic = domesticCheck(board);
+    if (domestic) results.push(domestic);
   }
   return { mode, unread: boardUnread, results };
 }

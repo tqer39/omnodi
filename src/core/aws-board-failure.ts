@@ -137,3 +137,43 @@ export function boardFailure(board: AWSBoard, scenario: string): BoardFailure {
   else throw new Error('止める区画か部品を選んでください。');
   return { ...flowFailure(boardFlowGraph(board), failed), failed, reduced, zones };
 }
+
+/**
+ * AZ が止まった後に残る AZ。所属 AZ と線だけから数え、処理能力や切り替えの成否は読まない。
+ * 残りのうち 1 つの AZ だけになっても、その AZ が止まった直後と同じ流れが続くものを数える。
+ * 枠だけがあって部品を広げていない AZ や、一部の部品だけがある AZ は、残る AZ に数えない。
+ * 流れがその区画の AZ を通らないか、線から判断できないときは undefined。
+ */
+export function boardRemainingAZs(
+  board: AWSBoard,
+  region: string,
+  down: string,
+): string[] | undefined {
+  const graph = boardFlowGraph(board);
+  const placed = boardNodes(board).filter((n) => n.region === region && inVPC(n));
+  const passes = ({ remaining }: FlowFailure) =>
+    graph.lines.some(
+      (l) => remaining.has(l.id) && placed.some((n) => n.id === l.source || n.id === l.target),
+    );
+  if (!passes(flowFailure(graph, new Set()))) return undefined;
+  const others = boardAZs(board, region).filter((az) => az !== down);
+  const withOnly = (alive: string[]) =>
+    flowFailure(
+      graph,
+      new Set(
+        placed.filter((n) => !azList(n.az).some((az) => alive.includes(az))).map((n) => n.id),
+      ),
+    );
+  const after = withOnly(others);
+  if (after.outcome === 'stop') return [];
+  return others.filter((az) => {
+    const alone = withOnly([az]);
+    // VPC の外を通る流れだけが続く図で、部品のない AZ を数えない。
+    return (
+      passes(alone) &&
+      alone.outcome === after.outcome &&
+      alone.paths === after.paths &&
+      alone.lostPaths === after.lostPaths
+    );
+  });
+}

@@ -1,0 +1,22 @@
+diagram "架空の予約サイト：3 つの AZ" {
+  external.user user1 "利用者"
+  region region "リージョン 1" {
+    vpc vpc "VPC" {
+      subnet public_a "公開・AZ a" az=a role=public subnetType=public
+      subnet public_b "公開・AZ b" az=b role=public subnetType=public
+      subnet public_c "公開・AZ c" az=c role=public subnetType=public
+      subnet application_a "アプリ・AZ a" az=a role=application subnetType=private
+      subnet application_b "アプリ・AZ b" az=b role=application subnetType=private
+      subnet application_c "アプリ・AZ c" az=c role=application subnetType=private
+      subnet data_a "データ・AZ a" az=a role=data subnetType=private
+      subnet data_b "データ・AZ b" az=b role=data subnetType=private
+      subnet data_c "データ・AZ c" az=c role=data subnetType=private
+      aws.alb alb1 "予約の入口" subnets=[public_a, public_b, public_c]
+      aws.ecs ecs1 "予約アプリ" subnets=[application_a, application_b, application_c]
+      aws.rds rds1 "予約データ" subnets=[data_a, data_b, data_c]
+    }
+  }
+  user1 -> alb1
+  alb1 -> ecs1
+  ecs1 -> rds1
+}
