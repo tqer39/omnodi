@@ -24,7 +24,8 @@ interface Token {
 }
 /**
  * 文字列の終わりを、`${...}` の中の引用符と改行を区別して探す。
- * 文字列の部分に改行かファイルの終わりが来たら、閉じていないとみなして undefined を返す。
+ * 文字列の部分に改行かファイルの終わりが来たら、読み切れないとみなして undefined を返す。
+ * 引用符の閉じ忘れのほか、正しい書き方でも `${...}` の中の heredoc は読み切れないことがある。
  */
 function stringEnd(text: string, start: number): number | undefined {
   const modes: ('string' | 'template' | 'brace')[] = ['string'];
@@ -66,11 +67,11 @@ function stringEnd(text: string, start: number): number | undefined {
   return undefined;
 }
 // HCL は評価せず、式を不透明なソース断片として保持します。
-function tokens(text: string, onUnclosedString: (line: number) => void): Token[] {
+function tokens(text: string, onUnreadableString: (line: number) => void): Token[] {
   const out: Token[] = [];
   let i = 0;
   let line = 1;
-  let unclosed = false;
+  let unreadable = false;
   while (i < text.length) {
     const start = i;
     const at = line;
@@ -111,14 +112,14 @@ function tokens(text: string, onUnclosedString: (line: number) => void): Token[]
       }
     }
     if (c === '"') {
-      const end = unclosed ? undefined : stringEnd(text, start);
+      const end = unreadable ? undefined : stringEnd(text, start);
       if (end !== undefined) {
         line += text.slice(start, end).split('\n').length - 1;
         i = end;
       } else {
-        // 閉じていない引用符の後ろは区切りがずれるため、最初の 1 件だけを知らせる。
-        if (!unclosed) onUnclosedString(at);
-        unclosed = true;
+        // 読み切れない文字列の後ろは区切りがずれるため、最初の 1 件だけを知らせる。
+        if (!unreadable) onUnreadableString(at);
+        unreadable = true;
         i++;
         while (i < text.length) {
           const ch = text[i++]!;
@@ -168,24 +169,30 @@ export async function readSources(repository: string, root: string): Promise<Sou
     }
     const next = new Set(ancestors).add(actual);
     const files = (await readdir(actual, { withFileTypes: true }))
-      .filter((e) => e.isFile())
+      .filter((e) => e.isFile() || e.isSymbolicLink())
       .sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of files)
-      if (entry.name.endsWith('.tf.json')) {
-        const file = path.relative(base, path.join(actual, entry.name));
-        result.skipped.push({
-          content: `${file} は .tf.json のため読んでいません。`,
-          position: `${file} は .tf.json のため、ソース位置を読んでいません。`,
-        });
-      }
-    const entries = files.filter((e) => e.name.endsWith('.tf'));
+    for (const entry of files) {
+      // リンク先はリポジトリの外を指し得るため、.tf のシンボリックリンクも読まずに知らせる。
+      const reason = entry.name.endsWith('.tf.json')
+        ? ' .tf.json '
+        : entry.name.endsWith('.tf') && entry.isSymbolicLink()
+          ? 'シンボリックリンク'
+          : undefined;
+      if (!reason) continue;
+      const file = path.relative(base, path.join(actual, entry.name));
+      result.skipped.push({
+        content: `${file} は${reason}のため読んでいません。`,
+        position: `${file} は${reason}のため、ソース位置を読んでいません。`,
+      });
+    }
+    const entries = files.filter((e) => e.isFile() && e.name.endsWith('.tf'));
     for (const entry of entries) {
       const file = path.relative(base, path.join(actual, entry.name));
       const content = await readFile(path.join(actual, entry.name), 'utf8');
       const stream = tokens(content, (line) =>
         result.skipped.push({
-          content: `${file}:${line} の引用符が閉じていないため、後ろの宣言を読めていない可能性があります。`,
-          position: `${file}:${line} の引用符が閉じていないため、後ろの宣言のソース位置を読めていない可能性があります。`,
+          content: `${file}:${line} から始まる文字列を読み切れないため、後ろの宣言を読めていない可能性があります。引用符の閉じ忘れか、対応していない書き方が考えられます。`,
+          position: `${file}:${line} から始まる文字列を読み切れないため、後ろの宣言のソース位置を読めていない可能性があります。引用符の閉じ忘れか、対応していない書き方が考えられます。`,
         }),
       );
       for (let i = 0; i < stream.length; i++) {

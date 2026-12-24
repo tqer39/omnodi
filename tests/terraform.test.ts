@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { readFile, mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -1103,12 +1103,47 @@ test('読み飛ばした .tf.json と外部 module を、JSON の有無で書き
     },
   );
 });
-test('閉じていない引用符だけを診断に残し、正しい書き方は知らせない', async () => {
+test('シンボリックリンクの .tf と .tf.json は読まず、診断に残す', async () => {
+  await withFiles(
+    {
+      'outside/a.tf': 'resource "aws_vpc" "outside" {}\n',
+      'repo/main.tf': 'resource "aws_vpc" "main" {}\n',
+      'repo/plan.json': JSON.stringify(await fixture()),
+    },
+    async (directory) => {
+      for (const name of ['link.tf', 'link.tf.json', 'memo.txt'])
+        await symlink('../outside/a.tf', path.join(directory, 'repo', name));
+      const target = path.join(directory, 'repo');
+      const d = await importTerraformRepository({ repository: target });
+      assert.deepEqual(
+        d.resources.map((r) => r.provenance?.address),
+        ['aws_vpc.main'],
+      );
+      assert.deepEqual(messages(d, 'TF_SOURCE'), [
+        'link.tf はシンボリックリンクのため読んでいません。',
+        'link.tf.json は .tf.json のため読んでいません。',
+      ]);
+      assert.deepEqual(
+        messages(
+          await importTerraformRepository({ repository: target, json: 'plan.json' }),
+          'TF_SOURCE',
+        ),
+        [
+          'link.tf はシンボリックリンクのため、ソース位置を読んでいません。',
+          'link.tf.json は .tf.json のため、ソース位置を読んでいません。',
+        ],
+      );
+    },
+  );
+});
+test('読み切れない文字列だけを診断に残し、読める書き方は知らせない', async () => {
   const after = '\nresource "aws_s3_bucket" "after" {}\n';
   const unclosed = [
     'resource "aws_s3_bucket" "a" {\n  bucket = "x\n}',
     'resource "aws_s3_bucket" "a" {\n  bucket = "${var.x"\n}',
     'resource "aws_s3_bucket" "a" {\n  bucket = "${lower("x)}"\n}',
+    // 正しい書き方だが読み切れない。閉じ忘れとは言い切らない。
+    'resource "aws_s3_bucket" "a" {\n  bucket = "${lower(<<-EOT\n  閉じない " 引用符\n  EOT\n  )}"\n}',
   ];
   for (const source of unclosed)
     await withFiles({ 'main.tf': source + after }, async (directory) => {
@@ -1117,7 +1152,7 @@ test('閉じていない引用符だけを診断に残し、正しい書き方�
         'TF_SOURCE',
       );
       assert.equal(found.length, 1, source);
-      assert.match(found[0]!, /^main\.tf:2 の引用符が閉じていない/);
+      assert.match(found[0]!, /^main\.tf:2 から始まる文字列を読み切れない/);
     });
   const closed = [
     '"a \\" b"',
@@ -1216,6 +1251,16 @@ test('手元の絶対パスを取り込み結果に残さず、URL の repositor
       ?.repository;
   for (const value of ['/home/example/infra', 'C:\\example\\infra', '~/infra', 'file:///infra'])
     assert.equal(await repositoryOf(value), undefined, value);
+  const rootOf = async (value: string) =>
+    importTerraformJSON(await fixture(), { root: value }).resources.map((r) => r.provenance?.root);
+  for (const value of ['/home/example/infra', 'C:\\example\\infra', '~/infra', 'file:///infra'])
+    assert.ok(
+      (await rootOf(value)).every((root) => root === undefined),
+      value,
+    );
+  assert.ok(
+    (await rootOf('environments/production')).every((r) => r === 'environments/production'),
+  );
   const url = 'https://git.example.com/sample/infra';
   assert.equal(await repositoryOf(url), url);
 });
@@ -1262,6 +1307,7 @@ test('CLI の import は診断を標準エラーと DSL のコメントに出し
         ['--json', 'errored.json'],
         ['--root', 'missing'],
         ['--root', 'plan.json'],
+        ['--json', 'complete.json', '--root', 'missing'],
       ]) {
         const failed = run(...args);
         assert.equal(failed.status, 1, args.join(' '));

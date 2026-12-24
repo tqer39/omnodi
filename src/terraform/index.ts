@@ -92,12 +92,12 @@ function clean(values: Obj, sensitive: Obj): Attributes {
 /** 入力の誤りで取り込めないことを、手元のパスを含まない文で伝える。 */
 export class TerraformInputError extends Error {}
 /** 手元のパスは利用者名などを含み得るため、出典として残さない。URL などの名前は残す。 */
-function sourceRepository(repository: string | undefined): string | undefined {
-  return repository !== undefined &&
+function withoutLocalPath(value: string | undefined): string | undefined {
+  return value !== undefined &&
     // win32 の判定は / で始まるパスも絶対パスとみなす。
-    (path.win32.isAbsolute(repository) || /^(?:~|file:)/i.test(repository))
+    (path.win32.isAbsolute(value) || /^(?:~|file:)/i.test(value))
     ? undefined
-    : repository;
+    : value;
 }
 const loadBalancerTypes = new Map<unknown, string>([
   ['application', 'aws.alb'],
@@ -190,7 +190,8 @@ function build(items: Item[], kind: Provenance['kind'], context: TerraformContex
     ];
   });
   const d = empty();
-  const repository = sourceRepository(context.repository);
+  const repository = withoutLocalPath(context.repository);
+  const root = withoutLocalPath(context.root);
   const ids = new Map<string, string>();
   const ambiguousIds = new Set<string>();
   const raw = new Map(items.map((i) => [i.address, i]));
@@ -199,7 +200,7 @@ function build(items: Item[], kind: Provenance['kind'], context: TerraformContex
     return {
       kind,
       repository,
-      root: context.root,
+      root,
       commit: context.commit,
       address,
       ...(source ? { file: source.file, line: source.line } : {}),
@@ -218,7 +219,7 @@ function build(items: Item[], kind: Provenance['kind'], context: TerraformContex
       provenance: {
         kind,
         repository,
-        root: context.root,
+        root,
         commit: context.commit,
         address,
       },
