@@ -233,13 +233,15 @@ async function main(args: string[]) {
       json: options['--json'],
     });
     await writeFile(options['--out'] ?? 'model.json', JSON.stringify(diagram, null, 2) + '\n');
-    const notes = diagram.diagnostics.map((d) => `取り込みの診断 [${d.code}] ${d.message}`);
-    // DSL には診断を持つ場所がないため、コメントで残す。ファイル名の改行で宣言を足させない。
+    // ファイル名の改行や制御文字で、DSL の宣言やログの行を足させない。
+    const notes = diagram.diagnostics.map((d) =>
+      `取り込みの診断 [${d.code}] ${d.message}`.replace(/[\p{Cc}\u2028\u2029]/gu, ' '),
+    );
+    // DSL には診断を持つ場所がないため、コメントで残す。
     if (options['--dsl'])
       await writeFile(
         options['--dsl'],
-        notes.map((note) => `# ${note.replace(/[\p{Cc}\u2028\u2029]/gu, ' ')}\n`).join('') +
-          serializeDSL(diagram),
+        notes.map((note) => `# ${note}\n`).join('') + serializeDSL(diagram),
       );
     if (notes.length) notify(notes);
     const unresolved = diagram.resources.reduce(

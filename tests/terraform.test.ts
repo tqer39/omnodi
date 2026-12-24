@@ -1188,6 +1188,7 @@ test('load_balancer_type で ALB・NLB・GWLB を分け、確かめられない�
   assert.equal(typeOf({ load_balancer_type: 'gateway' }).type, 'aws.gwlb');
   for (const unknown of [
     typeOf({}),
+    typeOf({ load_balancer_type: null }),
     typeOf({ load_balancer_type: 'SENTINEL' }),
     typeOf({ load_balancer_type: 'network' }, { sensitive_values: { load_balancer_type: true } }),
   ]) {
@@ -1209,6 +1210,7 @@ test('load_balancer_type で ALB・NLB・GWLB を分け、確かめられない�
     {
       'main.tf': [
         'resource "aws_lb" "omitted" {}',
+        'resource "aws_lb" "empty" {\n  load_balancer_type = null\n}',
         'resource "aws_alb" "nlb" {\n  load_balancer_type = "network"\n}',
         'resource "aws_lb" "variable" {\n  load_balancer_type = var.type\n}',
       ].join('\n'),
@@ -1217,7 +1219,7 @@ test('load_balancer_type で ALB・NLB・GWLB を分け、確かめられない�
       const d = await importTerraformRepository({ repository: directory });
       assert.deepEqual(
         d.resources.map((r) => r.type),
-        ['aws.alb', 'aws.nlb', 'aws_lb'],
+        ['aws.alb', 'aws.alb', 'aws.nlb', 'aws_lb'],
       );
     },
   );
@@ -1272,7 +1274,7 @@ test('CLI の import は診断を標準エラーと DSL のコメントに出し
       'plan.json': JSON.stringify({ ...plan, complete: false }),
       'errored.json': JSON.stringify({ ...plan, errored: true }),
       'complete.json': JSON.stringify(plan),
-      'odd\nname.tf.json': '{}',
+      'odd\n\u001bname.tf.json': '{}',
     },
     async (directory) => {
       const dsl = path.join(directory, 'out.infra');
@@ -1297,9 +1299,11 @@ test('CLI の import は診断を標準エラーと DSL のコメントに出し
       const incomplete = run('--json', 'plan.json');
       assert.equal(incomplete.status, 0);
       assert.match(incomplete.stderr, /TF_PLAN_INCOMPLETE/);
+      assert.match(incomplete.stderr, /odd {2}name\.tf\.json/);
+      assert.ok(!incomplete.stderr.includes('\u001b'));
       assert.match(await readFile(out, 'utf8'), /TF_PLAN_INCOMPLETE/);
       const source = await readFile(dsl, 'utf8');
-      assert.match(source, /^# 取り込みの診断 \[TF_SOURCE\] odd name\.tf\.json/);
+      assert.match(source, /^# 取り込みの診断 \[TF_SOURCE\] odd {2}name\.tf\.json/);
       assert.match(source, /^# 取り込みの診断 \[TF_PLAN_INCOMPLETE\]/m);
       assert.deepEqual(parseDSL(source).diagnostics, []);
       await rm(dsl);

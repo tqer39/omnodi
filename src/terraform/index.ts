@@ -113,8 +113,8 @@ function resourceType(item: Item, kind: Provenance['kind']): string | undefined 
   )
     return undefined;
   const value = item.values.load_balancer_type;
-  // provider の既定は application。JSON には既定値も入るため、欠けていれば未確定とする。
-  return loadBalancerTypes.get(value === undefined && kind === 'static' ? 'application' : value);
+  // provider の既定は application で、null は省略と同じ。JSON には既定値も入るため、欠けていれば未確定とする。
+  return loadBalancerTypes.get(kind === 'static' ? (value ?? 'application') : value);
 }
 interface Item {
   address: string;
