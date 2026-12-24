@@ -236,6 +236,18 @@ test('自分への手順だけの部品は、印なしとして比べる', () =>
   assert.equal(comparisonExitCode(same), 0);
 });
 
+test('関係のない流れの終点をたどれなくても、ほかの部品の悪化を隠さない', () => {
+  // b を止めても a>d>c で続く図から、その迂回を外す。e の流れは両方の図で終点をたどれない。
+  const result = compareAgreements(
+    chain('a>b b>c a>d d>c e>f f>g g>f', 'abcdefg'),
+    chain('a>b b>c e>f f>g g>f', 'abcdefg'),
+  );
+  assert.equal(result.items[0].status, 'worse');
+  assert.ok(result.items[0].notes.includes('部品 b：印なし → ▲止まると全体停止'));
+  assert.ok(result.items[0].notes.includes('部品 f：判断できない → 判断できない'));
+  assert.equal(comparisonExitCode(result), 2);
+});
+
 const cli = (...args: string[]) =>
   spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'compare', ...args], {
     encoding: 'utf8',

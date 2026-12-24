@@ -251,10 +251,12 @@ function judge({ agreement, chapter }: AgreementSide) {
   /** 印（なければ印なし）より重い可能性が残るか。1 台あれば動く組と ▲ は、ほかの流れによらず決まる。 */
   const unsure = (id: string) => {
     if (redundant.some((g) => g.members.includes(id))) return false;
-    const impact = points.marks.get(id);
-    if (impact) return impact === 'partial' && lost.has(id);
-    const row = rows.get(id);
-    return !!row && !row.outcome && inFlow.has(id);
+    if (points.marks.get(id) === 'stop') return false;
+    // 流れの入口は止める対象ではないので、表に行がない。
+    if (!rows.has(id)) return false;
+    if (lost.has(id)) return true;
+    // 表は、関係のない流れの終点をたどれないだけでも「判断できない」とするので、流れごとの判定を見る。
+    return inFlow.has(id) && !points.outcomes?.some((o) => o.parts.has(id));
   };
   return { parts, redundant, label, points, shown, rows, flowName, lost, unsure };
 }
