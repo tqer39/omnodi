@@ -6,6 +6,7 @@ import {
   stepReached,
   stepWalkLimit,
   stopImpactLabels,
+  type FlowOutcomes,
   type StepFlows,
   type StopImpact,
 } from './flow-stops.js';
@@ -260,6 +261,8 @@ export interface AgreementPoints {
   /** 入口として認めたが、終点までたどれない流れの入口。 */
   unreached: string[];
   unknown?: string;
+  /** 流れごとの、部品を止めたときの結果。1 台あれば動く組は、先頭の部品で組全体を表す。 */
+  outcomes?: FlowOutcomes[];
 }
 /** 終点までたどれない流れの理由の 1 行。 */
 export const unreachedNote = (unreached: string[], label: (id: string) => string) =>
@@ -319,7 +322,11 @@ export function agreementSinglePoints(
     };
   const analysis = stepFlowImpacts(input);
   if (analysis.tooLarge) return tooLargePoints();
-  const base = { checked: analysis.flows.length, unreached: analysis.unreached };
+  const base = {
+    checked: analysis.flows.length,
+    unreached: analysis.unreached,
+    outcomes: analysis.outcomes,
+  };
   if (analysis.unreached.length && !analysis.flows.length)
     return { ...base, marks: new Map(), unknown: unreachedNote(analysis.unreached, label) };
   for (const group of redundant) analysis.impacts.delete(group.members[0]);

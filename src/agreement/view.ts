@@ -63,6 +63,7 @@ import {
   inspectionSummaryLine,
 } from '../core/inspection.js';
 import { stopImpactLabels } from '../core/flow-stops.js';
+import { agreementStopTable, stopTableHTML } from '../core/stop-table.js';
 
 const escape = (text: string): string =>
   text.replace(
@@ -571,12 +572,11 @@ export function mountAgreement(
     const inspecting = singlePoints && perspective === 'network' && !!currentChapter();
     const componentLabel = (id: string) =>
       agreement.components.find((c) => c.id === id)?.label ?? id;
+    const redundant = inspecting
+      ? agreementRedundancies(currentChapter()!, agreement.components)
+      : [];
     const points = inspecting
-      ? agreementSinglePoints(
-          currentChapter()!,
-          componentLabel,
-          agreementRedundancies(currentChapter()!, agreement.components),
-        )
+      ? agreementSinglePoints(currentChapter()!, componentLabel, redundant)
       : undefined;
     // 印に使った判定をそのまま渡し、再描画のたびに同じ判定を 2 回しない。
     const inspection = inspecting
@@ -1428,6 +1428,18 @@ export function mountAgreement(
     if (sourceShown() && step)
       el('#current-facts').insertAdjacentHTML('afterbegin', agreementSourceBadge(step));
     renderSource(layout.steps, step);
+    const stopTable = points
+      ? stopTableHTML(
+          agreementStopTable(
+            currentChapter()!,
+            layout.nodes.map((n) => n.component),
+            points,
+            redundant,
+            redundant.filter((g) => nodes.some((n) => n.note && n.component.id === g.members[0])),
+          ),
+          escape,
+        )
+      : '';
     // まとめられない配置では、理由を添えて 1 台ずつ示す。
     const redundantNotes = (detailed ? [] : (layout.redundant ?? []))
       .map((group) => {
@@ -1436,7 +1448,7 @@ export function mountAgreement(
       })
       .join('');
     el('.details').innerHTML =
-      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}</section>` : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${redundantNotes}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], withAll([...new Set([...componentKeys, 'product'])], n.component.facts))}</p>`).join('')}</div>` : ''}`;
+      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}${stopTable}</section>` : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${redundantNotes}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], withAll([...new Set([...componentKeys, 'product'])], n.component.facts))}</p>`).join('')}</div>` : ''}`;
     const newListKey = `${cachedKey}:${detailed}:${sourceShown()}:${parameterView}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;
