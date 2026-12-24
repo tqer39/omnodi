@@ -203,6 +203,35 @@ export function agreementWords(text: string): string[] {
 export function agreementLongestWord(text: string): number {
   return Math.max(0, ...agreementWords(text).map(agreementTextWidth));
 }
+/**
+ * 1 行に入らない語の分け方。英字の識別子は「:」「.」「-」「/」「_」の後か、大文字で始まる単語の前で分け、
+ * dynamodb:BatchWriteItem を単語の途中で切らない。それでも入らない語だけを文字単位で分ける。
+ * どちらの場合も、行を「、」で始めない。
+ */
+function splitLongWord(word: string, columns: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const piece of word.split(
+    /(?<=[A-Za-z0-9][:.\-/_])(?=[A-Za-z0-9])|(?<=[a-z0-9])(?=[A-Z])/,
+  )) {
+    if (line && agreementTextWidth(line + piece) > columns) {
+      lines.push(line);
+      line = '';
+    }
+    line += piece;
+    if (agreementTextWidth(line) <= columns) continue;
+    const parts = agreementTextLines(line, columns);
+    lines.push(...parts.slice(0, -1));
+    line = parts.at(-1)!;
+  }
+  if (/^[、：／]/.test(line) && lines.length) {
+    const before = [...graphemes.segment(lines.pop()!)].map((g) => g.segment);
+    line = before.pop()! + line;
+    if (before.length) lines.push(before.join(''));
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 export function agreementWordLines(text: string, columns: number): string[] {
   const lines: string[] = [];
   let line = '';
@@ -215,7 +244,7 @@ export function agreementWordLines(text: string, columns: number): string[] {
     }
     // 1 語が幅を超えるときだけ、文字単位で分ける（配置は幅を広げてこれを避ける）。
     if (!line && agreementTextWidth(word) > columns) {
-      const parts = agreementTextLines(word, columns);
+      const parts = splitLongWord(word, columns);
       lines.push(...parts.slice(0, -1));
       line = parts.at(-1)!;
       continue;
@@ -566,6 +595,10 @@ export function shortAgreementText(
 /** 「詳細」で部品の中に並べる設定値の上限。超えた分は図の下の全文に残す。 */
 export const agreementParameterLimit = 6;
 export const agreementIconSize = 28;
+export const agreementIconGap = 6;
+/** アイコンと名前の間も含めた高さ。どの詳しさでも、icon を書いた部品だけが高くなる。 */
+export const agreementIconHeight = (component: AgreementComponent): number =>
+  component.icon ? agreementIconSize + agreementIconGap : 0;
 /** 「詳細」の列の間。線・番号札と、線のそばの注記（12 文字幅）が部品に挟まれずに入る幅。 */
 export const agreementParameterColumnGap = 200;
 const parameterLabel = (key: string): string =>
@@ -574,8 +607,8 @@ const parameterLabel = (key: string): string =>
 export function agreementParameterFacts(component: AgreementComponent): AgreementFact[] {
   return component.facts.filter((f) => f.key !== 'product');
 }
-/** 「詳細」で語を切らずに部品を広げる上限の列数。幅 300px の部品に入る列数。 */
-export const agreementParameterMaxColumns = 20;
+/** 「詳細」で語を切らずに部品を広げる上限の列数。20 文字の識別子と、続く「、」が入る。 */
+export const agreementParameterMaxColumns = 21;
 /** 「詳細」の文字の幅（文字数換算）。部品の幅から左右の余白を除いて求める。 */
 const parameterColumns = (nodeWidth: number) => Math.max(2, Math.floor((nodeWidth - 16) / 14));
 /** 設定値は 1 件 4 行まで語の切れ目で折り返し、入らない分だけ短縮して全文を図の下に残す。 */
@@ -668,7 +701,7 @@ export function agreementParameterBlock(
     (sum, row) => sum + row.lines.length,
     0,
   );
-  const icon = component.icon ? agreementIconSize + 6 : 0;
+  const icon = agreementIconHeight(component);
   const label = labelLines * (fontSize + 5);
   const subtitle = agreementParameterSubtitle(component, nodeWidth).lines.length * 18;
   return { icon, label, subtitle, height: 10 + icon + label + subtitle + 2 + lines * 18 + 10 };
@@ -839,7 +872,10 @@ function layoutAgreementColumns(
     const previousCount = entries.reduce((sum, entry) => sum + entry.columns.length, 0);
     for (const entry of entries)
       entry.columns = entry.columns.flatMap((column) =>
-        column.reduce((sum, c) => sum + (contactHeights.get(c.id) ?? 34), 0) > bodyLimit
+        column.reduce(
+          (sum, c) => sum + (contactHeights.get(c.id) ?? 34) + agreementIconHeight(c),
+          0,
+        ) > bodyLimit
           ? [
               column.slice(0, Math.ceil(column.length / 2)),
               column.slice(Math.ceil(column.length / 2)),
@@ -915,7 +951,10 @@ function layoutAgreementColumns(
       );
       const subGap =
         base >= 60 ? 18 : font >= 20 ? (reserveStacked ? 21 : 17) : reserveStacked ? 17 : 14;
-      heights.set(c.id, Math.max(base, font + (lines - 1) * (font + 5) + subGap + 3));
+      heights.set(
+        c.id,
+        Math.max(base, font + (lines - 1) * (font + 5) + subGap + 3) + agreementIconHeight(c),
+      );
       if (parameters)
         heights.set(
           c.id,

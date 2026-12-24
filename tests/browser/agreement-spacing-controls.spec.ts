@@ -22,13 +22,13 @@ for (const width of [375, 1280])
     const coordinates = await page
       .locator('.node rect')
       .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
-    const labels = await page
-      .locator('.node-label')
-      .evaluateAll((ns) => ns.map((n) => n.getAttribute('y')));
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+    // 名前は補助行と合わせて中央へ揃え直すが、部品の枠は動かさない。
     expect(
-      await page.locator('.node-label').evaluateAll((ns) => ns.map((n) => n.getAttribute('y'))),
-    ).toEqual(labels);
+      await page
+        .locator('.node rect')
+        .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')])),
+    ).toEqual(coordinates);
     await canvas.focus();
     await page.keyboard.press('Shift+ArrowDown');
     if (width <= 700) expect(await canvas.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);

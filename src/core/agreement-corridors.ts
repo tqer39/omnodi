@@ -7,6 +7,7 @@ import type {
 } from './agreement-view.js';
 import {
   agreementLineKey,
+  agreementIconHeight,
   agreementParameterBlock,
   agreementParameterColumnGap,
   agreementParameterWidth,
@@ -244,7 +245,10 @@ function grid(
           : 0;
         return Math.max(
           48,
-          Math.ceil(Math.max(lines * (fonts[i] + 5) + 24, parameter) / unit) * unit,
+          Math.ceil(
+            Math.max(lines * (fonts[i] + 5) + 24 + agreementIconHeight(n.component), parameter) /
+              unit,
+          ) * unit,
         );
       });
       const rowHeight = Math.max(36, ...sizes);

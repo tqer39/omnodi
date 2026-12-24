@@ -421,7 +421,7 @@ test('詳細の部品は小数の幅の識別子も 1 行に収まる幅にす�
   );
 });
 
-test('詳細の切れ目のない長い値は文字単位で折り返し、部品の幅の上限 300px を守る', async () => {
+test('詳細の切れ目のない長い値は折り返し、部品の幅の上限 312px を守る', async () => {
   const { agreementParameterWidth, agreementTextWidth } =
     await import('../src/core/agreement-view.js');
   for (const value of ['あ'.repeat(42), `https://example.invalid/${'a'.repeat(38)}`]) {
@@ -432,11 +432,54 @@ test('詳細の切れ目のない長い値は文字単位で折り返し、部�
       facts: [{ key: 'runtime', state: 'confirmed' as const, value }],
     };
     const width = agreementParameterWidth(component, 120);
-    assert.ok(width <= 300, `${value}: ${width}`);
+    assert.ok(width <= 312, `${value}: ${width}`);
     for (const row of agreementParameterRows(component, width))
       for (const line of row.lines)
         assert.ok(agreementTextWidth(line) * 14 + 16 <= width, `${line}: ${width}`);
   }
+});
+
+test('長い IAM の操作名は単語の途中で切らず、行を「、」で始めない', async () => {
+  const { agreementWordLines, agreementParameterWidth } =
+    await import('../src/core/agreement-view.js');
+  assert.deepEqual(agreementWordLines('dynamodb:BatchWriteItem、kms:GenerateDataKey', 21), [
+    'dynamodb:BatchWrite',
+    'Item、',
+    'kms:GenerateDataKey',
+  ]);
+  // ちょうど 20 文字の操作名は、続く「、」も含めて 1 行に入る幅まで部品を広げる。
+  const names = ['dynamodb:PutItemsNow', 'dynamodb:GetItemsNow'];
+  assert.equal(names[0].length, 20);
+  const component = {
+    id: 'store',
+    label: '記録',
+    role: 'store',
+    facts: [{ key: 'iamPermission', state: 'confirmed' as const, value: names }],
+  };
+  const [row] = agreementParameterRows(component, agreementParameterWidth(component, 120));
+  assert.deepEqual(row.lines.slice(-2), [`${names[0]}、`, names[1]]);
+  for (const line of agreementWordLines(`${'あ'.repeat(21)}、い`, 21))
+    assert.doesNotMatch(line, /^、/);
+});
+
+test('icon を書いた部品は、やさしく・くわしくでもアイコンの分だけ高くなる', async () => {
+  const { layoutAgreement, agreementIconHeight } = await import('../src/core/agreement-view.js');
+  const agreement = sample().agreement!;
+  const plain = structuredClone(agreement);
+  for (const c of plain.components) delete c.icon;
+  for (const perspective of ['process', 'network', 'authentication', 'security'] as const)
+    for (const compact of [false, true]) {
+      const heights = (a: typeof agreement) =>
+        layoutAgreement(a, a.flows[0].chapters[0], perspective, compact).nodes;
+      const before = new Map(heights(plain).map((n) => [n.component.id, n.height]));
+      for (const n of heights(agreement)) {
+        const grown = n.height - before.get(n.component.id)!;
+        assert.ok(
+          n.component.icon ? grown >= agreementIconHeight(n.component) - 12 : grown === 0,
+          `${perspective} ${n.component.id}: ${grown}`,
+        );
+      }
+    }
 });
 
 test('検査用の agreementHTML も、icon のある図に使うアイコンだけを埋め込む', () => {
