@@ -202,6 +202,9 @@ export function agreementTextLines(text: string, size: number): string[] {
   }
   return lines;
 }
+/** 文の幅が全行の幅を超え、折り返すまでもなく入らないか。1 文字が行の幅を超える狭い列では判断しない。 */
+export const agreementTextOverflows = (text: string, columns: number, maxLines: number): boolean =>
+  columns >= 2 && agreementTextWidth(text) > columns * maxLines + 1e-6;
 /** 折り返しが語の途中に入るか。最後の行の終わりは、短縮していることもあるので見ない。 */
 export function agreementSplitsWord(text: string, lines: string[]): boolean {
   const ends = new Set<number>();
@@ -618,14 +621,17 @@ export function shortAgreementText(
   maxLines = 1,
   provisional = false,
 ): string[] {
-  if (agreementTextLines(text, columns).length <= maxLines)
-    return agreementTextLines(text, columns);
+  if (!agreementTextOverflows(text, columns, maxLines)) {
+    const all = agreementTextLines(text, columns);
+    if (all.length <= maxLines) return all;
+  }
   const suffix = provisional ? (columns < 4 && maxLines === 1 ? '仮' : '（仮）') : '';
   const chars = [...new Intl.Segmenter('ja', { granularity: 'grapheme' }).segment(text)].map(
     (s) => s.segment,
   );
   let low = 0,
-    high = chars.length - 1;
+    // 最も狭い文字（0.6）で全行を埋めても入らない長さは、試さない。
+    high = Math.min(chars.length - 1, Math.ceil((columns * maxLines) / 0.6));
   let result = ['…' + suffix];
   while (low <= high) {
     const middle = Math.floor((low + high) / 2);
