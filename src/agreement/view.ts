@@ -1,7 +1,6 @@
 import {
   agreementAnnotations,
   agreementStrokeAllowance,
-  shortAgreementText,
   agreementFactDetail,
 } from '../core/agreement-details.js';
 import { agreementPerspectives } from '../core/model.js';
@@ -32,6 +31,7 @@ import {
   agreementParameterRows,
   agreementParameterSubtitle,
   agreementNodeSubtitle,
+  agreementSubtitleLines,
   agreementIconSize,
   agreementIconGap,
   hasAgreementParameters,
@@ -396,18 +396,16 @@ export function mountAgreement(
     for (const { n, node, texts, icon } of measured) {
       const iconHeight = icon ? agreementIconSize + agreementIconGap : 0;
       const total = () => iconHeight + texts.reduce((sum, t) => sum + t.height, 0);
-      const last = texts.at(-1)!;
-      if (
-        !parameterView &&
-        last.element.matches('.node-subtitle') &&
-        total() + nodeTextGap * (texts.length - 1) > n.height
-      ) {
+      const subtitles = texts.filter((t) => t.element.matches('.node-subtitle'));
+      if (!parameterView && subtitles.length && total() > n.height) {
         // 14px を下回る縮小はせず、補助情報は図の下の部品説明に残す。
-        const full = last.element.querySelector('title')!.textContent!;
+        const full = subtitles[0].element.querySelector('title')!.textContent!;
         omitted.push(`${n.component.label}：${full}`);
         node.querySelector('title')!.textContent += `：${full}`;
-        last.element.remove();
-        texts.pop();
+        for (const t of subtitles) {
+          t.element.remove();
+          texts.splice(texts.indexOf(t), 1);
+        }
       }
       // 字面の高い字体で行が枠から出るときは、行の間から詰める。
       const gap = Math.min(
@@ -956,16 +954,9 @@ export function mountAgreement(
         const labelChars = Math.max(2, (n.width - 16) / n.fontSize);
         // 折り返しの行末に残る空白で、行の中央がずれないようにする。
         const labelLines = wrap(c.label, labelChars).map((line) => line.trim());
-        const product = c.facts.find((f) => f.key === 'product');
-        const subtitle = agreementNodeSubtitle(c);
         const nodeCurrent = !!step && (step.source === c.id || step.target === c.id);
-        const subFull = subtitle;
-        const subLines = shortAgreementText(
-          subFull,
-          Math.max(2, Math.floor((n.width - 12) / 14)),
-          1,
-          product?.state === 'tentative',
-        );
+        const subFull = agreementNodeSubtitle(c);
+        const subLines = agreementSubtitleLines(c, n.width);
         const subFont = 14;
         const impact = points?.marks.get(c.id);
         const nodeTitle = `<title>${escape(c.label)}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title>`;
@@ -996,9 +987,7 @@ export function mountAgreement(
           const sub = agreementParameterSubtitle(c, n.width);
           if (visible(c.id))
             omittedSubtitles.push(
-              ...[...(sub.shortened ? [sub] : []), ...rows.filter((r) => r.shortened)].map(
-                (r) => `${c.label}：${r.full}`,
-              ),
+              ...rows.filter((r) => r.shortened).map((r) => `${c.label}：${r.full}`),
             );
           return `${nodeStart}${sub.lines.map((line) => `<text class="node-subtitle" style="font-size:${subFont}px" x="${center}" y="${n.y}"><title>${escape(sub.full)}</title>${escape(line)}</text>`).join('')}${rows
             .flatMap((r) => r.lines.map((line) => ({ ...r, line })))
@@ -1009,9 +998,9 @@ export function mountAgreement(
             .join('')}${nodeBadge}</g>`;
         }
         const showSubtitle = detailed && (!crowded || nodeCurrent);
-        if (detailed && (!showSubtitle || subLines.join('') !== subFull) && visible(c.id))
+        if (detailed && !showSubtitle && visible(c.id))
           omittedSubtitles.push(`${c.label}：${subFull}`);
-        return `${nodeStart}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${center}" y="${n.y}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${nodeBadge}</g>`;
+        return `${nodeStart}${showSubtitle ? subLines.map((line) => `<text class="node-subtitle" style="font-size:${subFont}px" x="${center}" y="${n.y}"><title>${escape(subFull)}</title>${escape(line)}</text>`).join('') : ''}${nodeBadge}</g>`;
       })
       .join('');
     content += '</g>';

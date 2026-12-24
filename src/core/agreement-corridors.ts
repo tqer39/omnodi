@@ -8,6 +8,8 @@ import type {
 import {
   agreementLineKey,
   agreementIconHeight,
+  agreementSubtitleExtra,
+  agreementSubtitleWidth,
   agreementParameterBlock,
   agreementParameterColumnGap,
   agreementParameterWidth,
@@ -148,6 +150,10 @@ function grid(
   );
   const nodeWidth = Math.max(
     84,
+    // 名前の下の製品名を語の途中で切らない幅まで広げる。
+    Math.ceil(
+      Math.min(180, Math.max(...base.nodes.map((n) => agreementSubtitleWidth(n.component)))) / unit,
+    ) * unit,
     Math.min(
       regional ? 180 : columns >= 6 ? 84 : columns === 5 ? 108 : columns === 4 ? 144 : 180,
       Math.floor((width - 96 - (columns - 1) * 60) / columns / unit) * unit,
@@ -246,8 +252,13 @@ function grid(
         return Math.max(
           48,
           Math.ceil(
-            Math.max(lines * (fonts[i] + 5) + 24 + agreementIconHeight(n.component), parameter) /
-              unit,
+            Math.max(
+              lines * (fonts[i] + 5) +
+                24 +
+                agreementIconHeight(n.component) +
+                agreementSubtitleExtra(n.component, parameterWidth),
+              parameter,
+            ) / unit,
           ) * unit,
         );
       });

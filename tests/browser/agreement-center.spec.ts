@@ -1,10 +1,32 @@
 import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expectAgreementGeometry } from './agreement-geometry.js';
+
+/** 製品名が 1 行に入らない部品と、仮の製品・権限を持つ架空の図。 */
+const longProducts = `diagram "架空の長い製品名" {
+  agreement {
+    component reader "読む人" role="利用者"
+    component stream "流れの受け口" role="配信" product="Amazon Managed Streaming for Apache Kafka"
+    component search "探す係" role="検索" product="Amazon OpenSearch Serverless" { fact timeout state=confirmed value="10 秒" }
+    component keep "記録" role="保管" { fact product state=tentative value="Amazon DynamoDB Accelerator" }
+    flow main "調べる" {
+      chapter first "調べる流れ" components=[reader, stream, search, keep] {
+${['process', 'network', 'authentication', 'security']
+  .map(
+    (p) => `
+        step ${p}1 reader -> stream perspective=${p} action="頼む" description="受け口に頼みます。" intent=allow { fact permissionScope state=tentative value="予約の表だけ" }
+        step ${p}2 stream -> search perspective=${p} action="渡す" description="探す係に渡します。" intent=allow
+        step ${p}3 search -> keep perspective=${p} action="残す" description="記録に残します。" intent=allow { fact permissionScope state=tentative value="予約の表だけ" }`,
+  )
+  .join('')}
+      }
+    }
+  }
+}`;
 
 /** 部品ごとに、中身のまとまりの中心と枠の中心のずれ、行ごとの横のずれ、枠からのはみ出しを測る。 */
 const contents = (page: Page) =>
@@ -34,6 +56,11 @@ const contents = (page: Page) =>
       return {
         id: node.dataset.component!,
         icon: !!node.querySelector('.node-icon'),
+        subtitle: [...node.querySelectorAll('.node-subtitle')].map(
+          (line) => line.lastChild!.textContent!,
+        ),
+        product: node.querySelector('.node-subtitle > title')?.textContent ?? '',
+        wide: boxes.some((b) => b.x < frame.x + 2 || b.x + b.width > frame.x + frame.width - 2),
         vertical: Math.abs((top + bottom) / 2 - frame.y - frame.height / 2),
         horizontal: Math.max(
           ...boxes.map((b) => Math.abs(b.x + b.width / 2 - middle)),
@@ -57,6 +84,8 @@ for (const width of [1280, 400])
       test.setTimeout(120_000);
       page.setDefaultTimeout(10_000);
       const folder = mkdtempSync(join(tmpdir(), 'omnodi-center-'));
+      const long = join(folder, 'long.infra');
+      writeFileSync(long, longProducts);
       try {
         await page.setViewportSize({ width, height: 900 });
         await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
@@ -66,6 +95,7 @@ for (const width of [1280, 400])
             ['edge', 'gateway', 'handler', 'signin', 'store'],
           ],
           ['examples/agreement-source.infra', []],
+          [long, []],
         ] as const) {
           const html = join(folder, 'diagram.html');
           execFileSync(process.execPath, [
@@ -101,6 +131,16 @@ for (const width of [1280, 400])
                     // 字面の位置は画素に丸められるため、1px までの差を許す。
                     expect(n.vertical, `${label} ${n.id} 縦`).toBeLessThanOrEqual(1);
                     expect(n.horizontal, `${label} ${n.id} 横`).toBeLessThanOrEqual(1);
+                    expect(n.wide, `${label} ${n.id} 左右のはみ出し`).toBe(false);
+                    // 製品名は「…」で切らず、折り返しても英単語を分けない。
+                    expect(n.subtitle.length > 0, `${label} ${n.id} 製品名`).toBe(
+                      detail !== 'simple',
+                    );
+                    expect(n.subtitle.join(''), `${label} ${n.id} 製品名`).not.toContain('…');
+                    const compact = (text: string) => text.replaceAll(' ', '');
+                    expect(compact(n.subtitle.join(''))).toBe(compact(n.product));
+                    for (const word of n.subtitle.flatMap((line) => line.match(/[A-Za-z]+/g) ?? []))
+                      expect(n.product.match(/[A-Za-z]+/g), `${label} ${n.id}`).toContain(word);
                     expect(n.outside, `${label} ${n.id} はみ出し`).toBe(false);
                     expect(n.font, `${label} ${n.id} 文字`).toBeGreaterThanOrEqual(14);
                     expect(n.icon, `${label} ${n.id} アイコン`).toBe(
@@ -108,6 +148,12 @@ for (const width of [1280, 400])
                     );
                   }
                 }
+                // 注記の行は、閉じ括弧や読点で始めず、開き括弧で終えない。
+                const notes = await page.locator('.diagram-detail-label tspan').allTextContents();
+                for (const line of notes)
+                  expect(line, `${input} ${perspective} ${detail}`).not.toMatch(
+                    /^[）」』、。：／]|[（「『]$/,
+                  );
                 await expectAgreementGeometry(page);
                 await page.locator('#previous').click();
               }

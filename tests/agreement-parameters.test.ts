@@ -439,6 +439,37 @@ test('詳細の切れ目のない長い値は折り返し、部品の幅の上�
   }
 });
 
+test('製品名は切らずに語の切れ目で折り返し、注記は閉じ括弧の前で折り返さない', async () => {
+  const { agreementSubtitleLines, layoutAgreement } = await import('../src/core/agreement-view.js');
+  const component = (product: string) => ({
+    id: 'a',
+    label: '名前',
+    role: '役割',
+    product,
+    facts: [],
+  });
+  for (const name of ['Amazon Cognito', 'Amazon DynamoDB', 'Amazon API Gateway'])
+    assert.deepEqual(agreementSubtitleLines(component(name), 180), [name]);
+  assert.deepEqual(
+    agreementSubtitleLines(component('Amazon Managed Streaming for Apache Kafka'), 180),
+    ['Amazon Managed', 'Streaming for', 'Apache Kafka'],
+  );
+  assert.deepEqual(agreementTextLines('3 範囲：許可が必要（仮）：予約の表だけ', 12), [
+    '3 範囲：許可が必要',
+    '（仮）：予約の表だけ',
+  ]);
+  // 折り返しが増えた分だけ部品を高くする。
+  const agreement = sample().agreement!;
+  const long = structuredClone(agreement);
+  long.components.find((c) => c.id === 'store')!.product =
+    'Amazon Managed Streaming for Apache Kafka';
+  const height = (a: typeof agreement) =>
+    layoutAgreement(a, a.flows[0].chapters[0], 'process').nodes.find(
+      (n) => n.component.id === 'store',
+    )!.height;
+  assert.ok(height(long) >= height(agreement) + 36 - 12);
+});
+
 test('長い IAM の操作名は単語の途中で切らず、行を「、」で始めない', async () => {
   const { agreementWordLines, agreementParameterWidth } =
     await import('../src/core/agreement-view.js');
