@@ -146,13 +146,20 @@ for (const surface of ['本体', '共有 HTML'])
               previewColor: getComputedStyle(preview).stroke,
               dash: getComputedStyle(preview).strokeDasharray,
               frames: layer.querySelectorAll('.preview-node').length,
+              core: getComputedStyle(layer.querySelector('.preview-core.current')!).stroke,
+              hiddenNumber:
+                getComputedStyle(layer.querySelector('.preview-number')!).fill !== 'none',
             };
           });
           expect(overlap.front).toBe(true);
-          expect(overlap.currentWidth).toBeGreaterThan(overlap.previewWidth);
+          // 指している手順は現在の線より太い実線の帯にし、破線にしない。
+          expect(overlap.previewWidth).toBeGreaterThan(overlap.currentWidth * 2);
           expect(overlap.previewColor).not.toBe(overlap.currentColor);
-          expect(overlap.dash).not.toBe('none');
+          expect(overlap.dash).toBe('none');
           expect(overlap.frames).toBe(2);
+          // 同じ手順を指しても、現在の線の色を帯の芯に、現在の番号を札に残す。
+          expect(overlap.core).toBe(overlap.currentColor);
+          expect(overlap.hiddenNumber).toBe(false);
           await page.screenshot({
             path: info.outputPath(`overlap-${surface}-${width}-${colorScheme}.png`),
             fullPage: true,

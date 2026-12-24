@@ -143,7 +143,7 @@ for (const width of [375, 1280])
             );
           await expect(page.locator('.node-parameter').first()).toBeVisible();
 
-          // くわしくに戻すと、アイコンと設定値は消え、部品は元の位置に戻る。
+          // くわしくに戻すと設定値は消え、部品は元の位置に戻る。アイコンは残る。
           const full = join(folder, `${perspective}-full.html`);
           exportFile('html', full, 'full', perspective);
           const fullPage = await browser.newPage({ viewport: { width, height: 720 }, colorScheme });
@@ -158,7 +158,7 @@ for (const width of [375, 1280])
           const expected = await positions(fullPage);
           await fullPage.close();
           await page.locator('#detail [data-value=full]').click();
-          await expect(page.locator('.node-icon')).toHaveCount(0);
+          await expect(page.locator('.node-icon')).toHaveCount(Object.keys(report.icons).length);
           await expect(page.locator('.node-parameter')).toHaveCount(0);
           expect(await positions(page)).toEqual(expected);
         }

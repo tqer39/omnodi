@@ -4,6 +4,7 @@ import {
   agreementClearance,
   agreementLanePitch,
 } from './agreement-corridors.js';
+import { stretchForSubtitles } from './agreement-stretch.js';
 import { agreementPerspectives } from './model.js';
 import type {
   Agreement,
@@ -145,6 +146,20 @@ const graphemeWidth = (s: string): number =>
     : /^[\x20-\x7e]$/.test(s) && !/[A-Za-z@#%&]/.test(s)
       ? 0.6
       : 1;
+/** 語の並び。辞書が「トーク｜ン」のように分けても、続くカタカナや英数字は一つの語にする。 */
+const wordUnits = (text: string): string[] => {
+  const units: string[] = [];
+  for (const { segment } of words.segment(text)) {
+    const joined = (units.at(-1) ?? '') + segment;
+    if (units.length && /^(?:[ァ-ヺー]+|[A-Za-z0-9]+)$/.test(joined))
+      units[units.length - 1] = joined;
+    else units.push(segment);
+  }
+  return units;
+};
+// 行の先頭に置かない文字（閉じ括弧・読点など）と、行の末尾に置かない文字（開き括弧）。
+const lineStartForbidden = /^[）」』】〕〉》)\]}｝、。，．：／]/;
+const lineEndForbidden = /[（「『【〔〈《([{｛]$/;
 export function agreementTextLines(text: string, size: number): string[] {
   const chars = [...graphemes.segment(text)].map((s) => s.segment);
   const lines: string[] = [];
@@ -153,9 +168,27 @@ export function agreementTextLines(text: string, size: number): string[] {
   for (const char of chars) {
     const advance = graphemeWidth(char);
     if (line && width + advance > size) {
-      lines.push(line);
-      line = '';
-      width = 0;
+      // 閉じ括弧の前や開き括弧の後では改行せず、直前の語ごと次の行へ送る。
+      // 語ごと送ると行が空になるか、送り先にも入らないときは、文字単位で送る。
+      const carry = (kept: string[]): { kept: string; carried: string } | undefined => {
+        let carried = '';
+        while (
+          kept.length &&
+          (lineStartForbidden.test(carried + char) || lineEndForbidden.test(kept.at(-1)!))
+        )
+          carried = kept.pop()! + carried;
+        return kept.length && agreementTextWidth(carried) + advance <= size
+          ? { kept: kept.join(''), carried }
+          : undefined;
+      };
+      const allowed = !lineStartForbidden.test(char) && !lineEndForbidden.test(line);
+      const moved = allowed
+        ? { kept: line, carried: '' }
+        : (carry(wordUnits(line)) ?? carry([...graphemes.segment(line)].map((s) => s.segment)));
+      // どちらでも送れないときだけ、その場で改行する。
+      lines.push(moved?.kept ?? line);
+      line = moved?.carried ?? '';
+      width = agreementTextWidth(line);
     }
     line += char;
     width += advance;
@@ -164,13 +197,27 @@ export function agreementTextLines(text: string, size: number): string[] {
   // 末尾の一文字だけを残すより、直前の語を同じ行へ移して読む単位を保つ。
   if (lines.length > 1 && [...graphemes.segment(lines.at(-1)!)].length === 1) {
     const joined = lines.at(-2)! + lines.at(-1)!;
-    const segments = [...words.segment(joined)];
-    const last = segments.at(-1)!;
-    if (last.index > 0 && last.segment.length > 1 && agreementTextWidth(last.segment) <= size) {
-      lines.splice(-2, 2, ...[joined.slice(0, last.index).trimEnd(), last.segment].filter(Boolean));
-    }
+    const last = wordUnits(joined).at(-1)!;
+    const head = joined.slice(0, -last.length);
+    if (head && last.length > 1 && agreementTextWidth(last) <= size)
+      lines.splice(-2, 2, ...[head.trimEnd(), last].filter(Boolean));
   }
   return lines;
+}
+/** 文の幅が全行の幅を超え、折り返すまでもなく入らないか。1 文字が行の幅を超える狭い列では判断しない。 */
+export const agreementTextOverflows = (text: string, columns: number, maxLines: number): boolean =>
+  columns >= 2 && agreementTextWidth(text) > columns * maxLines + 1e-6;
+/** 折り返しが語の途中に入るか。最後の行の終わりは、短縮していることもあるので見ない。 */
+export function agreementSplitsWord(text: string, lines: string[]): boolean {
+  const ends = new Set<number>();
+  let end = 0;
+  for (const unit of wordUnits(text)) ends.add((end += unit.length));
+  let at = 0;
+  return lines.slice(0, -1).some((line) => {
+    // 行末で落とした空白の分だけ、元の文での位置を進める。
+    at = text.indexOf(line, at) + line.length;
+    return !ends.has(at);
+  });
 }
 export function agreementTextWidth(text: string): number {
   return [...graphemes.segment(text)].reduce((sum, { segment }) => sum + graphemeWidth(segment), 0);
@@ -204,6 +251,35 @@ export function agreementWords(text: string): string[] {
 export function agreementLongestWord(text: string): number {
   return Math.max(0, ...agreementWords(text).map(agreementTextWidth));
 }
+/**
+ * 1 行に入らない語の分け方。英字の識別子は「:」「.」「-」「/」「_」の後か、大文字で始まる単語の前で分け、
+ * dynamodb:BatchWriteItem を単語の途中で切らない。それでも入らない語だけを文字単位で分ける。
+ * どちらの場合も、行を「、」で始めない。
+ */
+function splitLongWord(word: string, columns: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const piece of word.split(
+    /(?<=[A-Za-z0-9][:.\-/_])(?=[A-Za-z0-9])|(?<=[a-z0-9])(?=[A-Z])/,
+  )) {
+    if (line && agreementTextWidth(line + piece) > columns) {
+      lines.push(line);
+      line = '';
+    }
+    line += piece;
+    if (agreementTextWidth(line) <= columns) continue;
+    const parts = agreementTextLines(line, columns);
+    lines.push(...parts.slice(0, -1));
+    line = parts.at(-1)!;
+  }
+  if (/^[、：／]/.test(line) && lines.length) {
+    const before = [...graphemes.segment(lines.pop()!)].map((g) => g.segment);
+    line = before.pop()! + line;
+    if (before.length) lines.push(before.join(''));
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 export function agreementWordLines(text: string, columns: number): string[] {
   const lines: string[] = [];
   let line = '';
@@ -216,7 +292,7 @@ export function agreementWordLines(text: string, columns: number): string[] {
     }
     // 1 語が幅を超えるときだけ、文字単位で分ける（配置は幅を広げてこれを避ける）。
     if (!line && agreementTextWidth(word) > columns) {
-      const parts = agreementTextLines(word, columns);
+      const parts = splitLongWord(word, columns);
       lines.push(...parts.slice(0, -1));
       line = parts.at(-1)!;
       continue;
@@ -441,6 +517,8 @@ export interface AgreementMap {
   parameters?: boolean;
   /** 同じ区画の線を枠内に収める配置がなく、枠の外へ出ることを許した図。 */
   escapes?: boolean;
+  /** 製品名の折り返しの分を、部品の大きさに含めて配置するか。 */
+  subtitles?: boolean;
 }
 
 /** 第 1 段階と同じ数え方で、観点固有の部品と共通部品だけを取り出す。 */
@@ -547,14 +625,17 @@ export function shortAgreementText(
   maxLines = 1,
   provisional = false,
 ): string[] {
-  if (agreementTextLines(text, columns).length <= maxLines)
-    return agreementTextLines(text, columns);
+  if (!agreementTextOverflows(text, columns, maxLines)) {
+    const all = agreementTextLines(text, columns);
+    if (all.length <= maxLines) return all;
+  }
   const suffix = provisional ? (columns < 4 && maxLines === 1 ? '仮' : '（仮）') : '';
   const chars = [...new Intl.Segmenter('ja', { granularity: 'grapheme' }).segment(text)].map(
     (s) => s.segment,
   );
   let low = 0,
-    high = chars.length - 1;
+    // 最も狭い文字（0.6）で全行を埋めても入らない長さは、試さない。
+    high = Math.min(chars.length - 1, Math.ceil((columns * maxLines) / 0.6));
   let result = ['…' + suffix];
   while (low <= high) {
     const middle = Math.floor((low + high) / 2);
@@ -569,6 +650,10 @@ export function shortAgreementText(
 /** 「詳細」で部品の中に並べる設定値の上限。超えた分は図の下の全文に残す。 */
 export const agreementParameterLimit = 6;
 export const agreementIconSize = 28;
+export const agreementIconGap = 6;
+/** アイコンと名前の間も含めた高さ。どの詳しさでも、icon を書いた部品だけが高くなる。 */
+export const agreementIconHeight = (component: AgreementComponent): number =>
+  component.icon ? agreementIconSize + agreementIconGap : 0;
 /** 「詳細」の列の間。線・番号札と、線のそばの注記（12 文字幅）が部品に挟まれずに入る幅。 */
 export const agreementParameterColumnGap = 200;
 const parameterLabel = (key: string): string =>
@@ -577,8 +662,8 @@ const parameterLabel = (key: string): string =>
 export function agreementParameterFacts(component: AgreementComponent): AgreementFact[] {
   return component.facts.filter((f) => f.key !== 'product');
 }
-/** 「詳細」で語を切らずに部品を広げる上限の列数。幅 300px の部品に入る列数。 */
-export const agreementParameterMaxColumns = 20;
+/** 「詳細」で語を切らずに部品を広げる上限の列数。20 文字の識別子と、続く「、」が入る。 */
+export const agreementParameterMaxColumns = 21;
 /** 「詳細」の文字の幅（文字数換算）。部品の幅から左右の余白を除いて求める。 */
 const parameterColumns = (nodeWidth: number) => Math.max(2, Math.floor((nodeWidth - 16) / 14));
 /** 設定値は 1 件 4 行まで語の切れ目で折り返し、入らない分だけ短縮して全文を図の下に残す。 */
@@ -622,19 +707,69 @@ export function agreementNodeSubtitle(component: AgreementComponent): string {
       : agreementFactDetail(product)
     : component.product || component.role;
 }
-/** 「詳細」の製品名は 2 行まで折り返す。 */
+// 名前の下の行（14px・標準の太さ）の幅の見積もり。英字は一文字幅より狭いので、字種ごとに分ける。
+const subtitleWidth = (text: string): number =>
+  [...graphemes.segment(text)].reduce(
+    (sum, { segment }) =>
+      sum +
+      14 *
+        (/^[mwMW@%]$/.test(segment)
+          ? 0.9
+          : /^[A-Z&#]$/.test(segment)
+            ? 0.7
+            : /^[\x21-\x7e]$/.test(segment)
+              ? 0.62
+              : segment === ' '
+                ? 0.35
+                : graphemeWidth(segment)),
+    0,
+  );
+/** 部品の左右に残す余白。 */
+const subtitleInset = 12;
+/** 名前の下の行で、いちばん長い語が入る部品の幅。 */
+export const agreementSubtitleWidth = (component: AgreementComponent): number =>
+  Math.max(0, ...agreementWords(agreementNodeSubtitle(component)).map(subtitleWidth)) +
+  subtitleInset;
+/**
+ * 名前の下の行。製品名は短縮せず、部品の幅に入らなければ語の切れ目で折り返す。
+ * 切れ目のない長い語だけは、日本語の単語の境目で分ける。
+ */
+export function agreementSubtitleLines(component: AgreementComponent, nodeWidth: number): string[] {
+  const limit = nodeWidth - subtitleInset;
+  const pieces = agreementWords(agreementNodeSubtitle(component)).flatMap((word) => {
+    if (subtitleWidth(word) <= limit) return [word];
+    const parts: string[] = [];
+    for (const segment of wordUnits(word))
+      if (
+        parts.length &&
+        (lineStartForbidden.test(segment) || lineEndForbidden.test(parts.at(-1)!))
+      )
+        parts[parts.length - 1] += segment;
+      else parts.push(segment);
+    return parts.flatMap((part) =>
+      subtitleWidth(part) <= limit ? [part] : agreementTextLines(part, limit / 14),
+    );
+  });
+  const lines: string[] = [];
+  let line = '';
+  for (const piece of pieces) {
+    if (line.trim() && piece !== ' ' && subtitleWidth(line + piece) > limit) {
+      lines.push(line.trim());
+      line = '';
+    }
+    line += piece;
+  }
+  if (line.trim()) lines.push(line.trim());
+  return lines;
+}
+/** 2 行目からの補助行の分だけ部品を高くする。1 行なら今までの高さに収まる。 */
+export const agreementSubtitleExtra = (component: AgreementComponent, nodeWidth: number): number =>
+  Math.max(0, agreementSubtitleLines(component, nodeWidth).length - 1) * 18;
+/** 「詳細」の製品名も短縮せず、語の切れ目で折り返す。 */
 export function agreementParameterSubtitle(component: AgreementComponent, nodeWidth: number) {
   const full = agreementNodeSubtitle(component);
   const columns = parameterColumns(nodeWidth);
-  const provisional = component.facts.some((f) => f.key === 'product' && f.state === 'tentative');
-  const shortened = agreementWordLines(full, columns).length > 2;
-  return {
-    full,
-    shortened,
-    lines: shortened
-      ? shortAgreementWords(full, columns, 2, provisional)
-      : agreementWordLines(full, columns),
-  };
+  return { full, lines: agreementWordLines(full, columns) };
 }
 /**
  * 「詳細」の部品の幅。どの語も途中で切らない幅を下限にし、
@@ -671,13 +806,16 @@ export function agreementParameterBlock(
     (sum, row) => sum + row.lines.length,
     0,
   );
-  const icon = component.icon ? agreementIconSize + 6 : 0;
+  const icon = agreementIconHeight(component);
   const label = labelLines * (fontSize + 5);
   const subtitle = agreementParameterSubtitle(component, nodeWidth).lines.length * 18;
   return { icon, label, subtitle, height: 10 + icon + label + subtitle + 2 + lines * 18 + 10 };
 }
 
-/** 直接経路を保てる図を残し、間隔が足りなければ二次元の通路を予約する。 */
+/**
+ * 図の配置。「やさしく」「くわしく」「アプリの処理」は同じ配置を使い、切り替えても図を動かさない。
+ * 部品の大きさは、いちばん多く書く段階（製品名を出す「くわしく」）に合わせる。
+ */
 export function layoutAgreement(
   agreement: Agreement,
   chapter: AgreementChapter,
@@ -685,18 +823,46 @@ export function layoutAgreement(
   compact = false,
   parameters = false,
 ): AgreementMap {
+  const arrange = (subtitles: boolean) =>
+    arrangeAgreement(agreement, chapter, perspective, compact, parameters, subtitles);
+  if (parameters) return arrange(true);
+  const plain = arrange(false);
+  // 直接つなぐ配置のままで製品名が入るなら、それを使う。
+  if (!plain.corridors) {
+    const direct = arrange(true);
+    // 製品名を入れると枠の外へ出る線が増えるなら、枠内の配置を保って部品の行だけを広げる。
+    if (!direct.corridors && (plain.escapes || !direct.escapes)) return direct;
+  }
+  return stretchForSubtitles(plain) ?? arrange(true);
+}
+/** 直接経路を保てる図を残し、間隔が足りなければ二次元の通路を予約する。 */
+function arrangeAgreement(
+  agreement: Agreement,
+  chapter: AgreementChapter,
+  perspective: AgreementPerspective,
+  compact: boolean,
+  parameters: boolean,
+  subtitles: boolean,
+): AgreementMap {
   // 章・幅を選び直しても重い配置を繰り返さない。入力の変更と呼び出し側の変更は分離する。
-  const key = JSON.stringify([perspective, compact, parameters, agreement.components, chapter]);
+  const key = JSON.stringify([
+    perspective,
+    compact,
+    parameters,
+    subtitles,
+    agreement.components,
+    chapter,
+  ]);
   let layouts = agreementLayouts.get(agreement);
   const cached = layouts?.get(key);
   if (cached) return structuredClone(cached);
-  const columns = (detailed: boolean) =>
-    layoutAgreementColumns(agreement, chapter, perspective, compact, new Set(), detailed);
-  const base = columns(parameters);
+  const columns = (detailed: boolean, named: boolean) =>
+    layoutAgreementColumns(agreement, chapter, perspective, compact, new Set(), detailed, named);
+  const base = columns(parameters, subtitles);
   const ids = new Set(base.nodes.map((n) => n.component.id));
   if (base.steps.some((s) => !ids.has(s.source) || !ids.has(s.target))) return base;
   // 「詳細」は通常の図と同じ配置の方式を使い、部品の幅と文字の大きさを通常より小さくしない。
-  const plain = parameters ? columns(false) : undefined;
+  const plain = parameters ? columns(false, false) : undefined;
   const direct = (escapes?: true) =>
     plain && !directAgreement({ ...plain, escapes }, perspective)
       ? undefined
@@ -717,7 +883,7 @@ export function layoutAgreement(
     layouts = new Map();
     agreementLayouts.set(agreement, layouts);
   }
-  if (layouts.size >= 8) layouts.delete(layouts.keys().next().value!);
+  if (layouts.size >= 16) layouts.delete(layouts.keys().next().value!);
   layouts.set(key, structuredClone(expanded));
   return expanded;
 }
@@ -803,6 +969,7 @@ function layoutAgreementColumns(
   compact: boolean,
   folded: ReadonlySet<string>,
   parameters = false,
+  subtitles = true,
 ): AgreementMap {
   let width = compact ? 392 : 960;
   const steps = chapter.steps.filter((s) => s.perspective === perspective);
@@ -880,7 +1047,10 @@ function layoutAgreementColumns(
     const previousCount = entries.reduce((sum, entry) => sum + entry.columns.length, 0);
     for (const entry of entries)
       entry.columns = entry.columns.flatMap((column) =>
-        column.reduce((sum, c) => sum + (contactHeights.get(c.id) ?? 34), 0) > bodyLimit
+        column.reduce(
+          (sum, c) => sum + (contactHeights.get(c.id) ?? 34) + agreementIconHeight(c),
+          0,
+        ) > bodyLimit
           ? [
               column.slice(0, Math.ceil(column.length / 2)),
               column.slice(Math.ceil(column.length / 2)),
@@ -956,7 +1126,12 @@ function layoutAgreementColumns(
       );
       const subGap =
         base >= 60 ? 18 : font >= 20 ? (reserveStacked ? 21 : 17) : reserveStacked ? 17 : 14;
-      heights.set(c.id, Math.max(base, font + (lines - 1) * (font + 5) + subGap + 3));
+      heights.set(
+        c.id,
+        Math.max(base, font + (lines - 1) * (font + 5) + subGap + 3) +
+          agreementIconHeight(c) +
+          (subtitles ? agreementSubtitleExtra(c, nodeWidths[i]) : 0),
+      );
       if (parameters)
         heights.set(
           c.id,
@@ -1105,7 +1280,7 @@ function layoutAgreementColumns(
       if (upward > 1)
         group.headingInset = Math.min(group.width / 3, 8 + Math.ceil(upward / 2) * 18);
     }
-  return { nodes, groups, steps, width, height, ...(parameters ? { parameters } : {}) };
+  return { nodes, groups, steps, width, height, subtitles, ...(parameters ? { parameters } : {}) };
 }
 
 export interface AgreementPoint {

@@ -1,7 +1,6 @@
 import {
   agreementAnnotations,
   agreementStrokeAllowance,
-  shortAgreementText,
   agreementFactDetail,
 } from '../core/agreement-details.js';
 import { agreementPerspectives } from '../core/model.js';
@@ -29,11 +28,12 @@ import {
   agreementDescription,
   chapterPerspective,
   agreementPermissionKeys,
-  agreementParameterBlock,
   agreementParameterRows,
   agreementParameterSubtitle,
   agreementNodeSubtitle,
+  agreementSubtitleLines,
   agreementIconSize,
+  agreementIconGap,
   hasAgreementParameters,
 } from '../core/agreement-view.js';
 import { isAgreementIconType } from '../core/agreement-icons.js';
@@ -86,6 +86,8 @@ const svgText = (
  * 見た目の空き 16px に、注記の枠線（0.5）と、相手のいちばん太い線（止める印 5、印付きの部品の枠 3.5）の半分ずつを足す。
  */
 const pointNoteGap = 16 + 0.5 / 2 + 5 / 2;
+/** 部品の中の名前・補助行・設定値の行の間。 */
+const nodeTextGap = 2;
 export interface AgreementViewState {
   chapterIndex: number;
   perspective: AgreementPerspective;
@@ -182,9 +184,9 @@ export function mountAgreement(
       <div class="toolbar"><div role="group" aria-label="観点" aria-describedby="perspective-help" id="perspectives"></div><div role="group" aria-label="詳しさ" id="detail"></div></div>
       <p class="perspective-help" id="perspective-help">薄い文字の観点は、この章に手順がないため選べません。</p>
       <div class="toolbar secondary"><div role="group" aria-label="見せ方" id="presentation"></div><div role="group" aria-label="操作" id="interaction"></div><button id="single-points" aria-pressed="false" title="ネットワークの観点で、図の線だけから判定します">止まる部品の印 オフ</button><span id="tentative-count"></span></div>
-      <p class="emphasis-key"><span class="current-key">太線：現在の手順</span><span class="preview-key" id="preview-status">点線：一覧で確認中（手順 —）</span></p>
+      <p class="emphasis-key"><span class="current-key">太線：現在の手順</span><span class="preview-key" id="preview-status">太い帯と外枠：指している手順（手順 —）</span></p>
       <p class="inspection-scope" id="inspection-scope" hidden></p>
-      <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け${parameterable ? '、「詳細」は設定値と AWS のアイコンも表示' : ''}。説明が1つなら共通表示。</p>
+      <p class="reader-help">「やさしく」は非エンジニア向け、「くわしく」はエンジニア向け${parameterable ? '、「詳細」は設定値も表示' : ''}。説明が1つなら共通表示。</p>
       <div class="diagram-layout"><div class="diagram-main"><p class="map-scroll-note"><span></span> <button id="locate-step" type="button" disabled>いまの手順へ</button></p><div class="canvas" tabindex="0" aria-label="図。左右の矢印キーでステップを移動、Shiftと矢印キーでスクロールできます"><svg role="img" aria-labelledby="map-title map-description"></svg></div>
       <section class="sequence-panel" aria-label="シーケンス図"><h3>シーケンス図</h3><p>横に並ぶのは、やり取りする人や窓口です。上から下へ、やり取りの順に読みます。狭い幅では横に、長い図は縦にもスクロールできます。</p><div class="sequence-scroll" tabindex="0" aria-label="シーケンス図のスクロール"></div></section></div><aside class="step-panel" aria-label="処理の一覧"><div class="step-heading"><h3 aria-live="polite" aria-atomic="true">手順の説明</h3><button id="reading-width" aria-controls="agreement-steps">最大幅で読む</button></div><ol id="agreement-steps" class="step-list" role="listbox" aria-label="処理を選ぶ。上下キーで一時表示、Enterで移動"></ol></aside></div>
       <div class="playback-panel"><footer><div class="caption" aria-live="polite" aria-atomic="true"><h2></h2><p id="explanation"></p><div id="current-facts"></div></div><nav aria-label="ステップ再生"><button id="previous" aria-label="前のステップ">←</button><span id="progress"></span><button id="next" aria-label="次のステップ">→</button><button id="play"></button><button id="loop" aria-pressed="false" title="選んだ経路で、この章を繰り返します">ループ オフ</button></nav></footer>
@@ -370,6 +372,57 @@ export function mountAgreement(
       })
       .join('');
   }
+  /**
+   * 部品の中身（アイコン・名前・補助行・設定値）を上から積み、まとまり全体を枠の中央へ置く。
+   * 字体ごとに上下の幅が違うため、描いた後の実寸で決める。枠に入らず外した補助行の全文を返す。
+   */
+  function centerNodes(nodes: ReturnType<typeof layoutAgreement>['nodes']): string[] {
+    const omitted: string[] = [];
+    // 測ってから動かすと、部品ごとに配置を計算し直さずに済む。
+    const measured = nodes.map((n) => {
+      const node = svg.querySelector<SVGGElement>(
+        `.node[data-component="${CSS.escape(n.component.id)}"]`,
+      )!;
+      const texts = [
+        ...node.querySelectorAll<SVGTextElement>('.node-label, .node-subtitle, .node-parameter'),
+      ].map((element) => {
+        const box = element.getBBox();
+        // 「詳細」の行は配置が 1 行 18px で高さを確保している。字面の高さが違う字体でも行の間隔を変えない。
+        const height = parameterView && !element.matches('.node-label') ? 16 : box.height;
+        return { element, box, height };
+      });
+      return { n, node, texts, icon: node.querySelector<SVGImageElement>('.node-icon') };
+    });
+    for (const { n, node, texts, icon } of measured) {
+      const iconHeight = icon ? agreementIconSize + agreementIconGap : 0;
+      const total = () => iconHeight + texts.reduce((sum, t) => sum + t.height, 0);
+      const subtitles = texts.filter((t) => t.element.matches('.node-subtitle'));
+      if (!parameterView && subtitles.length && total() > n.height) {
+        // 14px を下回る縮小はせず、補助情報は図の下の部品説明に残す。
+        const full = subtitles[0].element.querySelector('title')!.textContent!;
+        omitted.push(`${n.component.label}：${full}`);
+        node.querySelector('title')!.textContent += `：${full}`;
+        for (const t of subtitles) {
+          t.element.remove();
+          texts.splice(texts.indexOf(t), 1);
+        }
+      }
+      // 字面の高い字体で行が枠から出るときは、行の間から詰める。
+      const gap = Math.min(
+        nodeTextGap,
+        Math.max(0, n.height - 4 - total()) / Math.max(1, texts.length - 1),
+      );
+      let top = n.y + (n.height - total() - gap * (texts.length - 1)) / 2;
+      icon?.setAttribute('y', String(top));
+      top += iconHeight;
+      for (const { element, box, height } of texts) {
+        const y = top + (height - box.height) / 2;
+        element.setAttribute('y', String(Number(element.getAttribute('y')) + y - box.y));
+        top += height + gap;
+      }
+    }
+    return omitted;
+  }
   function draw(silent = false): void {
     if (disposed) return;
     root.classList.toggle('wide-steps', wideSteps);
@@ -384,7 +437,8 @@ export function mountAgreement(
     const displayedPosition = position;
     const previewPosition = preview();
     el('.caption').setAttribute('aria-live', !silent ? 'polite' : 'off');
-    el('#preview-status').textContent = `点線：一覧で確認中（手順 ${previewPosition ?? '—'}）`;
+    el('#preview-status').textContent =
+      `太い帯と外枠：指している手順（手順 ${previewPosition ?? '—'}）`;
     const focused = root.contains(document.activeElement)
       ? (document.activeElement as HTMLElement | null)
       : null;
@@ -898,19 +952,12 @@ export function mountAgreement(
         const c = n.component;
         const provisional = tentative(c.facts);
         const labelChars = Math.max(2, (n.width - 16) / n.fontSize);
-        const labelLines = wrap(c.label, labelChars);
-        const product = c.facts.find((f) => f.key === 'product');
-        const subtitle = agreementNodeSubtitle(c);
+        // 折り返しの行末に残る空白で、行の中央がずれないようにする。
+        const labelLines = wrap(c.label, labelChars).map((line) => line.trim());
         const nodeCurrent = !!step && (step.source === c.id || step.target === c.id);
-        const subFull = subtitle;
-        const subLines = shortAgreementText(
-          subFull,
-          Math.max(2, Math.floor((n.width - 12) / 14)),
-          1,
-          product?.state === 'tentative',
-        );
+        const subFull = agreementNodeSubtitle(c);
+        const subLines = agreementSubtitleLines(c, n.width);
         const subFont = 14;
-        const subGap = n.height >= 60 ? 18 : n.fontSize >= 20 ? 17 : 14;
         const impact = points?.marks.get(c.id);
         const nodeTitle = `<title>${escape(c.label)}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && step.target === c.id ? '（通信を止める先）' : ''}</title>`;
         const nodeClass = `node${impact ? ` single-point ${impact}` : ''} ${provisional ? 'tentative' : ''} ${active.has(c.id) ? 'active' : step && step.target !== c.id ? 'unrelated' : ''} ${step?.intent === 'block' && step.target === c.id ? 'blocked-target' : ''}`;
@@ -924,11 +971,14 @@ export function mountAgreement(
               return `<text class="node-badge" x="${b.x + b.width / 2}" y="${b.y + b.height / 2}" dominant-baseline="central">仮</text>`;
             })()
           : '';
+        const center = n.x + n.width / 2;
+        const icon =
+          c.icon && isAgreementIconType(c.icon) && agreementIcon(c.icon)
+            ? `<image class="node-icon" href="${escape(agreementIcon(c.icon)!)}" x="${center - agreementIconSize / 2}" y="${n.y}" width="${agreementIconSize}" height="${agreementIconSize}" preserveAspectRatio="xMidYMid meet"/>`
+            : '';
+        // 縦の位置は、描いた後に文字の高さを測って中央へ揃える（centerNodes）。
+        const nodeStart = `<g class="${nodeClass}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" ${parameterView ? 'data-parameters="true" ' : ''}${visible(c.id) ? '' : 'visibility="hidden"'}>${nodeTitle}<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${nodeInner}${icon}${svgText(c.label, center, n.y + n.fontSize, labelChars, 'node-label', n.fontSize, labelLines)}`;
         if (parameterView) {
-          // 配置で確保した高さの中へ、アイコン・名前・製品・設定値を上から決まった間隔で積む。
-          const block = agreementParameterBlock(c, labelLines.length, n.fontSize, n.width);
-          const top = n.y + (n.height - block.height) / 2 + 10;
-          const center = n.x + n.width / 2;
           // 未定の設定値は、表示中の処理の両端の部品だけに出す。高さは配置で確保したまま変えない。
           // 全文は図の下の「未定の情報」に残る。
           const rows = agreementParameterRows(c, n.width).filter(
@@ -937,44 +987,20 @@ export function mountAgreement(
           const sub = agreementParameterSubtitle(c, n.width);
           if (visible(c.id))
             omittedSubtitles.push(
-              ...[...(sub.shortened ? [sub] : []), ...rows.filter((r) => r.shortened)].map(
-                (r) => `${c.label}：${r.full}`,
-              ),
+              ...rows.filter((r) => r.shortened).map((r) => `${c.label}：${r.full}`),
             );
-          const icon =
-            c.icon && isAgreementIconType(c.icon) && agreementIcon(c.icon)
-              ? `<image class="node-icon" href="${escape(agreementIcon(c.icon)!)}" x="${center - agreementIconSize / 2}" y="${top}" width="${agreementIconSize}" height="${agreementIconSize}" preserveAspectRatio="xMidYMid meet"/>`
-              : '';
-          const labelTop = top + block.icon;
-          const subtitleY = labelTop + block.label + 15;
-          return `<g class="${nodeClass}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" data-parameters="true" ${visible(c.id) ? '' : 'visibility="hidden"'}>${nodeTitle}<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${nodeInner}${icon}${svgText(c.label, center, labelTop + n.fontSize, labelChars, 'node-label', n.fontSize)}${sub.lines.map((line, i) => `<text class="node-subtitle" style="font-size:${subFont}px" x="${center}" y="${subtitleY + i * 18}"><title>${escape(sub.full)}</title>${escape(line)}</text>`).join('')}${rows
+          return `${nodeStart}${sub.lines.map((line) => `<text class="node-subtitle" style="font-size:${subFont}px" x="${center}" y="${n.y}"><title>${escape(sub.full)}</title>${escape(line)}</text>`).join('')}${rows
             .flatMap((r) => r.lines.map((line) => ({ ...r, line })))
             .map(
-              (r, i) =>
-                `<text class="node-parameter ${r.tentative ? 'tentative' : ''}" x="${center}" y="${subtitleY + block.subtitle + 2 + i * 18}"><title>${escape(r.full)}</title>${escape(r.line)}</text>`,
+              (r) =>
+                `<text class="node-parameter ${r.tentative ? 'tentative' : ''}" x="${center}" y="${n.y}"><title>${escape(r.full)}</title>${escape(r.line)}</text>`,
             )
             .join('')}${nodeBadge}</g>`;
         }
         const showSubtitle = detailed && (!crowded || nodeCurrent);
-        if (detailed && (!showSubtitle || subLines.join('') !== subFull) && visible(c.id))
+        if (detailed && !showSubtitle && visible(c.id))
           omittedSubtitles.push(`${c.label}：${subFull}`);
-        const labelY = layout.corridors
-          ? n.y + n.fontSize + 8
-          : showSubtitle
-            ? n.y +
-              Math.max(
-                0,
-                (n.height -
-                  (n.fontSize + (labelLines.length - 1) * (n.fontSize + 5) + subGap + 3)) /
-                  2,
-              ) +
-              n.fontSize
-            : n.y + (n.height - labelLines.length * (n.fontSize + 5)) / 2 + n.fontSize;
-        const subtitleY = Math.min(
-          n.y + n.height - 3,
-          labelY + (labelLines.length - 1) * (n.fontSize + 5) + subGap,
-        );
-        return `<g class="${nodeClass}" data-component="${escape(c.id)}" data-group="${escape(n.group)}" ${visible(c.id) ? '' : 'visibility="hidden"'}>${nodeTitle}<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="7"/>${nodeInner}${svgText(c.label, n.x + n.width / 2, labelY, labelChars, 'node-label', n.fontSize)}${showSubtitle ? `<text class="node-subtitle" style="font-size:${subFont}px" x="${n.x + n.width / 2}" y="${subtitleY}"><title>${escape(subFull)}</title>${escape(subLines[0])}</text>` : ''}${nodeBadge}</g>`;
+        return `${nodeStart}${showSubtitle ? subLines.map((line) => `<text class="node-subtitle" style="font-size:${subFont}px" x="${center}" y="${n.y}"><title>${escape(subFull)}</title>${escape(line)}</text>`).join('') : ''}${nodeBadge}</g>`;
       })
       .join('');
     content += '</g>';
@@ -999,45 +1025,7 @@ export function mountAgreement(
             ]),
       ]);
     else delete svg.dataset.inspectionLegend;
-    // OS ごとの混植フォントの上下幅を測り、箱を動かさず名前と補助行を収める。
-    for (const node of svg.querySelectorAll<SVGGElement>('.node')) {
-      const subtitle = node.querySelector<SVGTextElement>('.node-subtitle');
-      if (!subtitle || node.dataset.parameters) continue;
-      const name = node.querySelector<SVGTextElement>('.node-label')!;
-      const frame = node.querySelector<SVGRectElement>('rect')!.getBBox();
-      const labelBox = name.getBBox();
-      const subBox = subtitle.getBBox();
-      const available = frame.height - labelBox.height - 2;
-      if (subBox.height > available) {
-        // 14px を下回る縮小はせず、補助情報は図の下の部品説明に残す。
-        const full = subtitle.querySelector('title')!.textContent!;
-        const component = layout.nodes.find(
-          (n) => n.component.id === node.dataset.component,
-        )!.component;
-        omittedSubtitles.push(`${component.label}：${full}`);
-        node.querySelector('title')!.textContent += `：${full}`;
-        subtitle.remove();
-        if (!layout.corridors)
-          name.setAttribute(
-            'y',
-            String(
-              Number(name.getAttribute('y')) +
-                frame.y +
-                (frame.height - labelBox.height) / 2 -
-                labelBox.y,
-            ),
-          );
-        continue;
-      }
-      const top = layout.corridors
-        ? labelBox.y
-        : frame.y + (frame.height - labelBox.height - subBox.height - 2) / 2;
-      name.setAttribute('y', String(Number(name.getAttribute('y')) + top - labelBox.y));
-      subtitle.setAttribute(
-        'y',
-        String(Number(subtitle.getAttribute('y')) + top + labelBox.height + 2 - subBox.y),
-      );
-    }
+    omittedSubtitles.push(...centerNodes(layout.nodes));
     const fullNotes = [
       ...new Set([...overflowDetails.map((r) => r.fullText ?? r.text), ...omittedSubtitles]),
     ];
@@ -1121,7 +1109,19 @@ export function mountAgreement(
         ]
           .filter((shape) => getComputedStyle(shape).visibility !== 'hidden')
           .map((shape) => shape.getBBox());
-        layer.innerHTML = `<defs><mask id="preview-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${layout.width}" height="${layout.height}"><rect width="${layout.width}" height="${layout.height}" fill="white"/>${previewBoxes.map((b) => `<rect x="${b.x - 2}" y="${b.y - 2}" width="${b.width + 4}" height="${b.height + 4}" fill="black"/>`).join('')}</mask><marker id="preview-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><path class="preview-edge" mask="url(#preview-mask)" d="${line.d}" ${previewStep.intent === 'block' ? '' : 'marker-end="url(#preview-arrow)"'}/>${previewStep.intent === 'block' ? `<path class="preview-stop" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}`;
+        const blocked = previewStep.intent === 'block';
+        const provisional = tentative(previewStep.facts);
+        // 同じ線にいまの手順があるときは、その線の色を芯に、その番号を札に残す。
+        const onCurrent = bundle.indexes.includes(displayedPosition - 1);
+        const stopMark = `M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14`;
+        // まとめた札（「5 ほか12件」など）を隠しきる幅で、指している手順の番号を大きく出す。
+        const numberWidth = Math.max(
+          32,
+          agreementStepBadgeWidth([previewPosition - 1]),
+          agreementStepBadgeWidth(bundle.indexes),
+        );
+        const number = `<rect class="preview-number ${onCurrent ? 'current' : ''}" x="${line.x - numberWidth / 2 - 2}" y="${line.y - 14}" width="${numberWidth + 4}" height="28" rx="14"/>${onCurrent ? '' : `<text class="preview-number-label" x="${line.x}" y="${line.y}" dominant-baseline="central">${previewPosition}</text>`}`;
+        layer.innerHTML = `<defs><mask id="preview-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${layout.width}" height="${layout.height}"><rect width="${layout.width}" height="${layout.height}" fill="white"/>${previewBoxes.map((b) => `<rect x="${b.x - 2}" y="${b.y - 2}" width="${b.width + 4}" height="${b.height + 4}" fill="black"/>`).join('')}</mask><marker id="preview-arrow" viewBox="0 0 10 10" refX="13" refY="5" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="20" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g mask="url(#preview-mask)"><path class="preview-casing" d="${line.d}"/><path class="preview-edge ${onCurrent ? 'current' : ''}" d="${line.d}" ${blocked ? '' : 'marker-end="url(#preview-arrow)"'}/>${onCurrent ? `<path class="preview-core-casing" d="${line.d}"/>` : ''}${onCurrent || provisional ? `<path class="preview-core ${onCurrent ? 'current' : ''} ${blocked ? 'blocked' : ''} ${provisional ? 'tentative' : ''}" d="${line.d}"/>` : ''}</g>${blocked ? `<path class="preview-stop-casing" d="${stopMark}"/><path class="preview-stop" d="${stopMark}"/>` : ''}${number}`;
         for (const id of new Set([previewStep.source, previewStep.target])) {
           const node = svg.querySelector<SVGGElement>(`.node[data-component="${id}"]`)!;
           const box = layout.nodes.find((n) => n.component.id === id)!;
@@ -1143,7 +1143,7 @@ export function mountAgreement(
             y: box.y - 4,
             width: box.width + 8,
             height: box.height + 8,
-            rx: 9,
+            rx: 10,
           }))
             frame.setAttribute(key, String(value));
           layer.append(frame);
@@ -1334,7 +1334,8 @@ export function mountAgreement(
           : perspective === 'security'
             ? ['trustLevel']
             : [];
-    const viewportKey = `${cachedKey}:${window.innerWidth}:${window.innerHeight}`;
+    // 表示枠の高さは画面で決まる。詳しさだけの切り替えでは測り直さず、スクロールの位置を保つ。
+    const viewportKey = `${chapterIndex}:${perspective}:${parameterView}:${window.innerWidth}:${window.innerHeight}`;
     if (window.innerWidth > 700) {
       canvas.style.maxHeight = '';
       canvasViewportKey = '';

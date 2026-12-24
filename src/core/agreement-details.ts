@@ -5,7 +5,9 @@ import {
   agreementGroupBorders,
   agreementLineKey,
   agreementSegmentIntersects,
+  agreementSplitsWord,
   agreementTextLines,
+  agreementTextOverflows,
   routeAgreement,
   shortAgreementText,
   shortAgreementWords,
@@ -60,6 +62,8 @@ const overlaps = (a: AgreementBox, b: AgreementBox, gap = 4) =>
  * 注記の枠 0.25、選択中の線と部品の枠 1.5、区画名の縁取り 3 のうち大きいほうを合わせて 4 とする。
  */
 export const agreementStrokeAllowance = 4;
+type WrappedAnnotation = { lines: string[]; shortened: boolean };
+type WrapAnnotation = (request: AgreementAnnotationRequest, columns: number) => WrappedAnnotation;
 /** 再生の線は固定し、注記だけを既存の図形と交差しない空きへ置く。 */
 export function agreementAnnotations(
   map: AgreementMap,
@@ -67,6 +71,60 @@ export function agreementAnnotations(
   extraObstacles: AgreementBox[] = [],
 ): AgreementAnnotation[] {
   if (!requests.length) return [];
+  // 同じ文の折り返しと短縮は重いので、幅の選び方と 2 回の配置で使い回す。
+  const wrapped = new Map<string, WrappedAnnotation>();
+  const wrap: WrapAnnotation = (request, columns) => {
+    const { text, words = false, provisional, maxLines = 3 } = request;
+    const key = JSON.stringify([text, columns, words, provisional, maxLines]);
+    let found = wrapped.get(key);
+    if (!found) {
+      const long = !words && agreementTextOverflows(text, columns, maxLines);
+      const all = long ? [] : (words ? agreementWordLines : agreementTextLines)(text, columns);
+      const shortened = long || all.length > maxLines;
+      const lines = shortened
+        ? (words ? shortAgreementWords : shortAgreementText)(text, columns, maxLines, provisional)
+        : all;
+      found = { lines, shortened };
+      wrapped.set(key, found);
+    }
+    return found;
+  };
+  const widths = requests.map((request) => annotationWidths(request, wrap));
+  const widened = placeAnnotations(map, requests, extraObstacles, widths, wrap);
+  if (widened.length === requests.length || widths.every((w) => w[0] === 0)) return widened;
+  // 語を割らないために広げた注記が、ほかの注記の場所を奪うなら、いつもの幅から試す。
+  const usual = placeAnnotations(
+    map,
+    requests,
+    extraObstacles,
+    widths.map((w) => [...w].sort((a, b) => a - b)),
+    wrap,
+  );
+  return usual.length > widened.length ? usual : widened;
+}
+/**
+ * 線の注記で試す幅を、いつもの 12 文字に足す文字数で返す。語を途中で分けず全文が入る幅、分けて全文が入る幅、
+ * 語を分けずに短縮する幅、いつもの幅の順で、それぞれ狭いほうから並べる。
+ */
+function annotationWidths(request: AgreementAnnotationRequest, wrap: WrapAnnotation): number[] {
+  if (request.words || request.bounds || request.columns || request.fontSize !== undefined)
+    return [0];
+  const extras = [0, 1, 2, 3, 4];
+  const intact = (extra: number) =>
+    !agreementSplitsWord(request.text, wrap(request, 12 + extra).lines);
+  const full = extras.filter((extra) => !wrap(request, 12 + extra).shortened);
+  const widths = full.length
+    ? [...full.filter(intact), ...full.filter((extra) => !intact(extra))]
+    : [extras.find(intact) ?? 0];
+  return widths.includes(0) ? widths : [...widths, 0];
+}
+function placeAnnotations(
+  map: AgreementMap,
+  requests: AgreementAnnotationRequest[],
+  extraObstacles: AgreementBox[],
+  widths: number[][],
+  wrap: WrapAnnotation,
+): AgreementAnnotation[] {
   const routes = [
     ...new Map(map.steps.map((s, i) => [agreementLineKey(s), routeAgreement(map, s, i)])).values(),
   ];
@@ -86,7 +144,7 @@ export function agreementAnnotations(
   ];
   const result: AgreementAnnotation[] = [];
   const budget = Math.max(32, Math.min(1024, Math.floor(8192 / requests.length)));
-  for (const request of requests) {
+  const place = (request: AgreementAnnotationRequest, extraColumns: number): boolean => {
     const size = request.fontSize ?? 14;
     const gap =
       request.clearance === undefined
@@ -100,14 +158,8 @@ export function agreementAnnotations(
           fitted,
           Math.min(agreementParameterMaxColumns, Math.ceil(agreementLongestWord(request.text))),
         )
-      : fitted;
-    const wrap = request.words ? agreementWordLines : agreementTextLines;
-    const lines = (request.words ? shortAgreementWords : shortAgreementText)(
-      request.text,
-      columns,
-      request.maxLines ?? 3,
-      request.provisional,
-    );
+      : fitted + extraColumns;
+    const { lines, shortened } = wrap(request, columns);
     const width = Math.min(
       columns * size + 10,
       Math.max(30, ...lines.map((l) => [...l].length * size + 10)),
@@ -190,7 +242,7 @@ export function agreementAnnotations(
         text: request.text,
         fullText: request.fullText,
         provisional: request.provisional,
-        shortened: wrap(request.text, columns).length > (request.maxLines ?? 3),
+        shortened,
         lines,
         ...(request.fontSize ? { fontSize: request.fontSize } : {}),
         ...(request.point === undefined ? {} : { point: request.point }),
@@ -200,6 +252,8 @@ export function agreementAnnotations(
       // 後から置く注記にも、この注記が求める空きを守らせる。
       boxes.push({ ...label, gap });
     }
-  }
+    return !!free;
+  };
+  requests.forEach((request, i) => widths[i].some((extra) => place(request, extra)));
   return result;
 }
