@@ -21,7 +21,7 @@ export interface AttackLine {
   target: string;
   /** 「1 台で届く」の根拠にできる線。処理の流れと認証だけにある線は、届くとみなす側でだけ使う。 */
   sure: boolean;
-  /** 許可が仮の手順しかない線。 */
+  /** 許可が仮の手順を含む線。ほかの手順があっても、許可済みに見せない。 */
   tentative: boolean;
 }
 /** 合意用の図と AWS 構成図で共通の入力。 */
@@ -391,7 +391,7 @@ function reachResult(
 const computeIcons = ['aws.ec2', 'aws.ecs', 'aws.eks', 'aws.lambda', 'aws.beanstalk-environment'];
 const passIcons = ['aws.alb', 'aws.api-gateway', 'aws.cloudfront'];
 function componentKind(component: AgreementComponent): AttackKind {
-  const runs = component.facts.some((f) => f.key === 'runtime');
+  const runs = component.facts.some((f) => f.key === 'runtime' && f.state !== 'undecided');
   if (component.icon === undefined) return runs ? 'compute' : 'unknown';
   if (computeIcons.includes(component.icon)) return 'compute';
   // 処理を動かさないアイコンと runtime が食い違うときは、どちらとも決めない。
@@ -432,7 +432,7 @@ function agreementGraph(components: AgreementComponent[], steps: AgreementStep[]
         source: step.source,
         target: step.target,
         sure: enforced || !!known?.sure,
-        tentative: tentative && (known?.tentative ?? true),
+        tentative: tentative || !!known?.tentative,
       });
     } else if (enforced && blocks.get(key) !== true) blocks.set(key, weakBlock(step) ?? true);
   }
@@ -481,6 +481,8 @@ export function agreementAttackReaches(
 }
 
 const agreementAttackUnread = ['図にない入口', 'ソフトの弱点'];
+// 部品名の改行で、結果の行が増えたように見せない。
+const oneLine = (text: string) => text.replace(/[\p{Cc}\u2028\u2029]/gu, ' ');
 const withAttack = (
   report: InspectionReport,
   unread: string[],
@@ -489,7 +491,14 @@ const withAttack = (
   ...report,
   mode: `${report.mode}・乗っ取りの届き方`,
   unread: [...report.unread, ...unread],
-  results: [...report.results, ...results],
+  results: [
+    ...report.results,
+    ...results.map((r) => ({
+      ...r,
+      label: oneLine(r.label),
+      ...(r.note === undefined ? {} : { note: oneLine(r.note) }),
+    })),
+  ],
 });
 /** 点検の結果に「乗っ取りの届き方」を足す。選んだときだけ呼び、元の結果は変えない。 */
 export function addAgreementAttack(

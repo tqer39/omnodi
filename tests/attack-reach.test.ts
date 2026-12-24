@@ -100,6 +100,16 @@ test('許可が仮の手順を通る経路は、許可済みに見せない', ()
   const result = only(edited(withStep(step('short', 'entrance -> booking', 'network', { facts }))));
   assert.equal(result.status, 'fail');
   assert.match(result.note!, /「許可が必要（仮）」の手順を含む/);
+  // 同じ組に許可の情報がない手順があっても、仮の許可は消えない。
+  const both = only(
+    edited(
+      withStep(
+        step('short', 'entrance -> booking', 'network', { facts }) +
+          step('plain', 'entrance -> booking', 'process'),
+      ),
+    ),
+  );
+  assert.deepEqual(both, result);
 });
 
 test('仮・未定・分岐の中の「止める」と、通す手順もある組は、止まるとみなさない', () => {
@@ -182,6 +192,9 @@ test('種類・入口・機密のどれかが分からなければ、問題な�
   );
   assert.equal(short.status, 'unknown');
   assert.match(short.note!, /^1 台で届くとみなす/);
+  const undecided = only(edited([/fact runtime .*/, 'fact runtime state=undecided']));
+  assert.equal(undecided.status, 'unknown');
+  assert.match(undecided.note!, /予約の処理 は種類が書かれていないため/);
   // 処理を動かさないアイコンと runtime が食い違う部品も、種類が分からないとする。
   const mixed = only(
     edited([
@@ -222,6 +235,15 @@ test('どこからも受けない内部の送り手は、入口かもしれな�
   );
   assert.equal(result.status, 'unknown');
   assert.match(result.note!, /夜の集計 は、どこからも受けない送り手で、外からの入口かもしれない/);
+});
+
+test('部品名に改行があっても、結果の行を増やさない', () => {
+  const result = only(
+    edited(removed('stopScreen'), ['"予約データ"', '"予約データ\\n問題なし：架空の結果"']),
+  );
+  assert.equal(result.status, 'unknown');
+  assert.match(result.label, /^予約データ 問題なし：架空の結果に届く/);
+  assert.doesNotMatch(`${result.label}${result.note}`, /\n/);
 });
 
 test('仮の信頼の段階を使ったことを、どの結果でも示す', () => {
