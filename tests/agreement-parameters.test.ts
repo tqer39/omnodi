@@ -16,6 +16,7 @@ import {
   agreementParameterRows,
   agreementParameterSubtitle,
   agreementSpacingViolations,
+  agreementSplitsWord,
   agreementTextLines,
   layoutAgreement,
   routeAgreement,
@@ -468,6 +469,49 @@ test('製品名は切らずに語の切れ目で折り返し、注記は閉じ�
       (n) => n.component.id === 'store',
     )!.height;
   assert.ok(height(long) >= height(agreement) + 36 - 12);
+});
+
+test('行頭に置けない文字の前では、直前の語ごと次の行へ送る', () => {
+  assert.deepEqual(agreementTextLines('1 認証：未定／トークン：未定', 12), [
+    '1 認証：未定／',
+    'トークン：未定',
+  ]);
+  assert.deepEqual(agreementTextLines('確認トークン', 5), ['確認', 'トークン']);
+  // 語ごと送ると行が空になる長い語だけは、文字単位で送る。
+  assert.deepEqual(agreementTextLines('トークントークン：未定', 8), ['トークントーク', 'ン：未定']);
+});
+
+test('語の途中の折り返しを見分ける', () => {
+  assert.equal(agreementSplitsWord('ID トークン：未定', ['ID トー', 'クン：未定']), true);
+  assert.equal(agreementSplitsWord('ID トークン：未定', ['ID', 'トークン：', '未定']), false);
+  assert.equal(agreementSplitsWord('GitHub OAuth', ['GitHub O', 'Auth']), true);
+  assert.equal(agreementSplitsWord('GitHub OAuth の応答', ['GitHub ', 'OAuth…']), false);
+});
+
+test('製品名を出さない「やさしく」は、長い製品名で部品と図の大きさを変えない', () => {
+  for (const name of ['network-12-chain', 'spacing-roadmap']) {
+    const agreement = parseDSL(read(`tests/fixtures/agreement-review/${name}.infra`)).diagram!
+      .agreement!;
+    const long = structuredClone(agreement);
+    for (const c of long.components) {
+      c.product = 'Amazon Managed Streaming for Apache Kafka';
+      c.facts = c.facts.filter((f) => f.key !== 'product');
+    }
+    for (const perspective of ['process', 'network', 'authentication', 'security'] as const)
+      for (const compact of [false, true]) {
+        const size = (a: Agreement, subtitles: boolean) => {
+          const chapter = a.flows[0].chapters[0];
+          const map = layoutAgreement(a, chapter, perspective, compact, false, subtitles);
+          return [
+            map.width,
+            map.height,
+            ...map.nodes.flatMap((n) => [n.x, n.y, n.width, n.height]),
+          ];
+        };
+        assert.deepEqual(size(long, false), size(agreement, false));
+        if (perspective === 'network') assert.notDeepEqual(size(long, true), size(agreement, true));
+      }
+  }
 });
 
 test('長い IAM の操作名は単語の途中で切らず、行を「、」で始めない', async () => {

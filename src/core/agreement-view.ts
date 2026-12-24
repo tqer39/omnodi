@@ -144,6 +144,17 @@ const graphemeWidth = (s: string): number =>
     : /^[\x20-\x7e]$/.test(s) && !/[A-Za-z@#%&]/.test(s)
       ? 0.6
       : 1;
+/** 語の並び。辞書が「トーク｜ン」のように分けても、続くカタカナや英数字は一つの語にする。 */
+const wordUnits = (text: string): string[] => {
+  const units: string[] = [];
+  for (const { segment } of words.segment(text)) {
+    const joined = (units.at(-1) ?? '') + segment;
+    if (units.length && /^(?:[ァ-ヺー]+|[A-Za-z0-9]+)$/.test(joined))
+      units[units.length - 1] = joined;
+    else units.push(segment);
+  }
+  return units;
+};
 // 行の先頭に置かない文字（閉じ括弧・読点など）と、行の末尾に置かない文字（開き括弧）。
 const lineStartForbidden = /^[）」』】〕〉》)\]}｝、。，．：／]/;
 const lineEndForbidden = /[（「『【〔〈《([{｛]$/;
@@ -155,21 +166,27 @@ export function agreementTextLines(text: string, size: number): string[] {
   for (const char of chars) {
     const advance = graphemeWidth(char);
     if (line && width + advance > size) {
-      // 閉じ括弧の前や開き括弧の後では改行せず、直前の文字ごと次の行へ送る。
-      const kept = [...graphemes.segment(line)].map((s) => s.segment);
-      let carried = '';
-      while (
-        kept.length &&
-        (lineStartForbidden.test(carried + char) || lineEndForbidden.test(kept.at(-1)!))
-      )
-        carried = kept.pop()! + carried;
-      // 送ると行が空になるか、送り先にも入らないときだけ、その場で改行する。
-      if (!kept.length || agreementTextWidth(carried) + advance > size) {
-        lines.push(line);
-        carried = '';
-      } else lines.push(kept.join(''));
-      line = carried;
-      width = agreementTextWidth(carried);
+      // 閉じ括弧の前や開き括弧の後では改行せず、直前の語ごと次の行へ送る。
+      // 語ごと送ると行が空になるか、送り先にも入らないときは、文字単位で送る。
+      const carry = (kept: string[]): { kept: string; carried: string } | undefined => {
+        let carried = '';
+        while (
+          kept.length &&
+          (lineStartForbidden.test(carried + char) || lineEndForbidden.test(kept.at(-1)!))
+        )
+          carried = kept.pop()! + carried;
+        return kept.length && agreementTextWidth(carried) + advance <= size
+          ? { kept: kept.join(''), carried }
+          : undefined;
+      };
+      const allowed = !lineStartForbidden.test(char) && !lineEndForbidden.test(line);
+      const moved = allowed
+        ? { kept: line, carried: '' }
+        : (carry(wordUnits(line)) ?? carry([...graphemes.segment(line)].map((s) => s.segment)));
+      // どちらでも送れないときだけ、その場で改行する。
+      lines.push(moved?.kept ?? line);
+      line = moved?.carried ?? '';
+      width = agreementTextWidth(line);
     }
     line += char;
     width += advance;
@@ -178,13 +195,24 @@ export function agreementTextLines(text: string, size: number): string[] {
   // 末尾の一文字だけを残すより、直前の語を同じ行へ移して読む単位を保つ。
   if (lines.length > 1 && [...graphemes.segment(lines.at(-1)!)].length === 1) {
     const joined = lines.at(-2)! + lines.at(-1)!;
-    const segments = [...words.segment(joined)];
-    const last = segments.at(-1)!;
-    if (last.index > 0 && last.segment.length > 1 && agreementTextWidth(last.segment) <= size) {
-      lines.splice(-2, 2, ...[joined.slice(0, last.index).trimEnd(), last.segment].filter(Boolean));
-    }
+    const last = wordUnits(joined).at(-1)!;
+    const head = joined.slice(0, -last.length);
+    if (head && last.length > 1 && agreementTextWidth(last) <= size)
+      lines.splice(-2, 2, ...[head.trimEnd(), last].filter(Boolean));
   }
   return lines;
+}
+/** 折り返しが語の途中に入るか。最後の行の終わりは、短縮していることもあるので見ない。 */
+export function agreementSplitsWord(text: string, lines: string[]): boolean {
+  const ends = new Set<number>();
+  let end = 0;
+  for (const unit of wordUnits(text)) ends.add((end += unit.length));
+  let at = 0;
+  return lines.slice(0, -1).some((line) => {
+    // 行末で落とした空白の分だけ、元の文での位置を進める。
+    at = text.indexOf(line, at) + line.length;
+    return !ends.has(at);
+  });
 }
 export function agreementTextWidth(text: string): number {
   return [...graphemes.segment(text)].reduce((sum, { segment }) => sum + graphemeWidth(segment), 0);
@@ -482,6 +510,8 @@ export interface AgreementMap {
   corridors?: Map<string, AgreementLine>;
   /** 「詳細」の図。通路の格子でも部品の中の設定値が入る幅と高さを保つ。 */
   parameters?: boolean;
+  /** 名前の下に製品名を出す段階の配置か。出さない「やさしく」は、製品名で部品の大きさを変えない。 */
+  subtitles?: boolean;
 }
 
 /** 第 1 段階と同じ数え方で、観点固有の部品と共通部品だけを取り出す。 */
@@ -699,7 +729,7 @@ export function agreementSubtitleLines(component: AgreementComponent, nodeWidth:
   const pieces = agreementWords(agreementNodeSubtitle(component)).flatMap((word) => {
     if (subtitleWidth(word) <= limit) return [word];
     const parts: string[] = [];
-    for (const { segment } of words.segment(word))
+    for (const segment of wordUnits(word))
       if (
         parts.length &&
         (lineStartForbidden.test(segment) || lineEndForbidden.test(parts.at(-1)!))
@@ -779,9 +809,17 @@ export function layoutAgreement(
   perspective: AgreementPerspective,
   compact = false,
   parameters = false,
+  subtitles = true,
 ): AgreementMap {
   // 章・幅を選び直しても重い配置を繰り返さない。入力の変更と呼び出し側の変更は分離する。
-  const key = JSON.stringify([perspective, compact, parameters, agreement.components, chapter]);
+  const key = JSON.stringify([
+    perspective,
+    compact,
+    parameters,
+    subtitles,
+    agreement.components,
+    chapter,
+  ]);
   let layouts = agreementLayouts.get(agreement);
   const cached = layouts?.get(key);
   if (cached) return structuredClone(cached);
@@ -792,6 +830,7 @@ export function layoutAgreement(
     compact,
     new Set(),
     parameters,
+    subtitles,
   );
   const ids = new Set(map.nodes.map((n) => n.component.id));
   if (map.steps.some((s) => !ids.has(s.source) || !ids.has(s.target))) return map;
@@ -860,6 +899,7 @@ function layoutAgreementColumns(
   compact: boolean,
   folded: ReadonlySet<string>,
   parameters = false,
+  subtitles = true,
 ): AgreementMap {
   let width = compact ? 392 : 960;
   const steps = chapter.steps.filter((s) => s.perspective === perspective);
@@ -1020,7 +1060,7 @@ function layoutAgreementColumns(
         c.id,
         Math.max(base, font + (lines - 1) * (font + 5) + subGap + 3) +
           agreementIconHeight(c) +
-          agreementSubtitleExtra(c, nodeWidths[i]),
+          (subtitles ? agreementSubtitleExtra(c, nodeWidths[i]) : 0),
       );
       if (parameters)
         heights.set(
@@ -1170,7 +1210,7 @@ function layoutAgreementColumns(
       if (upward > 1)
         group.headingInset = Math.min(group.width / 3, 8 + Math.ceil(upward / 2) * 18);
     }
-  return { nodes, groups, steps, width, height, ...(parameters ? { parameters } : {}) };
+  return { nodes, groups, steps, width, height, subtitles, ...(parameters ? { parameters } : {}) };
 }
 
 export interface AgreementPoint {

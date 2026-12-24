@@ -307,7 +307,7 @@ export function mountAgreement(
   let cachedMap: ReturnType<typeof layoutAgreement> | undefined;
   let mapError = false;
   const map = () => {
-    const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}:${parameterView}`;
+    const key = `${chapterIndex}:${perspective}:${window.innerWidth <= 700}:${parameterView}:${detailed}`;
     if (!cachedMap || cachedKey !== key) {
       mapError = false;
       try {
@@ -318,6 +318,7 @@ export function mountAgreement(
               perspective,
               window.innerWidth <= 700,
               parameterView,
+              detailed,
             )
           : { width: 960, height: 420, nodes: [], groups: [], steps: [] };
       } catch {
@@ -1334,7 +1335,8 @@ export function mountAgreement(
           : perspective === 'security'
             ? ['trustLevel']
             : [];
-    const viewportKey = `${cachedKey}:${window.innerWidth}:${window.innerHeight}`;
+    // 表示枠の高さは画面で決まる。詳しさだけの切り替えでは測り直さず、スクロールの位置を保つ。
+    const viewportKey = `${chapterIndex}:${perspective}:${parameterView}:${window.innerWidth}:${window.innerHeight}`;
     if (window.innerWidth > 700) {
       canvas.style.maxHeight = '';
       canvasViewportKey = '';

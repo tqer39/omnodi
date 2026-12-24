@@ -165,6 +165,58 @@ for (const width of [1280, 400])
       }
     });
 
+for (const width of [375, 1280])
+  test(`注記は語を途中で割らず、全文を短縮せずに出す（${width}px）`, async ({ page }) => {
+    const folder = mkdtempSync(join(tmpdir(), 'omnodi-note-words-'));
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      for (const input of [
+        'examples/agreement-audience.infra',
+        'tests/fixtures/agreement-review/spacing-signin.infra',
+        'examples/agreement-order.infra',
+      ]) {
+        const html = join(folder, 'diagram.html');
+        execFileSync(process.execPath, [
+          'dist/cli.js',
+          'html',
+          input,
+          '--style',
+          'agreement',
+          '--out',
+          html,
+        ]);
+        await page.goto(pathToFileURL(html).href);
+        await page.locator('#perspectives [data-value=authentication]').click();
+        await page.locator('#detail [data-value=full]').click();
+        const count = await page.locator('.step-list li').count();
+        for (let i = 1; i <= count; i++) {
+          await page.locator('#next').click();
+          const notes = await page
+            .locator('.diagram-detail-label')
+            .evaluateAll((labels) =>
+              labels.map((l) => [...l.querySelectorAll('tspan')].map((t) => t.textContent ?? '')),
+            );
+          const label = `${input} 手順${i} ${JSON.stringify(notes)}`;
+          // 表示中の手順の注記は、図の中に全文がある。
+          expect(
+            notes.some((lines) => /トークン/.test(lines.join(''))),
+            label,
+          ).toBe(true);
+          for (const lines of notes) {
+            expect(lines.join(''), label).not.toContain('…');
+            for (const word of ['トークン', '認証', '範囲', '未定'])
+              expect(lines.join('｜').split(word).length, `${label} ${word}`).toBe(
+                lines.join('').split(word).length,
+              );
+          }
+        }
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
 for (const colorScheme of ['light', 'dark'] as const)
   test(`指した手順は、いまの手順を残して太い帯・外枠・番号で示す（${colorScheme}）`, async ({
     page,
