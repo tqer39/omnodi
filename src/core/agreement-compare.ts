@@ -123,25 +123,28 @@ function stepEntries(side: AgreementSide, perspective: AgreementPerspective): Ma
   }
   return entries;
 }
-/** 両方にある手順のうち、前後の並びが保たれているもの。残りは順番が変わった手順とみなす。 */
+/**
+ * 両方にある手順のうち、前後の並びが保たれているもの。残りは順番が変わった手順とみなす。
+ * 鍵は重ならないので、修正後の位置が増えていく最も長い並びを探す。手順の多い設計でも表を作らない。
+ */
 function keptOrder(before: string[], after: string[]): Set<string> {
-  const lengths = Array.from({ length: before.length + 1 }, () =>
-    Array<number>(after.length + 1).fill(0),
-  );
-  for (let i = before.length - 1; i >= 0; i--)
-    for (let j = after.length - 1; j >= 0; j--)
-      lengths[i][j] =
-        before[i] === after[j]
-          ? lengths[i + 1][j + 1] + 1
-          : Math.max(lengths[i + 1][j], lengths[i][j + 1]);
+  const position = new Map(after.map((key, i) => [key, i]));
+  const at = (i: number) => position.get(before[i])!;
+  /** 長さごとの、最後の位置がいちばん小さい並びの終わり。 */
+  const ends: number[] = [];
+  const previous: (number | undefined)[] = [];
+  before.forEach((_, i) => {
+    let [low, high] = [0, ends.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (at(ends[middle]) < at(i)) low = middle + 1;
+      else high = middle;
+    }
+    previous.push(low ? ends[low - 1] : undefined);
+    ends[low] = i;
+  });
   const kept = new Set<string>();
-  for (let i = 0, j = 0; i < before.length && j < after.length;)
-    if (before[i] === after[j]) {
-      kept.add(before[i]);
-      i++;
-      j++;
-    } else if (lengths[i + 1][j] >= lengths[i][j + 1]) i++;
-    else j++;
+  for (let i = ends.at(-1); i !== undefined; i = previous[i]) kept.add(before[i]);
   return kept;
 }
 function stepChanges(
@@ -151,8 +154,14 @@ function stepChanges(
 ): CompareChange[] {
   const [old, next] = [stepEntries(before, perspective), stepEntries(after, perspective)];
   // 分岐の元も手順の ID で書いてあるので、対応の鍵に直して比べ、表示には動作の名前を使う。
+  const keys = new Map(
+    [old, next].map((entries) => [
+      entries,
+      new Map([...entries].map(([key, e]) => [e.step.id, key])),
+    ]),
+  );
   const branchKey = (entries: Map<string, Entry>, step: AgreementStep) =>
-    [...entries].find(([, e]) => e.step.id === step.branch)?.[0];
+    keys.get(entries)!.get(step.branch!);
   const fields = ({ step }: Entry, entries: Map<string, Entry>) =>
     new Map([
       ['動作', step.action],

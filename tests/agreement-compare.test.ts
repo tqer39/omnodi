@@ -76,6 +76,22 @@ test('同じ組の 2 つ目の手順と、順番だけの入れ替えも見分�
   );
 });
 
+test('手順が 6,000 件ある設計でも、順番の違いを固まらずに見つける', () => {
+  const base = chain('a>b b>c', 'abc');
+  const repeat = (move: boolean): AgreementSide => {
+    const steps = Array.from({ length: 6000 }, (_, i) => ({
+      ...base.chapter.steps[i % 2],
+      id: `n${i}`,
+    }));
+    if (move) steps.push(steps.shift()!);
+    return { ...base, chapter: { ...base.chapter, steps } };
+  };
+  const started = performance.now();
+  const { changes } = compareAgreements(repeat(false), repeat(true), 'network');
+  assert.ok(performance.now() - started < 5000);
+  assert.ok(changes.length > 0 && changes.every((c) => /^順番 /.test(c.details[0])));
+});
+
 test('部品を足しても、変わらない部品は変更に数えない', () => {
   const result = compareAgreements(chain('a>b b>c', 'abc'), chain('a>d d>b b>c', 'adbc'));
   assert.deepEqual(

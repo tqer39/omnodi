@@ -174,6 +174,7 @@ test('別のファイルと比べ、修正後を編集で開いても、元の�
   await expect(page.locator('.compare-changes')).toContainText('図の違いはありません');
   await page.getByRole('button', { name: '修正後を編集' }).click();
   await expect(status(page)).toContainText('other.infra');
+  await expect(page.getByRole('button', { name: '章を比べる' })).toBeFocused();
   await expect(chapter(page)).toHaveValue('1');
   await expect(page.locator('#agreement-root')).toContainText('予約の台帳');
   await undo(page).click();
@@ -227,6 +228,32 @@ test('白紙では、ファイルを 2 つ選ぶまで比べず、章が 1 つ�
     .setInputFiles(infra('order.infra', readFileSync('examples/agreement-order.infra', 'utf8')));
   await expect(chapter(page)).toBeVisible();
   await expect(page.getByRole('button', { name: '章を比べる' })).toHaveCount(0);
+});
+
+test('選んだ観点の手順がない章へ替えて戻すと、選んだ観点を出し直す', async ({ page }) => {
+  const source = plans.replace(
+    /( {4}flow afterFlow)/,
+    `    flow other "ほか" {
+      chapter only "処理だけ" components=[reader, desk] {
+        step onlyAsk reader -> desk perspective=process action="予約する" description="予約します。" intent=allow
+      }
+    }
+$1`,
+  );
+  await page.goto(offline);
+  await page.locator('#open').setInputFiles(infra('plans.infra', source));
+  await page.getByRole('button', { name: '章を比べる' }).click();
+  const network = page.getByRole('button', { name: /^ネットワーク（/ });
+  await network.click();
+  for (const side of ['before', 'after'])
+    await page.locator(`#compare-${side}-chapter`).selectOption('only');
+  await expect(network).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^処理の流れ（/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.locator('#compare-after-chapter').selectOption('after');
+  await expect(network).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('反映していない DSL があるときは比べず、理由を出す', async ({ page }) => {

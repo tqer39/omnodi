@@ -551,6 +551,7 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       leaveComparison();
       try {
         change(after.agreement, true, undefined, state, after.options);
+        focusCompareEntry();
         message(
           `修正後の設計「${after.name}」を開きました。「変更を取り消す」で、編集していた設計に戻せます。`,
         );
@@ -578,6 +579,10 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
   function leaveComparison(state?: AgreementViewState): void {
     root.classList.remove('comparing');
     render(false, undefined, state);
+    focusCompareEntry();
+  }
+  /** 図を描き直すとボタンも作り直されるので、そのたびに呼ぶ。 */
+  function focusCompareEntry(): void {
     (root.querySelector<HTMLElement>('#compare-chapters') ?? el('.file-menu > summary')).focus();
   }
   el('#compare-files').addEventListener('click', () => compare('openFiles'));

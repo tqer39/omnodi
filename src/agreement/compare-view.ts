@@ -47,6 +47,8 @@ export function mountAgreementComparison(
   let errors: Partial<Record<Side, string>> = {};
   const generation = { before: 0, after: 0 };
   let perspective: AgreementPerspective = 'process';
+  /** 選んだ観点。その手順がない章へ替えて別の観点を出しても、ある章へ戻れば出し直す。 */
+  let preferred: AgreementPerspective = 'process';
   /** 観点ごとの比較。両方の図がそろうまでは undefined。 */
   let results: Record<AgreementPerspective, AgreementComparison> | undefined;
   let scenario = '';
@@ -73,7 +75,7 @@ export function mountAgreementComparison(
         agreementPerspectives.map((p) => [p, compareAgreements(x, y, p)]),
       ) as Record<AgreementPerspective, AgreementComparison>;
       const usable = (p: AgreementPerspective) => sides.some((side) => hasSteps(side, p));
-      if (!usable(perspective)) perspective = agreementPerspectives.find(usable) ?? perspective;
+      perspective = [preferred, ...agreementPerspectives].find(usable) ?? preferred;
     } else results = undefined;
     keepScenario();
   }
@@ -308,7 +310,7 @@ export function mountAgreementComparison(
     scenario = '';
     selected = undefined;
     shown = 'after';
-    perspective = view;
+    perspective = preferred = view;
     root.innerHTML = `<div class="compare-heading"><h1>2 つの案を比べる</h1>${button('修正後を編集', 'compare-edit')}${button('編集画面に戻る', 'compare-close')}</div><p>見るだけの画面です。同じ設計の章を 2 つ選ぶか、別の設計のファイルを選びます。部品は ID で対応させるので、別の設計とは、複製して直したファイルどうしを比べてください。ここで選んだファイルは、この画面を閉じるか再読み込みすると消えます。</p><div class="compare-files">${sides.map((side) => `<div class="compare-file"><label><span>${sideLabels[side]}</span><input id="compare-${side}" data-focus="compare-${side}" type="file" accept=".json,.infra" /></label><div data-file="${side}"></div><label>${sideLabels[side]}の章<select id="compare-${side}-chapter" data-focus="compare-${side}-chapter"></select></label></div>`).join('')}</div><div class="compare-result"></div>`;
   }
 
@@ -326,7 +328,7 @@ export function mountAgreementComparison(
       shown = value as Side;
       render(command);
     } else if (action === 'compare-perspective') {
-      perspective = value as AgreementPerspective;
+      perspective = preferred = value as AgreementPerspective;
       selected = undefined;
       keepScenario();
       render(command);
