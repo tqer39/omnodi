@@ -52,8 +52,9 @@ export const boardLabelLines = (label: string, width: number) =>
   split(label, Math.floor((width - 16) / 16));
 /** 止まる部品の印を付けるときは、名前を押しのけず印の行を足す。 */
 export const boardMarkHeight = 24;
-const nodeHeight = (node: BoardNode, width: number, marked?: ReadonlySet<string>) =>
-  (marked?.has(node.id) ? boardMarkHeight : 0) +
+type MarkRows = ReadonlyMap<string, number>;
+const nodeHeight = (node: BoardNode, width: number, marked?: MarkRows) =>
+  (marked?.get(node.id) ?? 0) * boardMarkHeight +
   Math.max(
     64,
     Math.ceil(
@@ -65,9 +66,15 @@ const nodeHeight = (node: BoardNode, width: number, marked?: ReadonlySet<string>
     ) * 8,
   );
 
-/** 文字を縮めず、短い名前の部品を一画面で説明できる密度にする。 */
-export function layoutAWSBoard(board: AWSBoard, marked?: ReadonlySet<string>): BoardLayout {
-  if (!marked?.size) return layoutBoard(board, 48);
+/** 文字を縮めず、短い名前の部品を一画面で説明できる密度にする。印の行は集合ごとに 1 行ずつ足す。 */
+export function layoutAWSBoard(
+  board: AWSBoard,
+  ...marks: (ReadonlySet<string> | undefined)[]
+): BoardLayout {
+  const marked = new Map<string, number>();
+  for (const id of marks.flatMap((set) => [...(set ?? [])]))
+    marked.set(id, (marked.get(id) ?? 0) + 1);
+  if (!marked.size) return layoutBoard(board, 48);
   // 印のために間隔を詰めない。印なしの図と同じ間隔で収まらなければ表示を変えない。
   let gap = 48;
   try {
@@ -84,12 +91,7 @@ export function layoutAWSBoard(board: AWSBoard, marked?: ReadonlySet<string>): B
   }
 }
 
-function layoutBoard(
-  board: AWSBoard,
-  gap: number,
-  marked?: ReadonlySet<string>,
-  shrink = true,
-): BoardLayout {
+function layoutBoard(board: AWSBoard, gap: number, marked?: MarkRows, shrink = true): BoardLayout {
   const nodes = boardNodes(board),
     boxes = new Map<string, BoardBox>(),
     cells: BoardCell[] = [];

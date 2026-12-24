@@ -10,7 +10,12 @@ import {
   type BoardIssue,
   type BoardNode,
 } from './aws-board.js';
-import { boardFailure, boardRemainingAZs, boardSinglePoints } from './aws-board-failure.js';
+import {
+  boardFailure,
+  boardRemainingAZs,
+  boardSinglePoints,
+  type BoardFailure,
+} from './aws-board-failure.js';
 import {
   flowOutcomeLabels,
   splitReadingNote,
@@ -61,10 +66,10 @@ export interface BoardComparison {
   changes: BoardChange[];
 }
 
-const absentBefore = '修正前の図にない';
-const absentAfter = '修正後の図にない';
-const changeLabels = { add: '追加', remove: '削除', modify: '変更' } as const;
-const typeLabels = { part: '部品', line: '線', frame: '枠', group: 'SG' } as const;
+export const absentBefore = '修正前の図にない';
+export const absentAfter = '修正後の図にない';
+export const changeLabels = { add: '追加', remove: '削除', modify: '変更' } as const;
+export const changeTypeLabels = { part: '部品', line: '線', frame: '枠', group: 'SG' } as const;
 
 /** リージョンは ID が違っても、主・復旧先の位置で対応させる。 */
 const regionKey = (board: AWSBoard, id: string | undefined) =>
@@ -258,8 +263,8 @@ function issueItem(
         )
       : [];
     return {
-      issues: new Map(active.map((i) => [key(i), i.message])),
-      excepted: new Map(excepted.map((i) => [key(i), i.message])),
+      issues: new Map(active.map((i) => [key(i), i])),
+      excepted: new Map(excepted.map((i) => [key(i), i])),
       text: inScope(board)
         ? `${active.length} 件${excepted.length ? `（ほかに例外 ${excepted.length} 件）` : ''}`
         : level
@@ -284,6 +289,15 @@ function issueItem(
   const added = [...b.issues].filter(([key]) => !a.issues.has(key));
   const solved = [...a.issues].filter(([key]) => !b.issues.has(key) && !b.excepted.has(key));
   const excepted = [...b.excepted].filter(([key]) => !a.excepted.has(key));
+  // 例外は配置や枠と組で効くので、取り消していなくても、部品の移動やリージョンの追加で効かなくなる。
+  const cause = (key: string, issue: BoardIssue) => {
+    const old = a.excepted.get(key);
+    return !old
+      ? '増えた違反'
+      : old.placement === issue.placement
+        ? '例外を取り消した違反'
+        : '図が変わり、例外が効かなくなった違反';
+  };
   return {
     ...item,
     status: added.length
@@ -294,12 +308,9 @@ function issueItem(
           ? 'excepted'
           : 'same',
     notes: [
-      ...added.map(
-        ([key, message]) =>
-          `${a.excepted.has(key) ? '例外を取り消した違反' : '増えた違反'}：${message}`,
-      ),
-      ...excepted.map(([, message]) => `例外にした違反（図には残っている）：${message}`),
-      ...solved.map(([, message]) => `なくなった違反：${message}`),
+      ...added.map(([key, issue]) => `${cause(key, issue)}：${issue.message}`),
+      ...excepted.map(([, issue]) => `例外にした違反（図には残っている）：${issue.message}`),
+      ...solved.map(([, issue]) => `なくなった違反：${issue.message}`),
     ],
   };
 }
@@ -350,84 +361,134 @@ function pointItem(before: AWSBoard, after: AWSBoard): CompareItem {
 }
 
 const outcomeWeight: Record<FlowOutcome, number> = { ok: 0, degraded: 1, stop: 2 };
-function scenarioItems(before: AWSBoard, after: AWSBoard): CompareItem[] {
+type Failures = [BoardFailure | undefined, BoardFailure | undefined];
+/** 図にない AZ や部品は undefined で受け、「問題なく続く」とは言わない。 */
+function outcomeItem(id: string, label: string, results: Failures): CompareItem {
+  const [x, y] = results;
+  const missing = [absentBefore, absentAfter];
+  const texts = results.map((r, i) =>
+    r ? (r.outcome ? flowOutcomeLabels[r.outcome] : '判断できない') : missing[i],
+  );
+  const unknown = results.some((r) => r && !r.outcome);
+  const step = x?.outcome && y?.outcome ? outcomeWeight[y.outcome] - outcomeWeight[x.outcome] : 0;
+  return {
+    id,
+    label: `${label} が止まったら`,
+    before: texts[0],
+    after: texts[1],
+    status: unknown
+      ? 'unknown'
+      : !x || !y
+        ? 'only'
+        : step > 0
+          ? 'worse'
+          : step < 0
+            ? 'better'
+            : 'same',
+    notes: [
+      ...(unknown ? ['利用者から終点までの線が図にない'] : []),
+      ...(x?.split || y?.split ? [splitReadingNote] : []),
+    ],
+  };
+}
+export interface CompareScenario {
+  /** 止める区画か部品の名前。 */
+  label: string;
+  item: CompareItem;
+  type: 'zone' | 'part';
+  before?: BoardFailure;
+  after?: BoardFailure;
+}
+/** 2 つの図に同時に当てる障害。部品と区画の対応は、図の違いと同じ鍵で決める。 */
+export function compareScenarios(before: AWSBoard, after: AWSBoard): CompareScenario[] {
   const boards = [before, after];
   const count = Math.max(...boards.map((b) => boardRegions(b).length));
-  const items: CompareItem[] = [];
+  const found: CompareScenario[] = [];
+  const add = (
+    type: CompareScenario['type'],
+    id: string,
+    label: string,
+    targets: (string | undefined)[],
+  ) => {
+    const [x, y] = targets.map((t, i) =>
+      t === undefined ? undefined : boardFailure(boards[i], t),
+    );
+    found.push({ label, item: outcomeItem(id, label, [x, y]), type, before: x, after: y });
+  };
   for (let index = 0; index < count; index++) {
     const regions = boards.map((b) => boardRegions(b).at(index));
-    const suffix = count > 1 ? `（${(regions[1] ?? regions[0])!.label}）` : '';
-    const add = (id: string, label: string, scenario: (region: string) => string, az?: string) => {
-      const present = boards.map((board, i) => {
-        const region = regions[i];
-        return region && (!az || boardAZs(board, region.id).some((a) => a === az))
-          ? { board, region: region.id }
-          : undefined;
-      });
-      const results = present.map((p) => p && boardFailure(p.board, scenario(p.region)));
-      const [x, y] = results;
-      const missing = [absentBefore, absentAfter];
-      const texts = results.map((r, i) =>
-        r ? (r.outcome ? flowOutcomeLabels[r.outcome] : '判断できない') : missing[i],
+    const name = (regions[1] ?? regions[0])!.label;
+    for (const az of ['a', 'b', 'c'] as const) {
+      const targets = regions.map((r, i) =>
+        r && (boardAZs(boards[i], r.id) as string[]).includes(az) ? `az:${az}:${r.id}` : undefined,
       );
-      const unknown = results.some((r) => r && !r.outcome);
-      const step =
-        x?.outcome && y?.outcome ? outcomeWeight[y.outcome] - outcomeWeight[x.outcome] : 0;
-      items.push({
-        id,
-        label: `${label} が止まったら`,
-        before: texts[0],
-        after: texts[1],
-        status: unknown
-          ? 'unknown'
-          : !x || !y
-            ? 'only'
-            : step > 0
-              ? 'worse'
-              : step < 0
-                ? 'better'
-                : 'same',
-        notes: [
-          ...(unknown ? ['利用者から終点までの線が図にない'] : []),
-          ...(x?.split || y?.split ? [splitReadingNote] : []),
-        ],
-      });
-      if (!az || unknown) return;
-      const rest = present.map((p) => p && boardRemainingAZs(p.board, p.region, az));
-      if (!rest[0] && !rest[1]) return;
-      const [r, s] = rest;
-      items.push({
-        id: `${id}:remaining`,
-        label: `${label} が止まった後に残る AZ`,
-        before: remainingText(r, present[0] ? undefined : absentBefore),
-        after: remainingText(s, present[1] ? undefined : absentAfter),
-        status:
-          !present[0] || !present[1]
-            ? 'only'
-            : !r || !s
-              ? 'unknown'
-              : s.length < r.length
-                ? 'worse'
-                : s.length > r.length
-                  ? 'better'
-                  : 'same',
-        notes:
-          present[0] && present[1] && (!r || !s)
-            ? ['片方の図の流れが AZ に置いた部品を通らないため、数を比べられない']
-            : [],
-      });
-    };
-    for (const az of ['a', 'b', 'c'])
-      if (boards.some((b, i) => regions[i] && boardAZs(b, regions[i].id).some((a) => a === az)))
-        add(`az:${index}:${az}`, `AZ ${az}${suffix}`, (region) => `az:${az}:${region}`, az);
+      if (targets.some((t) => t !== undefined))
+        add('zone', `az:${index}:${az}`, `AZ ${az}${count > 1 ? `（${name}）` : ''}`, targets);
+    }
     if (count > 1)
       add(
+        'zone',
         `region:${index}`,
-        `${(regions[1] ?? regions[0])!.label} 全体`,
-        (region) => `region:${region}`,
+        `${name} 全体`,
+        regions.map((r) => r && `region:${r.id}`),
       );
   }
-  return items;
+  const parts = boards.map((b) => {
+    const nodes = boardNodes(b);
+    return new Map(
+      nodes
+        .filter((n) => n.kind !== 'user')
+        .map((n) => [partKey(n), { id: n.id, label: labelWithId(nodes, n.id) }]),
+    );
+  });
+  for (const key of new Set([...parts[1].keys(), ...parts[0].keys()])) {
+    const targets = parts.map((p) => p.get(key));
+    add(
+      'part',
+      `part:${key}`,
+      (targets[1] ?? targets[0])!.label,
+      targets.map((t) => t && `node:${t.id}`),
+    );
+  }
+  return found;
+}
+/** AZ が止まった後に残る AZ の数。どちらの流れも AZ を通らなければ項目にしない。 */
+function remainingItem(boards: AWSBoard[], scenario: CompareScenario): CompareItem[] {
+  const { item, before, after } = scenario;
+  const failures = [before, after];
+  const zone = (before ?? after)!.zones[0];
+  if (!zone?.az || item.status === 'unknown') return [];
+  const [r, s] = failures.map(
+    (f, i) => f && boardRemainingAZs(boards[i], f.zones[0].region, f.zones[0].az!),
+  );
+  if (!r && !s) return [];
+  return [
+    {
+      id: `${item.id}:remaining`,
+      label: `${scenario.label} が止まった後に残る AZ`,
+      before: remainingText(r, before ? undefined : absentBefore),
+      after: remainingText(s, after ? undefined : absentAfter),
+      status:
+        !before || !after
+          ? 'only'
+          : !r || !s
+            ? 'unknown'
+            : s.length < r.length
+              ? 'worse'
+              : s.length > r.length
+                ? 'better'
+                : 'same',
+      notes:
+        before && after && (!r || !s)
+          ? ['片方の図の流れが AZ に置いた部品を通らないため、数を比べられない']
+          : [],
+    },
+  ];
+}
+function scenarioItems(before: AWSBoard, after: AWSBoard): CompareItem[] {
+  return compareScenarios(before, after)
+    .filter((s) => s.type === 'zone')
+    .flatMap((s) => [s.item, ...remainingItem([before, after], s)]);
 }
 const remainingText = (azs: string[] | undefined, absent?: string) =>
   absent ??
@@ -488,14 +549,18 @@ export function comparisonExitCode(comparison: BoardComparison): 0 | 2 | 3 {
   const has = (status: CompareStatus) => comparison.items.some((i) => i.status === status);
   return has('worse') ? 2 : has('unknown') ? 3 : 0;
 }
+export const comparisonSummary = ({ items }: BoardComparison): string =>
+  (['worse', 'unknown', 'better', 'excepted', 'same', 'only'] as const)
+    .map(
+      (status) =>
+        `${compareStatusLabels[status]} ${items.filter((i) => i.status === status).length} 項目`,
+    )
+    .join('・');
 export function comparisonLines(comparison: BoardComparison): string[] {
   const { items, changes } = comparison;
-  const count = (status: CompareStatus) => items.filter((i) => i.status === status).length;
   return [
     comparison.scope,
-    (['worse', 'unknown', 'better', 'excepted', 'same', 'only'] as const)
-      .map((status) => `${compareStatusLabels[status]} ${count(status)} 項目`)
-      .join('・'),
+    comparisonSummary(comparison),
     ...items.flatMap((i) => [
       `${compareStatusLabels[i.status]}：${i.label}：${i.before} → ${i.after}`,
       ...i.notes.map((note) => `  ${note}`),
@@ -503,7 +568,7 @@ export function comparisonLines(comparison: BoardComparison): string[] {
     changes.length ? `図の違い ${changes.length} 件` : '図の違いはありません',
     ...changes.map(
       (c) =>
-        `  ${changeLabels[c.change]}：${typeLabels[c.type]} ${c.label}${c.details.length ? `（${c.details.join('、')}）` : ''}`,
+        `  ${changeLabels[c.change]}：${changeTypeLabels[c.type]} ${c.label}${c.details.length ? `（${c.details.join('、')}）` : ''}`,
     ),
   ];
 }

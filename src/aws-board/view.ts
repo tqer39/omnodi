@@ -38,12 +38,7 @@ import {
   type BoardKind,
   type BoardZone,
 } from '../core/aws-board.js';
-import {
-  boardLabelLines,
-  boardMarkHeight,
-  layoutAWSBoard,
-  type BoardLayout,
-} from '../core/aws-board-layout.js';
+import { layoutAWSBoard, type BoardLayout } from '../core/aws-board-layout.js';
 import {
   boardFailure,
   boardScenarios,
@@ -63,15 +58,9 @@ import {
   inspectionSummaryLine,
 } from '../core/inspection.js';
 import { boardStopTable, stopTableHTML } from '../core/stop-table.js';
+import { mountComparison } from './compare-view.js';
+import { button, drawBoard, esc } from './draw.js';
 
-const esc = (value: string) =>
-  value.replace(
-    /[&<>"']/g,
-    (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s]!,
-  );
-const button = (text: string, action: string, attrs = '') =>
-  `<button type="button" data-action="${esc(action)}" data-focus="${esc(action)}" ${attrs}>${esc(text)}</button>`;
-const colors = ['#2563eb', '#0d9488', '#b45309', '#9333ea', '#be185d', '#0369a1'];
 const securityKinds = ['waf', 'kms', 'secrets', 'vault', 'lockedvault'];
 const securityLabels: Record<string, string> = {
   'security-waf': 'WAF の関連付け',
@@ -122,13 +111,61 @@ export function mountAWSBoard(root: HTMLElement): void {
   const history: AWSBoard[] = [];
   const nameDrafts = new Map<string, string>();
   const reasonDrafts = new Map<string, string>();
-  root.innerHTML = `<header><div><span class="brand">Omnodi</span><h1>AWS 構成図</h1></div><section id="board-boundaries" class="tools" aria-label="構成の枠"></section><div class="tools">${button('取り消す', 'undo', 'aria-label="変更を取り消す"')}${button('保存', 'save', 'aria-label="ファイルに保存"')}${button('開く', 'open', 'aria-label="保存した設計を開く"')}${button('違反 0 件', 'checks', 'aria-controls="board-checks"')}<input id="board-open" type="file" accept=".json,.infra" hidden /></div></header><div id="board-message" role="alert"></div><section id="board-modes" class="modes" aria-label="設計の自由度"></section><div class="board-workbench"><section class="workspace"><div id="board-palette" class="palette" aria-label="置く部品"></div><div class="guide-row"><p id="board-guide" role="status"></p><div id="board-resilience-controls" class="resilience-controls" role="group" aria-label="止まる部品と障害の筋書き"></div></div><section id="board-resilience" class="resilience" aria-label="止まる部品と障害の筋書きの結果"></section><div class="board-scroll" tabindex="0" aria-label="図のスクロール領域"><svg id="board-svg" role="group" aria-label="AWS 構成図"></svg></div></section><aside id="board-side" class="board-side"><section id="board-inspector" aria-label="選んだ部品の編集"></section><section id="board-checks" aria-label="図から分かる違反の点検"></section></aside></div><footer>${button('悪い例を入れる', 'example')}${button('白紙に戻す', 'clear')}<span>状態と破線の複製は設計上の意図です。保存していない設計は、再読み込みすると失われます。</span></footer>`;
+  root.innerHTML = `<header><div><span class="brand">Omnodi</span><h1>AWS 構成図</h1></div><section id="board-boundaries" class="tools" aria-label="構成の枠"></section><div class="tools">${button('今の図を修正前にする', 'baseline')}${button('取り消す', 'undo', 'aria-label="変更を取り消す"')}${button('保存', 'save', 'aria-label="ファイルに保存"')}${button('開く', 'open', 'aria-label="保存した設計を開く"')}${button('違反 0 件', 'checks', 'aria-controls="board-checks"')}<input id="board-open" type="file" accept=".json,.infra" hidden /></div></header><div id="board-message" role="alert"></div><section id="board-modes" class="modes" aria-label="設計の自由度"></section><div class="board-workbench"><section class="workspace"><div id="board-palette" class="palette" aria-label="置く部品"></div><div class="guide-row"><p id="board-guide" role="status"></p><div id="board-resilience-controls" class="resilience-controls" role="group" aria-label="止まる部品と障害の筋書き"></div></div><section id="board-resilience" class="resilience" aria-label="止まる部品と障害の筋書きの結果"></section><div class="board-scroll" tabindex="0" aria-label="図のスクロール領域"><svg id="board-svg" role="group" aria-label="AWS 構成図"></svg></div></section><aside id="board-side" class="board-side"><section id="board-inspector" aria-label="選んだ部品の編集"></section><section id="board-checks" aria-label="図から分かる違反の点検"></section></aside></div><footer>${button('悪い例を入れる', 'example')}${button('白紙に戻す', 'clear')}<span>状態と破線の複製は設計上の意図です。保存していない設計は、再読み込みすると失われます。</span></footer>`;
   root.insertAdjacentHTML(
     'afterbegin',
-    `<nav class="board-entry" aria-label="AWS 構成図の入口">${button('白紙から作る', 'start-blank')}${button('要件から始める', 'start-requirements')}${button('保存した設計を開く', 'open')}</nav><section id="board-requirements" hidden></section><details id="board-saved-requirements" hidden><summary>答えと勧めた水準</summary><div></div></details>`,
+    `<nav class="board-entry" aria-label="AWS 構成図の入口">${button('白紙から作る', 'start-blank')}${button('要件から始める', 'start-requirements')}${button('保存した設計を開く', 'open')}${button('2 つの案を比べる', 'compare-files')}</nav><section id="board-baseline" class="baseline" aria-label="比べる修正前の図" hidden></section><section id="board-requirements" hidden></section><details id="board-saved-requirements" hidden><summary>答えと勧めた水準</summary><div></div></details>`,
   );
+  root.insertAdjacentHTML('afterbegin', '<section id="board-comparison" hidden></section>');
   const el = <T extends Element = HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!;
   root.querySelector('header')!.insertBefore(el('board-modes'), el('board-boundaries'));
+  // 修正前は保存形式に足さず、画面を開いている間だけ持つ。
+  let baseline: { board: AWSBoard; name: string } | undefined;
+  /** 「修正後を編集」で入れ替える前の編集内容。図のほか、履歴に残らないものも戻せるようにする。 */
+  let replaced: { board: AWSBoard; depth: number; closed?: true; restore: () => void } | undefined;
+  function snapshot(): NonNullable<typeof replaced> {
+    const saved = { baseline, answers, selected, selectedEdge, exceptionKey, showChecks };
+    const names = [...nameDrafts],
+      reasons = [...reasonDrafts];
+    return {
+      board,
+      depth: history.length,
+      restore: () => {
+        ({ baseline, answers, selected, selectedEdge, exceptionKey, showChecks } = saved);
+        nameDrafts.clear();
+        reasonDrafts.clear();
+        for (const [key, value] of names) nameDrafts.set(key, value);
+        for (const [key, value] of reasons) reasonDrafts.set(key, value);
+        replaced = undefined;
+      },
+    };
+  }
+  const comparison = mountComparison(el('board-comparison'), {
+    close: () => render('compare-files'),
+    edit: (before, after) => {
+      // 「今の図」と比べていたときは、書きかけの名前や理由を残して戻る。
+      if (after === board) {
+        baseline = before;
+        render('compare-baseline');
+        return;
+      }
+      const previous = snapshot();
+      const nothing =
+        !baseline &&
+        !nameDrafts.size &&
+        !reasonDrafts.size &&
+        writeAWSBoard(board) === writeAWSBoard(emptyAWSBoard());
+      apply(
+        () => after,
+        'compare-baseline',
+        () => {
+          baseline = before;
+          replaced = nothing ? undefined : previous;
+          resetInteraction();
+        },
+      );
+    },
+  });
   function report(message: string): void {
     el('board-message').textContent = message;
   }
@@ -204,13 +241,23 @@ export function mountAWSBoard(root: HTMLElement): void {
     }
   }
   function render(focus?: string): void {
-    el('board-requirements').hidden = !requirementsOpen;
+    el('board-requirements').hidden = !requirementsOpen || comparison.open;
     for (const part of root.querySelectorAll<HTMLElement>(
       'header, #board-modes, .board-workbench, footer',
     ))
-      part.hidden = requirementsOpen;
+      part.hidden = requirementsOpen || comparison.open;
+    root.querySelector<HTMLElement>('.board-entry')!.hidden = comparison.open;
+    el('board-baseline').hidden =
+      !(baseline || (replaced && !replaced.closed)) || requirementsOpen || comparison.open;
+    el('board-baseline').innerHTML =
+      `${replaced && !replaced.closed ? `<p role="status">編集中だった図と修正前を、比べたファイルに入れ替えました。書きかけの名前と例外の理由も含めて、元に戻せます。</p>${button('入れ替える前に戻す', 'restore-replaced')}${button('この案内を閉じる', 'dismiss-replaced')}` : ''}${
+        baseline
+          ? `<p>修正前：<strong>${esc(baseline.name)}</strong>。ここからの編集が修正後になります。修正前はこの画面の中だけにあり、再読み込みすると消えます。</p>${button('修正前と比べる', 'compare-baseline')}${button('修正前を外す', 'clear-baseline')}`
+          : ''
+      }`;
     if (requirementsOpen) el('board-requirements').innerHTML = questionsHTML(answers);
-    el('board-saved-requirements').hidden = requirementsOpen || !board.requirements;
+    el('board-saved-requirements').hidden =
+      requirementsOpen || comparison.open || !board.requirements;
     if (board.requirements)
       el('board-saved-requirements').querySelector('div')!.innerHTML = recommendationHTML(
         board.requirements.answers,
@@ -368,6 +415,32 @@ export function mountAWSBoard(root: HTMLElement): void {
       render();
     } else if (action === 'back-to-board') {
       requirementsOpen = false;
+      render();
+    } else if (action === 'compare-files') {
+      revision++;
+      requirementsOpen = false;
+      comparison.openFiles();
+      render();
+    } else if (action === 'baseline') {
+      baseline = {
+        board,
+        name: `${new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })} の図`,
+      };
+      report('');
+      render('compare-baseline');
+    } else if (action === 'restore-replaced' && replaced) {
+      const { board: previous, restore } = replaced;
+      apply(() => previous, 'undo', restore);
+    } else if (action === 'dismiss-replaced') {
+      // 案内を閉じても、「取り消す」で戻したときは修正前と書きかけも戻す。
+      if (replaced) replaced.closed = true;
+      render('undo');
+    } else if (action === 'clear-baseline') {
+      baseline = undefined;
+      render('baseline');
+    } else if (action === 'compare-baseline' && baseline) {
+      revision++;
+      comparison.openBoards(baseline, { board, name: '今の図' });
       render();
     } else if (action === 'start-blank') {
       apply(
@@ -556,6 +629,8 @@ export function mountAWSBoard(root: HTMLElement): void {
       revision++;
       report(pointsOff ?? '');
       selected = picked = linking = selectedEdge = exceptionKey = undefined;
+      // 入れ替えを取り消したときは、図だけでなく修正前と書きかけも戻す。
+      if (replaced?.board === board && replaced.depth === history.length) replaced.restore();
       render('undo');
     } else if (action === 'clear') apply(() => emptyAWSBoard(), undefined, resetInteraction);
     else if (action === 'example') apply(() => example(board.mode), undefined, resetInteraction);
@@ -709,6 +784,8 @@ export function mountAWSBoard(root: HTMLElement): void {
     }
   });
   root.addEventListener('keydown', (event) => {
+    // 比べる画面は見るだけなので、隠れている編集中の図をキーで変えない。
+    if (comparison.open) return;
     if (
       (event.key === 'Enter' || event.key === ' ') &&
       (event.target as Element).closest('svg [data-action]')
@@ -807,99 +884,6 @@ function resilienceHTML(
         : '<strong>結果：判断できない</strong> 利用者から終点までの線が図にありません。'
     } 図の線と配置だけから判断し、実際の切り替えや処理能力は読んでいません。</p>`;
   return { controls, status: html };
-}
-
-function drawBoard(
-  board: AWSBoard,
-  layout: BoardLayout,
-  selected?: string,
-  selectedEdge?: string,
-  picked?: BoardKind,
-  resilience: { marks?: Map<string, StopImpact>; failure?: BoardFailure } = {},
-): string {
-  const { marks, failure } = resilience;
-  const zoneDown = (region: string, az?: string) =>
-    failure?.zones.some((z) => z.region === region && (z.az === undefined || z.az === az));
-  const nodes = boardNodes(board),
-    issues = boardIssues(board),
-    groups = boardGroups(board);
-  const primary = layout.regions[0];
-  let svg = `<defs>${colors.map((color, i) => `<marker id="board-arrow-${i}" viewBox="0 0 10 10" refX="10" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${color}" /></marker>`).join('')}</defs>`;
-  for (const frame of layout.regions) {
-    svg += `<rect class="region-frame" x="${frame.x}" y="${frame.y}" width="${frame.width}" height="${frame.height}" rx="10"/>${frame.label.map((line, i) => `<text class="boundary-label" x="128" y="${frame.y + 12 + i * 16}">${esc(line)}</text>`).join('')}<rect class="vpc-frame" x="120" y="${frame.vpcY}" width="${frame.width - 120}" height="${frame.y + frame.height - frame.vpcY - 8}" rx="8"/>${frame.vpcLabel.map((line, i) => `<text class="boundary-label" x="128" y="${frame.vpcY + 16 + i * 16}">${esc(line)}</text>`).join('')}`;
-    if (frame.compact)
-      svg += `<text class="boundary-label" x="192" y="${frame.azY}">復旧先・${frame.azs.length} AZ（所属は部品で確認）</text>`;
-    else
-      svg += frame.azs
-        .map(
-          (az, i) =>
-            `<text class="boundary-label ${zoneDown(frame.id, az) ? 'failed-label' : ''}" x="${256 + i * 200}" y="${frame.azY}">AZ ${az}${zoneDown(frame.id, az) ? '（止まる）' : ''}</text>`,
-        )
-        .join('');
-  }
-  svg += `<text class="boundary-label" x="8" y="${primary.azY}">インターネット</text><text class="boundary-label" x="${primary.x + primary.width - 96}" y="${primary.azY}">VPC の外</text>`;
-  for (const cell of layout.cells) {
-    const allowed = picked && canPlace(board, picked, cell.zone);
-    const label = `${cell.zone in boardRows ? boardRows[cell.zone as keyof typeof boardRows] : cell.zone === 'external' ? '外部' : 'VPC の外'}${cell.az === 'both' ? '' : cell.az === 'all' ? '・3 つの AZ' : `・AZ ${cell.az}`}に置く`;
-    const down =
-      cell.zone !== 'external' &&
-      failure?.zones.some(
-        (z) =>
-          z.region === cell.region &&
-          (z.az === undefined || (z.az === cell.az && cell.zone in boardRows)),
-      );
-    svg += `<rect class="board-cell ${allowed ? 'placeable' : ''} ${down ? 'failed-zone' : ''}" x="${cell.x}" y="${cell.y}" width="${cell.width}" height="${cell.height}" rx="8" ${allowed ? `role="button" tabindex="0" aria-label="${label}${cell.region === primary.id ? '' : '（リージョン 2）'}" data-action="place:${cell.zone}" data-az="${cell.az}" data-region="${esc(cell.region)}" data-focus="place:${cell.zone}:${cell.az}${cell.region === primary.id ? '' : ':' + esc(cell.region)}"` : ''}/>`;
-    if (cell.region !== primary.id)
-      svg += `<text class="boundary-label" x="${cell.x + 8}" y="${cell.y + 16}">${cell.zone in boardRows ? boardRows[cell.zone as keyof typeof boardRows] : 'VPC の外'}</text>`;
-    if (cell.az === 'a')
-      svg += `<text class="boundary-label" x="128" y="${cell.y + 24}">${boardRows[cell.zone as keyof typeof boardRows]}</text>`;
-  }
-  for (const [i, path] of layout.paths.entries()) {
-    const edge = board.diagram.connections.find((e) => e.id === path.id)!;
-    const label = `${nodes.find((n) => n.id === edge.source)!.label}から${nodes.find((n) => n.id === edge.target)!.label}への線`;
-    const passage = failure?.blocked.has(edge.id)
-      ? 'blocked'
-      : failure?.remaining.has(edge.id)
-        ? 'remaining'
-        : '';
-    svg += `<g class="board-edge ${edge.attributes.purpose === 'replication' ? 'replication' : ''} ${selectedEdge === edge.id ? 'selected' : ''} ${passage}" role="button" tabindex="0" aria-label="${esc(label)}${passage === 'blocked' ? '（通れない）' : passage === 'remaining' ? '（残る経路）' : ''}" data-action="edge:${esc(edge.id)}" data-focus="edge:${esc(edge.id)}"><path class="edge-halo" d="${path.d}"/><path class="edge-line" stroke="${colors[i % colors.length]}" d="${path.d}" marker-end="url(#board-arrow-${i % colors.length})"/><path class="edge-hit" d="${path.d}"/></g>`;
-  }
-  for (const node of nodes) {
-    const b = layout.boxes.get(node.id)!;
-    const lines = boardLabelLines(node.label, b.width);
-    const compact = node.region !== primary.id;
-    const azLabel =
-      node.zone in boardRows
-        ? `AZ ${node.az === 'both' ? 'a/c' : node.az === 'all' ? 'a/b/c' : [...node.az].join('/')}`
-        : '';
-    const detailLines = compact
-      ? [boardStates[node.state!] ?? '状態未指定', azLabel].filter(Boolean)
-      : [node.state ? boardStates[node.state] : '', primary.azs.length === 3 ? azLabel : ''].filter(
-          Boolean,
-        );
-    const impact = marks?.get(node.id);
-    const status = failure?.failed.has(node.id)
-      ? 'failed'
-      : failure?.reduced.has(node.id)
-        ? 'reduced'
-        : '';
-    const statusText =
-      status === 'failed'
-        ? '（止まる）'
-        : status === 'reduced'
-          ? '（止まった AZ の分を失い、残りの AZ で続く）'
-          : '';
-    const center =
-      b.y +
-      (b.height - (node.groups.length ? 24 : 0) - detailLines.length * 16) / 2 +
-      (impact ? boardMarkHeight / 2 : 0);
-    const mark = impact
-      ? `<text class="node-mark ${impact}" x="${b.x + b.width / 2}" y="${b.y + 19}">${stopImpactLabels[impact].mark} ${b.width >= 192 ? stopImpactLabels[impact].text : impact === 'stop' ? '全体停止' : '一部停止'}</text>`
-      : '';
-    const tagSlot = (b.width - 8) / Math.max(1, node.groups.length);
-    svg += `<g class="board-node ${node.state === 'stopped' ? 'stopped' : ''} ${selected === node.id ? 'selected' : ''} ${issues.some((i) => i.node === node.id) ? 'violation' : ''} ${impact ? `single-point ${impact}` : ''} ${status}" role="button" tabindex="0" aria-label="${esc(node.label)}（${node.id}）${impact ? `。${stopImpactLabels[impact].detail}` : ''}${statusText}" data-action="node:${node.id}" data-focus="node:${node.id}"><title>${esc(node.label)}${impact ? `：${stopImpactLabels[impact].detail}` : ''}${statusText}</title><rect class="node-box" x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="6"/>${mark}${lines.map((line, i) => `<text class="node-name" dominant-baseline="central" x="${b.x + b.width / 2}" y="${center + (i - (lines.length - 1) / 2) * 18}">${esc(line)}</text>`).join('')}${detailLines.map((line, i) => `<text class="node-state" x="${b.x + b.width / 2}" y="${b.y + b.height - (node.groups.length ? 28 : 8) - (detailLines.length - 1 - i) * 16}">${esc(line)}</text>`).join('')}${node.groups.map((id, i) => `<g class="sg-tag"><rect x="${b.x + 4 + i * tagSlot}" y="${b.y + b.height - 20}" width="${tagSlot - 4}" height="16" rx="4"/><text x="${b.x + 4 + i * tagSlot + (tagSlot - 4) / 2}" y="${b.y + b.height - 8}">${esc([...groups.find((g) => g.id === id)!.label].slice(0, Math.min(3, Math.floor((tagSlot - 4) / 11))).join(''))}</text><title>SG：${esc(groups.find((g) => g.id === id)!.label)}</title></g>`).join('')}</g>`;
-  }
-  return svg;
 }
 
 function example(mode: AWSBoard['mode']): AWSBoard {

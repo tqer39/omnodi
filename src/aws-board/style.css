@@ -448,7 +448,7 @@ footer {
 }
 .board-entry {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -679,4 +679,213 @@ footer {
 }
 .stop-table tr.stop td:nth-child(2) {
   font-weight: 700;
+}
+
+/* 2 つの案を比べる画面。文字はすべて画面上で 14px 以上にする。 */
+.baseline,
+.compare-heading,
+.compare-controls,
+.compare-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.baseline {
+  border-left: 4px solid var(--accent);
+  background: var(--surface);
+  padding: 4px 8px;
+  margin-bottom: 8px;
+}
+.baseline p {
+  margin: 0;
+}
+.compare-heading h1 {
+  margin-right: auto;
+}
+.compare-files,
+.compare-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.compare-files > *,
+.compare-figure {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.compare-file {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+}
+.compare-file label {
+  display: flex;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+.compare-file input {
+  min-width: 0;
+  font-weight: 400;
+}
+.compare-file p {
+  margin: 4px 0 0;
+}
+.compare-error {
+  color: var(--danger);
+}
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.compare-table caption {
+  text-align: left;
+  font-weight: 700;
+  padding: 4px 0;
+}
+.compare-table :is(th, td) {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.compare-table thead th {
+  background: var(--surface);
+}
+.compare-table thead th:nth-child(1) {
+  width: 32%;
+}
+.compare-table thead th:nth-child(4) {
+  width: 32%;
+}
+.compare-table th {
+  font-weight: 600;
+}
+.compare-table ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.compare-table button {
+  text-align: left;
+}
+.compare-status {
+  display: inline-block;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.compare-status.worse {
+  color: var(--danger);
+  border-width: 2px;
+}
+.compare-status.unknown {
+  border-style: dashed;
+}
+/* 片方だけに説明が出ても、左右の図の上端をそろえる。 */
+.compare-figure {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.compare-figures-area {
+  scroll-margin-top: 8px;
+}
+.compare-outcome:empty {
+  display: none;
+}
+.compare-scroll {
+  overflow: auto;
+  max-height: 72dvh;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.compare-scroll svg {
+  display: block;
+}
+.compare-switch {
+  display: none;
+}
+/* 図は 14/12 倍で描くので、12px の文字が画面上で 14px になる。 */
+.compare-scroll .sg-tag text {
+  font-size: 12px;
+}
+.compare-scroll :is(.board-node, .board-edge) {
+  cursor: default;
+}
+.change-box {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.change-remove .change-box {
+  stroke-dasharray: 12 6;
+}
+.change-modify .change-box {
+  stroke-dasharray: 3 4;
+}
+.change-mark {
+  fill: var(--accent);
+  font-size: 16px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.compare-selected .change-box {
+  stroke-width: 7;
+}
+.compare-selected .node-box {
+  fill: var(--surface);
+}
+.compare-selected .edge-line {
+  stroke-width: 6;
+}
+/* 止まる部品に付けた変更の印も読めるようにする。 */
+.compare-scroll .board-node.failed {
+  opacity: 0.7;
+}
+@media (max-width: 760px) {
+  .compare-table,
+  .compare-table :is(thead, tbody, caption) {
+    display: block;
+  }
+  .compare-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .compare-table :is(tbody th, .compare-notes) {
+    grid-column: 1 / -1;
+  }
+  .compare-table thead th:is(:first-child, :last-child),
+  .compare-notes:empty {
+    display: none;
+  }
+  .compare-table thead th:nth-child(n) {
+    width: auto;
+  }
+  .compare-switch {
+    display: flex;
+  }
+  .compare-switch button {
+    min-height: 44px;
+  }
+  /* 隠した図も同じ場所へ動かしておけるよう、大きさを残したまま重ねる。 */
+  .compare-figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .compare-figure {
+    grid-area: 1 / 1 / span 3;
+  }
+  .compare-figure:not(.shown) {
+    visibility: hidden;
+  }
+}
+@media (max-width: 640px) {
+  .board-entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .compare-files {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
