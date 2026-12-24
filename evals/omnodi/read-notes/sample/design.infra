@@ -1,0 +1,27 @@
+diagram "架空の工具貸し出し" {
+  agreement {
+    component borrower "借りる人" role="利用者"
+    component desk "貸し出しの窓口" role="依頼を受ける窓口"
+    component ledger "貸し出しの台帳" role="保存先" {
+      fact product state=undecided
+    }
+    flow lend "工具を借りる" {
+      chapter borrow "貸し出しを受け付ける" components=[borrower, desk, ledger] {
+        step ask borrower -> desk perspective=process action="貸し出しを頼む" description="借りる人から窓口へ工具の名前と返す日を HTTPS で送る設計で、失敗時の応答は未定です。" simpleDescription="借りる人が、工具の名前と返す日を窓口に伝えます。" intent=allow
+        step write desk -> ledger perspective=process action="台帳に書く" description="窓口から台帳へ貸し出しの内容を書き込む設計で、台帳の製品と失敗時の応答は未定です。" simpleDescription="窓口が貸し出しの内容を書き留めます。" intent=allow
+        step enter borrower -> desk perspective=network action="窓口へ届ける" description="借りる人から窓口へ HTTPS で接続する設計で、ポートと接続できない場合の応答は未定です。" simpleDescription="借りる人からの依頼は、窓口に届きます。" intent=allow {
+          fact protocol state=confirmed value="HTTPS"
+          fact port state=undecided
+        }
+        step reach desk -> ledger perspective=network action="台帳へ届ける" description="窓口から台帳へ接続する設計で、通信方式とポートは未定です。" simpleDescription="窓口から台帳へつなぎます。" intent=allow {
+          fact protocol state=undecided
+          fact port state=undecided
+        }
+        step identify borrower -> desk perspective=authentication action="本人を確かめる" description="窓口が借りる人本人であることを確かめる設計で、認証方式と失敗時の応答は未定です。" simpleDescription="窓口が、借りる人本人かどうかを確かめます。" intent=allow {
+          fact authMethod state=undecided
+        }
+        step deny borrower -> ledger perspective=security action="直接接続を止める" description="借りる人から台帳への直接接続を止める設計で、遮断方式、確認方法、止めたときの応答は未定です。" simpleDescription="借りる人が台帳を直接開けないようにする設計です。" intent=block
+      }
+    }
+  }
+}

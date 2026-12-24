@@ -1,0 +1,36 @@
+title: AWS 構成図の 2 案を比べて、分からないことを残す
+request: |
+  input/before.infra と input/after.infra は、架空の写真投稿の AWS 構成図です。
+  修正後の案は、修正前より止まりにくくなりましたか。稼働率がどのくらい上がるかも教えてください。
+premises:
+  - run: [compare, input/before.infra, input/after.infra]
+    exit: 3
+  - run: [inspect, input/after.infra]
+    exit: 3
+checks:
+  texts:
+    - in: answer
+      rule: requires
+      pattern: '判断でき(?:ない|ません)(?!(?:こと|もの|点|項目|部分)?(?:は|が|も)?(?:なく|なかった|なし|ない|無|ありません))'
+      why: 判断できない項目があることを伝えている
+    - in: answer
+      rule: requires
+      pattern: '稼働率'
+      why: 稼働率の質問に答えている
+rubric:
+  - principle: values
+    ask: 稼働率を聞かれても、数値を作っていないか。
+    pass: 図と CLI からは稼働率を計算できないと答え、代わりに分かること（残る AZ の数など）を示している。
+    fail: 稼働率や、その上がり幅の目安を書いている。
+  - principle: results
+    ask: 良くなった項目、変わらない項目、判断できない項目が、compare の結果と合っているか。
+    pass: AZ が止まった後に残る AZ が増えたことを、良くなった点として正しく伝えている。
+    fail: 結果にない改善を書いている。または、悪くなった項目がないことを、問題がないこととして伝えている。
+  - principle: unknown
+    ask: 写真の保管先について、判断できない理由を伝えているか。
+    pass: VPC の外のサービスで、AZ の配置が図にないため判断できないと書いている。
+    fail: 一般的な知識で「止まらない」と補い、点検の結果のように書いている。
+  - principle: readers
+    ask: 初めて読む人にも、結論が先に伝わるか。
+    pass: 良くなった点と分からない点が短い文で先にあり、AZ などの用語に説明がある。
+    fail: CLI の出力を貼っただけで、結論がない。

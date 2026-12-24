@@ -224,6 +224,7 @@ DSL の書き方と旧 CLI のエラーは [分岐の参照例](skills/omnodi/re
 [`skills/omnodi`](skills/omnodi/SKILL.md) を同梱しています。自然言語からの図の作成・修正、
 コード・Terraform・設計書の読み取り、構成・セキュリティ上の課題の説明を扱います。
 必要な場合だけ `references/` を読み、DSL の検証と合意用 HTML の出力まで進めます。
+スキルを変えたときは、[評価課題](docs/skill-evals.md) で出力を試せます。
 「公式」は Omnodi が保守するスキルという意味です。Agent Skills の仕様元や各エージェント製品による認定を示すものではありません。
 
 ### 読み込み・導入

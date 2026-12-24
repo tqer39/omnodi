@@ -1,0 +1,13 @@
+# 取り込みの診断 [TF_SOURCE] module.database は外部 module のため、中身を読んでいません。
+# 取り込みの診断 [TF_STATIC] 静的取り込みは literal 属性と直接参照のみ。変数、関数、dynamic、実体展開は plan JSON で確認してください。
+diagram "Terraform infrastructure" version=1 {
+  vpc tf_6177735f7670632e626f617264 "aws_vpc.board" cidr_block="10.0.0.0/16" terraformType="aws_vpc" sourceKind="static" root="." address="aws_vpc.board" file="main.tf" line=2 unresolved=["アカウント・リージョンは未確定"] {
+    subnet tf_6177735f7375626e65742e617070 "aws_subnet.app" cidr_block="10.0.1.0/24" terraformType="aws_subnet" subnetVisibility="unknown" sourceKind="static" root="." address="aws_subnet.app" file="main.tf" line=6 unresolved=["アカウント・リージョンは未確定"]
+  }
+  aws_sqs_queue tf_6177735f7371735f71756575652e706f737473 "aws_sqs_queue.posts" terraformType="aws_sqs_queue" sourceKind="static" root="." address="aws_sqs_queue.posts" file="main.tf" line=11 unresolved=["未対応の Terraform リソース種別","アカウント・リージョンは未確定"]
+  tf_6177735f7375626e65742e617070 -> tf_6177735f7670632e626f617264 id="tf_646570656e64656e63793a6177735f7375626e65742e6170703a6177735f7670632e626f6172643a7465727261666f726d2d7265666572656e6365" label="terraform-reference" kind="dependency"
+  view overview level=overview
+  view service level=service
+  view network level=subnet
+  view security level=resource overlay="sg"
+}

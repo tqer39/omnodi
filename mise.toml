@@ -53,6 +53,10 @@ depends = ["build"]
 description = "合意用の図と架空サンプルをオフラインの単一 HTML にまとめる"
 run = "node --import tsx scripts/build-agreement.mjs"
 
+[tasks."skill:eval"]
+description = "スキルの評価課題を用意し、回答を機械で検査する（引数: list、prepare 課題 書き出し先、check 課題 回答のフォルダー）"
+run = "node --import tsx scripts/skill-evals.ts"
+
 [tasks."docker:build"]
 description = "現在のCPU向けのDockerイメージをビルドする"
 run = "docker build --tag omnodi:local ."
