@@ -129,6 +129,8 @@ test('SVG の書き出しでも、やさしくだけ 1 つの箱にする', () =
     return readFileSync(output, 'utf8');
   };
   expect(svg('simple')).toContain('data-members="apiA apiB"');
+  expect(svg('simple')).toContain('箱の左右の短い線は');
+  expect(svg('full')).not.toContain('箱の左右の短い線は');
   expect(svg('full')).not.toContain('data-members');
 });
 

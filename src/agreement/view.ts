@@ -650,6 +650,7 @@ export function mountAgreement(
       el('.sequence-scroll').replaceChildren();
       delete svg.dataset.branchLegend;
       delete svg.dataset.inspectionLegend;
+      delete svg.dataset.redundantLegend;
       delete svg.dataset.sourceLegend;
       renderSource(layout.steps);
       branchKey = '';
@@ -1089,6 +1090,13 @@ export function mountAgreement(
             ]),
       ]);
     else delete svg.dataset.inspectionLegend;
+    // まとめられない配置では、理由を添えて 1 台ずつ示す。
+    const redundantLegend = (detailed ? [] : (layout.redundant ?? [])).map((group) => {
+      const done = nodes.some((n) => n.note && n.component.id === group.members[0]);
+      return `${group.label}：${agreementRedundancyNote(group)}。${done ? '1 つの箱にまとめています。箱の左右の短い線は、1 台ずつに分かれる位置です。「くわしく」で 1 台ずつ見られます。' : '図の幅や線の形を保つため、1 台ずつ表示しています。'}`;
+    });
+    if (redundantLegend.length) svg.dataset.redundantLegend = JSON.stringify(redundantLegend);
+    else delete svg.dataset.redundantLegend;
     omittedSubtitles.push(...centerNodes(nodes));
     const fullNotes = [
       ...new Set([...overflowDetails.map((r) => r.fullText ?? r.text), ...omittedSubtitles]),
@@ -1440,12 +1448,8 @@ export function mountAgreement(
           escape,
         )
       : '';
-    // まとめられない配置では、理由を添えて 1 台ずつ示す。
-    const redundantNotes = (detailed ? [] : (layout.redundant ?? []))
-      .map((group) => {
-        const done = nodes.some((n) => n.note && n.component.id === group.members[0]);
-        return `<p class="redundant-note">${escape(`${group.label}：${agreementRedundancyNote(group)}。${done ? '1 つの箱にまとめています。「くわしく」で 1 台ずつ見られます。' : '線や部品が間に入るため、1 台ずつ表示しています。'}`)}</p>`;
-      })
+    const redundantNotes = redundantLegend
+      .map((text) => `<p class="redundant-note">${escape(text)}</p>`)
       .join('');
     el('.details').innerHTML =
       `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}${stopTable}</section>` : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${redundantNotes}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], withAll([...new Set([...componentKeys, 'product'])], n.component.facts))}</p>`).join('')}</div>` : ''}`;

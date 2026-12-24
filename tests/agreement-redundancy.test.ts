@@ -79,6 +79,9 @@ test('図に書いてあることが食い違う組はまとめない', () => {
   assert.deepEqual(named('予約 DA', '予約 DB'), []);
   assert.deepEqual(named('予約 IPv4', '予約 IPv6'), []);
   assert.deepEqual(named('予約 API 110', '予約 API 111'), []);
+  assert.deepEqual(named('予約 API 1.1', '予約 API 1.2'), []);
+  assert.deepEqual(named('予約 API 1-1', '予約 API 1-2'), []);
+  assert.equal(named('予約 api-1', '予約 api-2')[0].label, '予約 api-1・2');
   // 2 桁の番号は全部を番号として読む
   assert.deepEqual(
     named('予約 API 10', '予約 API 11').map((g) => [g.members, g.label]),
@@ -102,6 +105,25 @@ test('図に書いてあることが食い違う組はまとめない', () => {
     found(source.replaceAll('2 台のうち 1 台あれば動く', '止まったら切り替える')),
     [],
   );
+});
+
+test('台数の指定がなければ、同じ名前の全員がそろう組だけをまとめる', () => {
+  const three = (last: string) =>
+    found(`diagram "x" { agreement {
+${['1', '2', '3'].map((n) => `component a${n} "集計 ${n}" role="係" { fact redundancy state=confirmed value="1 台あれば動く" }`).join('\n')}
+component from "受付" role="係"
+component to "保存" role="係"
+flow f "流れ" { chapter c "章" components=[from,a1,a2,a3,to] {
+${['a1', 'a2', 'a3'].map((id) => `step in${id} from -> ${id} perspective=process action="送る" description="送ります。" intent=allow`).join('\n')}
+step o1 a1 -> to perspective=process action="送る" description="送ります。" intent=allow
+step o2 a2 -> to perspective=process action="送る" description="送ります。" intent=allow
+step o3 a3 -> ${last} perspective=process action="送る" description="送ります。" intent=allow
+} } } }`);
+  assert.deepEqual(
+    three('to').map((g) => g.members),
+    [['a1', 'a2', 'a3']],
+  );
+  assert.deepEqual(three('from'), []);
 });
 
 test('まとめる箱は、展開した部品の並びをそのままおおい、線や番号札を隠さない', () => {

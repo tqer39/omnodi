@@ -378,14 +378,7 @@ function grid(
 
 /** 線ごとに専用の通路を割り当てる、横に長い退避配置。 */
 export function fallbackAgreement(base: AgreementMap): AgreementMap {
-  const map = grid(base, 960, 0, corridorGap(base));
-  if (map.redundant)
-    try {
-      return assignedAgreement(map, map.redundant);
-    } catch {
-      // 組を縦に積むと間隔を保てない図は、1 台ずつ離して置く。
-    }
-  return assignedAgreement(map);
+  return assignedAgreement(grid(base, 960, 0, corridorGap(base)));
 }
 
 function corridorGap(base: AgreementMap): number {

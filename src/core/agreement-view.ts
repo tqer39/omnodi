@@ -882,8 +882,59 @@ export function layoutAgreement(
   compact = false,
   parameters = false,
 ): AgreementMap {
+  const layout = (redundant: AgreementRedundancy[]) =>
+    layoutWith(agreement, chapter, perspective, compact, parameters, redundant);
+  // この観点に全員が出る組だけを、隣り合わせて置く。
+  const shown = new Set(agreementParticipants(agreement, chapter, perspective).map((c) => c.id));
+  const redundant = agreementRedundancies(chapter, agreement.components).filter((group) =>
+    group.members.every((id) => shown.has(id)),
+  );
+  if (!redundant.length) return layout([]);
+  // 組を積むために、図を横へ広げたり、斜めの線や枠内の線を崩したりしない。
+  const diagonal = perspective === 'process' || perspective === 'authentication';
+  let plain: AgreementMap | undefined;
+  const stack = (groups: AgreementRedundancy[]): AgreementMap | undefined => {
+    let map: AgreementMap;
+    try {
+      map = layout(groups);
+    } catch {
+      // 組を積むと間隔を保てない図は、積まない配置で示す。
+      return;
+    }
+    if (map.width <= (compact ? 392 : 960) && !map.escapes && !(diagonal && map.corridors))
+      return map;
+    plain ??= layout([]);
+    return map.width > plain.width ||
+      (map.escapes && !plain.escapes) ||
+      (diagonal && map.corridors && !plain.corridors)
+      ? undefined
+      : map;
+  };
+  let map = stack(redundant);
+  // すべての組を積めなければ、積める組だけを積む。線が多い図は、探索を繰り返さない。
+  const lines = new Set(
+    chapter.steps.filter((s) => s.perspective === perspective).map(agreementLineKey),
+  );
+  if (!map && redundant.length > 1 && lines.size <= 16)
+    for (const group of redundant) {
+      map = stack(redundant.filter((g) => g !== group)) ?? stack([group]);
+      if (map) break;
+    }
+  map ??= plain ?? layout([]);
+  // 積まなかった組も、注記と点検では組として扱う。
+  map.redundant = redundant;
+  return map;
+}
+function layoutWith(
+  agreement: Agreement,
+  chapter: AgreementChapter,
+  perspective: AgreementPerspective,
+  compact: boolean,
+  parameters: boolean,
+  redundant: AgreementRedundancy[],
+): AgreementMap {
   const arrange = (subtitles: boolean) =>
-    arrangeAgreement(agreement, chapter, perspective, compact, parameters, subtitles);
+    arrangeAgreement(agreement, chapter, perspective, compact, parameters, subtitles, redundant);
   if (parameters) return arrange(true);
   const plain = arrange(false);
   // 直接つなぐ配置のままで製品名が入るなら、それを使う。
@@ -902,6 +953,7 @@ function arrangeAgreement(
   compact: boolean,
   parameters: boolean,
   subtitles: boolean,
+  redundant: AgreementRedundancy[],
 ): AgreementMap {
   // 章・幅を選び直しても重い配置を繰り返さない。入力の変更と呼び出し側の変更は分離する。
   const key = JSON.stringify([
@@ -909,6 +961,7 @@ function arrangeAgreement(
     compact,
     parameters,
     subtitles,
+    redundant.map((g) => g.members),
     agreement.components,
     chapter,
   ]);
@@ -916,7 +969,16 @@ function arrangeAgreement(
   const cached = layouts?.get(key);
   if (cached) return structuredClone(cached);
   const columns = (detailed: boolean, named: boolean) =>
-    layoutAgreementColumns(agreement, chapter, perspective, compact, new Set(), detailed, named);
+    layoutAgreementColumns(
+      agreement,
+      chapter,
+      perspective,
+      compact,
+      new Set(),
+      detailed,
+      named,
+      redundant,
+    );
   const base = columns(parameters, subtitles);
   const ids = new Set(base.nodes.map((n) => n.component.id));
   if (base.steps.some((s) => !ids.has(s.source) || !ids.has(s.target))) return base;
@@ -1031,15 +1093,12 @@ function layoutAgreementColumns(
   folded: ReadonlySet<string>,
   parameters = false,
   subtitles = true,
+  redundant: AgreementRedundancy[] = [],
 ): AgreementMap {
   let width = compact ? 392 : 960;
   const steps = chapter.steps.filter((s) => s.perspective === perspective);
   const components = agreementParticipants(agreement, chapter, perspective);
   if (!steps.length) return { nodes: [], groups: [], steps, width, height: 420 };
-  // この観点に全員が出る組だけを、隣り合わせて置く。
-  const redundant = agreementRedundancies(chapter, agreement.components).filter((group) =>
-    group.members.every((id) => components.some((c) => c.id === id)),
-  );
   const entries: { meaning: GroupMeaning; columns: AgreementComponent[][] }[] = [];
   if (perspective === 'process') {
     entries.push({

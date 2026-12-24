@@ -1,4 +1,3 @@
-import type { AgreementRedundancy } from './agreement-redundancy.js';
 import type { AgreementMap, AgreementLine, AgreementNode } from './agreement-view.js';
 import {
   agreementLineKey,
@@ -11,10 +10,7 @@ import {
 } from './agreement-view.js';
 
 /** 探索で収まらない密な図は、部品の両側に束ごとの通路を先に確保する。 */
-export function assignedAgreement(
-  base: AgreementMap,
-  redundant?: AgreementRedundancy[],
-): AgreementMap {
+export function assignedAgreement(base: AgreementMap): AgreementMap {
   const bundles = new Map<string, { indexes: number[]; source: string; target: string }>();
   base.steps.forEach((s, i) => {
     const key = agreementLineKey(s),
@@ -50,7 +46,7 @@ export function assignedAgreement(
   for (const g of grouping) {
     const members = base.nodes.filter((n) => !base.groups.length || n.group === g.id);
     if (!members.length) continue;
-    const stacks = agreementStacks(members, (n) => n.component.id, redundant);
+    const stacks = agreementStacks(members, (n) => n.component.id, base.redundant);
     const columns = stacks.length > 1 ? 2 : 1;
     const leftEnds: { key: string; end: 'source' | 'target' }[] = [],
       rightEnds: typeof leftEnds = [];

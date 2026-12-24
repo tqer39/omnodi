@@ -24,6 +24,8 @@ function splitName(label: string): { base: string; mark: string } | undefined {
   // 「DB」の B や「IPv6」の 6 のように、続く英数字の一部は番号とみなさない。
   if (found[3] && /[A-Za-z0-9]$/.test(base) && !/\s/.test(label.trim().at(-mark.length - 1)!))
     return undefined;
+  // 「API 1.1」や「1-1」の末尾は、版や枝番の一部とみなす。
+  if (/[.,:/]$|\d[-_]$/.test(base)) return undefined;
   return { base, mark };
 }
 /**
@@ -97,19 +99,26 @@ export function agreementRedundancies(
     ]);
     groups.set(key, [...(groups.get(key) ?? []), { component, ...name }]);
   }
+  const named = (base: string) =>
+    components.filter(
+      (c) =>
+        splitName(c.label)?.base === base &&
+        agreementOneIsEnough(c.facts.find((f) => f.key === 'redundancy')),
+    ).length;
   return [...groups.values()].flatMap((list) => {
     const fact = list[0].component.facts.find((f) => f.key === 'redundancy');
     const total = agreementOneIsEnough(fact)!.total;
     if (
       list.length < 2 ||
       new Set(list.map((m) => m.mark)).size !== list.length ||
-      (total !== undefined && total !== list.length)
+      // 台数の指定がなければ、同じ名前で 1 台あれば動くと書いた部品の全員がそろうときだけまとめる。
+      (total ?? named(list[0].base)) !== list.length
     )
       return [];
     return [
       {
         members: list.map((m) => m.component.id),
-        label: `${list[0].base} ${list.map((m) => m.mark).join('・')}`,
+        label: `${list[0].base}${/[-_]$/.test(list[0].base) ? '' : ' '}${list.map((m) => m.mark).join('・')}`,
         tentative: fact!.state === 'tentative',
       },
     ];
