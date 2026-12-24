@@ -71,7 +71,7 @@ export function inspectionExitCode(report: InspectionReport): 0 | 2 | 3 {
   return c.fail ? 2 : c.unknown || !report.results.length ? 3 : 0;
 }
 
-const boardUnread = [
+export const boardUnread = [
   'IAM の中身',
   '実際の設定',
   '通信の成立',
