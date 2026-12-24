@@ -319,6 +319,7 @@ function grid(
     nodes,
     groups: base.groups.length ? groups : [],
     steps: base.steps,
+    escapes: base.escapes,
     // 「詳細」は列の間を広げるので、区画の右の枠まで図に入れる。
     width: Math.max(
       width,
@@ -331,23 +332,40 @@ function grid(
   };
 }
 
-/** 内容に合う箱を二次元に置き、有限の格子で空いている行・列の通路を使う。 */
-export function corridorAgreement(base: AgreementMap): AgreementMap {
-  const grouped = new Map<string, number[]>();
-  base.steps.forEach((s, i) => {
-    const key = agreementLineKey(s);
-    grouped.set(key, [...(grouped.get(key) ?? []), i]);
-  });
-  const bundleCount = grouped.size;
-  const regionGap = Math.max(
+/** 線ごとに専用の通路を割り当てる、横に長い退避配置。 */
+export function fallbackAgreement(base: AgreementMap): AgreementMap {
+  return assignedAgreement(grid(base, 960, 0, corridorGap(base)));
+}
+
+function corridorGap(base: AgreementMap): number {
+  const grouped = lineBundles(base);
+  return Math.max(
     regionSeparation,
     ...[...grouped.values()].map(
       (indexes) =>
         Math.ceil((agreementReachableBadgeWidth(base.steps, indexes) + 48) / unit) * unit,
     ),
   );
+}
+
+function lineBundles(base: AgreementMap): Map<string, number[]> {
+  const grouped = new Map<string, number[]>();
+  base.steps.forEach((s, i) => {
+    const key = agreementLineKey(s);
+    grouped.set(key, [...(grouped.get(key) ?? []), i]);
+  });
+  return grouped;
+}
+
+/**
+ * 内容に合う箱を二次元に置き、有限の格子で空いている行・列の通路を使う配置。
+ * 予算内に見つからなければ、横へ広がる退避配置にせず undefined を返す。
+ */
+export function routedAgreement(base: AgreementMap): AgreementMap | undefined {
+  const bundleCount = lineBundles(base).size;
+  const regionGap = corridorGap(base);
   // 束が多いと格子の候補検査が増えるため、初めから本数で決まる通路へ割り当てる。
-  if (bundleCount > 32) return assignedAgreement(grid(base, 960, 0, regionGap));
+  if (bundleCount > 32) return;
   const tentativeBundles = new Set(
     base.steps.filter((s) => tentative(s.facts)).map(agreementLineKey),
   ).size;
@@ -357,6 +375,7 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
   );
   const groupOf = new Map(base.nodes.map((n) => [n.component.id, n.group]));
   const internal =
+    !base.escapes &&
     base.groups.length > 0 &&
     base.steps.some((s) => s.intent !== 'block' && groupOf.get(s.source) === groupOf.get(s.target));
   // 横へ広がる退避配置の前に、列を減らして行を足す配置を試す。それでも通らなければ、
@@ -414,7 +433,7 @@ export function corridorAgreement(base: AgreementMap): AgreementMap {
       if (!violations.length) return ready;
     }
   }
-  return assignedAgreement(grid(base, 960, 0, regionGap));
+  return;
 }
 
 function routeGrid(
@@ -696,7 +715,7 @@ function routeGrid(
           if (!headings.some((h) => hits(p.end, out, h))) p.out = out;
         }
     }
-    if (activeBoundary) {
+    if (activeBoundary && !map.escapes) {
       // 右の口は48px先で曲がる。枠までにその幅がなければ、左の口と同じ24px先で曲げる。
       const right = activeBoundary.x + activeBoundary.width - agreementLanePitch;
       for (const p of list)
@@ -873,7 +892,7 @@ function routeGrid(
     targetGroup = step.intent === 'block' ? undefined : target.group;
     externalTransit = step.intent !== 'block' && source.group !== target.group;
     // 同じ区画の部品どうしの線は枠の外へ回さない。外へ出ると、区画をまたぐ通信に見える。
-    const internal = step.intent !== 'block' && source.group === target.group;
+    const internal = !map.escapes && step.intent !== 'block' && source.group === target.group;
     if (internal) activeBoundary = map.groups.find((g) => g.id === source.group);
     let from = ports(source).filter(
         (p) =>

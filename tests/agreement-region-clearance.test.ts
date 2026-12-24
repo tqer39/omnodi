@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { assignedAgreement } from '../src/core/agreement-assigned.js';
-import { corridorAgreement } from '../src/core/agreement-corridors.js';
+import { routedAgreement } from '../src/core/agreement-corridors.js';
 import { agreementAnnotations } from '../src/core/agreement-details.js';
 import { parseDSL } from '../src/core/parser.js';
 import {
@@ -567,7 +567,7 @@ for (const perspective of ['process', 'authentication'] as const)
       chapter = data.flows[0].chapters[0];
     const base = layoutAgreement(data, chapter, 'network');
     base.steps = base.steps.map((s) => ({ ...s, perspective }));
-    const map = corridorAgreement(base);
+    const map = routedAgreement(base)!;
     for (const [i, s] of map.steps.entries()) {
       const source = map.nodes.find((n) => n.component.id === s.source)!;
       const target = map.nodes.find((n) => n.component.id === s.target)!;
