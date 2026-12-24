@@ -16,7 +16,8 @@ import type { EditorOptions } from '../core/agreement-editor.js';
 import { perspectiveLabels, factLabels, factText } from '../core/agreement-view.js';
 import { mountAgreement } from './view.js';
 import type { AgreementViewState } from './view.js';
-import { downloadFile, sharedHTML, standaloneSVG } from './share.js';
+import { downloadFile, sharedHTML, standaloneSVG, usedAgreementIcons } from './share.js';
+import { agreementIconsReady } from './icon-store.js';
 import { hasAgreementSource, prepareAgreementShare } from '../core/agreement-source.js';
 import { parseDSL } from '../core/parser.js';
 import { serializeDSL } from '../core/serialize.js';
@@ -160,25 +161,25 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       error(cause);
     }
   });
-  el('#export-html').addEventListener('click', () => {
+  el('#export-html').addEventListener('click', async () => {
     try {
       requireAppliedDSL();
       if (!agreement.flows.length) throw new Error('流れを書いてから書き出してください。');
-      downloadFile(
-        sharedHTML({
-          agreement: share().agreement,
-          title: '合意用の設計',
-          allowFree: !el<HTMLInputElement>('#hide-free').checked,
-        }),
-        'omnodi-agreement.html',
-        'text/html;charset=utf-8',
-      );
+      // 押した時点の設計と指定で書き出す。アイコンの読み込みを待つ間に編集されても変えない。
+      const data = {
+        agreement: share().agreement,
+        title: '合意用の設計',
+        allowFree: !el<HTMLInputElement>('#hide-free').checked,
+      };
+      // 使うアイコンだけを待つ。使わない図とアイコンは、読み込みに失敗しても書き出しを止めない。
+      await agreementIconsReady(usedAgreementIcons(data.agreement));
+      downloadFile(sharedHTML(data), 'omnodi-agreement.html', 'text/html;charset=utf-8');
       message('共有用 HTML をダウンロードしました。');
     } catch (cause) {
       error(cause);
     }
   });
-  el('#export-svg').addEventListener('click', () => {
+  el('#export-svg').addEventListener('click', async () => {
     if (!dispose) {
       error(new Error('流れを書いてから書き出してください。'));
       return;
@@ -189,8 +190,11 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
     let release: ReturnType<typeof mountAgreement> | undefined;
     try {
       requireAppliedDSL();
+      // 押した時点の設計と表示中の観点・章で書き出す。アイコンを待つ間の操作で変えない。
       const state = dispose.getState();
-      release = mountAgreement(holder, share().agreement, '合意用の設計', {
+      const shared = share().agreement;
+      await agreementIconsReady(usedAgreementIcons(shared));
+      release = mountAgreement(holder, shared, '合意用の設計', {
         ...state,
         position: 0,
         build: false,

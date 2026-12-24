@@ -3,12 +3,18 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { parseDSL } from '../src/core/parser.ts';
-import { agreementTemplate } from './agreement-template.mjs';
-import { embedAgreement } from '../src/agreement/share.ts';
+import { agreementIconData, agreementTemplate } from './agreement-template.mjs';
+import { embedAgreement, usedAgreementIcons } from '../src/agreement/share.ts';
 
 export async function agreementHTML(agreement, title) {
   const template = await agreementTemplate();
-  const html = embedAgreement(template, { agreement, title, allowFree: true });
+  // icon のある図では、使うアイコンだけを渡して埋め込む。
+  const icons = usedAgreementIcons(agreement).length ? await agreementIconData() : {};
+  const html = embedAgreement(
+    template,
+    { agreement, title, allowFree: true },
+    (type) => icons[type],
+  );
   return {
     html,
     javascriptBytes: Buffer.byteLength(template.match(/<script>([\s\S]*)<\/script>/)[1]),
@@ -18,7 +24,7 @@ export async function agreementHTML(agreement, title) {
 
 export async function editorHTML() {
   return bundleHTML(
-    `import { mountAgreementEditor } from './src/agreement/editor.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; const root = document.querySelector('#agreement-root'); root.id = 'flow-editor'; mountAgreementEditor(root);`,
+    `import { mountAgreementEditor } from './src/agreement/editor.ts'; import './src/agreement/icons.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; const root = document.querySelector('#agreement-root'); root.id = 'flow-editor'; mountAgreementEditor(root);`,
     'Omnodi — 白紙から流れを書く',
   );
 }
@@ -36,7 +42,7 @@ export async function entryHTML() {
   const legacy = template.replace('__OMNODI_MODEL__', 'null');
   const aws = (await awsBoardHTML()).html;
   return bundleHTML(
-    `import { mountEntry } from './src/entry/view.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; import './src/entry/style.css'; mountEntry(document.querySelector('#agreement-root'), ${JSON.stringify({ legacy, aws })});`,
+    `import { mountEntry } from './src/entry/view.ts'; import './src/agreement/icons.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; import './src/entry/style.css'; mountEntry(document.querySelector('#agreement-root'), ${JSON.stringify({ legacy, aws })});`,
     'Omnodi — 用途を選ぶ',
     true,
   );
@@ -54,6 +60,8 @@ async function bundleHTML(contents, title = 'Omnodi 合意用の図', allowFrame
     platform: 'browser',
     minify: true,
     write: false,
+    // 「詳細」の AWS アイコンを HTML 内に埋め込み、外部へ読みに行かない。
+    loader: { '.svg': 'dataurl' },
     outfile: 'agreement.js',
     define: { __AGREEMENT_TEMPLATE__: JSON.stringify(await agreementTemplate()) },
   });

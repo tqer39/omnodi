@@ -118,6 +118,8 @@ export interface AgreementComponent {
   label: string;
   role: string;
   product?: string;
+  /** 「詳細」で出す製品のアイコン。決定した product がある部品だけに付ける。 */
+  icon?: string;
   /** 照合の入力として保持し、コードの読み取りや変更は行わない。 */
   code?: string[];
   facts: AgreementFact[];

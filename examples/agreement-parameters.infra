@@ -1,0 +1,84 @@
+diagram "架空の予約受付：設定値とアイコン" {
+  agreement {
+    component visitor "利用者" role="利用者" product="ブラウザー" {
+      fact zone state=confirmed value="外部"
+      fact trustLevel state=confirmed value=external
+    }
+    component edge "配信の入口" role="配信" product="Amazon CloudFront" icon=aws.cloudfront {
+      fact zone state=confirmed value="公開区画"
+      fact trustLevel state=confirmed value=public
+      fact timeout state=confirmed value="30 秒"
+    }
+    component gateway "予約 API の窓口" role="API の入口" product="Amazon API Gateway" icon=aws.api-gateway {
+      fact zone state=confirmed value="公開区画"
+      fact trustLevel state=confirmed value=public
+      fact timeout state=tentative value="29 秒"
+    }
+    component handler "予約の処理" role="アプリ" product="AWS Lambda" icon=aws.lambda {
+      fact zone state=confirmed value="アプリ区画"
+      fact trustLevel state=confirmed value=internal
+      fact runtime state=confirmed value="Node.js 24"
+      fact memory state=tentative value="1024 MB"
+      fact timeout state=confirmed value="10 秒"
+      fact iamPermission state=tentative value="dynamodb:PutItem"
+    }
+    component store "予約データ" role="データベース" product="Amazon DynamoDB" icon=aws.dynamodb {
+      fact zone state=confirmed value="データ区画"
+      fact trustLevel state=confirmed value=confidential
+      fact encryption state=confirmed value="保存時に暗号化"
+    }
+    component signin "本人確認" role="認証サービス" product="Amazon Cognito" icon=aws.cognito
+    component notice "通知" role="外部のメール送信" {
+      fact zone state=confirmed value="外部"
+    }
+    flow reserve "予約する" {
+      chapter submit "予約を受け付ける" components=[visitor, edge, gateway, handler, store, signin, notice] {
+        step open visitor -> edge perspective=process action="予約画面を開く" description="ブラウザーが CloudFront に HTTPS で画面を要求します。" simpleDescription="利用者が予約の画面を開きます。" intent=allow {
+          fact protocol state=confirmed value="HTTPS"
+          fact port state=confirmed value=443
+        }
+        step send edge -> gateway perspective=process action="予約を送る" description="CloudFront が予約の内容を API Gateway へ転送します。" simpleDescription="入口が予約の内容を窓口へ渡します。" intent=allow {
+          fact protocol state=confirmed value="HTTPS"
+        }
+        step run gateway -> handler perspective=process action="処理を呼ぶ" description="API Gateway が Lambda を同期で呼び出します。" simpleDescription="窓口が予約の処理を始めます。" intent=allow {
+          fact timeout state=tentative value="29 秒"
+        }
+        step save handler -> store perspective=process action="予約を記録する" description="Lambda が DynamoDB に予約を書き込みます。" simpleDescription="予約の内容を保存します。" intent=allow {
+          fact iamPermission state=tentative value="dynamodb:PutItem"
+        }
+        step mail handler -> notice perspective=process action="確認を送る" description="Lambda が外部のメール送信へ確認の依頼を送ります。" simpleDescription="利用者へ確認のメールを送ります。" intent=allow {
+          fact protocol state=confirmed value="HTTPS"
+          fact port state=confirmed value=443
+        }
+        step reply handler -> visitor perspective=process action="結果を返す" description="Lambda の結果を API Gateway と CloudFront を通して返します。" simpleDescription="予約できたことを利用者に知らせます。" intent=allow
+        step login visitor -> signin perspective=authentication action="サインインする" description="利用者が Cognito でサインインし、ID トークンを受け取ります。" simpleDescription="利用者が本人であることを確かめます。" intent=allow {
+          fact authMethod state=confirmed value="パスワードと確認コード"
+          fact tokenType state=confirmed value="ID トークン"
+          fact authenticationKind state=confirmed value=identity
+        }
+        step check gateway -> signin perspective=authentication action="トークンを確かめる" description="API Gateway が Cognito の公開鍵でトークンを検証します。" simpleDescription="窓口が本人確認の結果を確かめます。" intent=allow {
+          fact authMethod state=confirmed value="JWT の署名検証"
+          fact authenticationKind state=confirmed value=identity
+        }
+        step write handler -> store perspective=authentication action="書き込む権限を使う" description="Lambda の実行ロールで DynamoDB へ書き込みます。" simpleDescription="処理が保存してよい権限を使います。" intent=allow {
+          fact permissionScope state=tentative value="予約の表だけ"
+          fact iamPermission state=tentative value="dynamodb:PutItem"
+          fact authenticationKind state=confirmed value=system
+        }
+        step wall edge -> gateway perspective=network action="入口から窓口へ届ける" description="CloudFront から API Gateway へ HTTPS で届けます。" intent=allow {
+          fact port state=confirmed value=443
+          fact protocol state=confirmed value="HTTPS"
+        }
+        step inside gateway -> handler perspective=network action="処理へ届ける" description="API Gateway から Lambda を呼び出します。" intent=allow
+        step data handler -> store perspective=network action="データへ届ける" description="Lambda から VPC エンドポイント経由で DynamoDB へ届けます。" intent=allow {
+          fact port state=confirmed value=443
+          fact cidr state=undecided
+        }
+        step direct visitor -> store perspective=security action="直接の接続を止める" description="利用者から予約データへの直接の接続を止めます。" intent=block {
+          fact permission state=confirmed value="拒否"
+          fact encryption state=confirmed value="TLS 1.2 以上"
+        }
+      }
+    }
+  }
+}

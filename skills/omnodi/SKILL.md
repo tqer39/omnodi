@@ -20,6 +20,7 @@ Omnodi 自体の開発指示ではなく、図を作るためのスキルであ�
 ## 作成・修正・検証
 
 1. [合意用 DSL の例](references/agreement.md) を読み、要望に合わせて `.infra` を書く。「やさしく」の文は製品名・内部名をそのまま出さず、誰が何をして何が起きるかを書く。新しい図では `simpleDescription` に非エンジニア向け、`description` にエンジニア向けの文を両方必ず書く。`simpleDescription` を省略した既存ファイルの `description` は変えない。架空の修正前後の例は参照先にある。既存ファイルの修正では ID・参照・依頼外の内容を保持する。追加・削除した部品を章の `components` とステップにも反映する。
+   ポート・タイムアウト・IAM の権限などの設定値や AWS のアイコンまで合意する図は [詳細の例](references/parameters.md) を読む。設定値は `fact`、アイコンは製品を決めた部品の `icon` に書き、資料にない値は作らない。
    再生途中で結果を選ぶ図は [分岐とシーケンスの例](references/branch.md) を読む。共通手順を複製せず、判定の `decision` と `outcomes`、各経路の `branch` と `outcome`、最後の応答の `terminal=true` を指定する。
 2. CLI の場所を確認する。ソース checkout があれば、そのルートで既存のセットアップ後に `mise run build` を実行し、以下の `node dist/cli.js` を使う。コピーしたスキルの配置先は CLI の配置先ではない。実行環境がなければ [README の導入法](https://github.com/tqer39/omnodi#クイックスタートdocker) を案内し、未実行の検証を成功としない。npm 公開はされていない。
 3. 新しい図では、全手順の `simpleDescription` と `description` が非空で、それぞれの読み手に合う内容かを先に確認する。既存の図では `simpleDescription` だけ省略できる。CLI の `validate` は `description` の省略・空文字をエラーにするが、互換性のため `simpleDescription` の省略はエラーにしない。両文の読み手に合う内容かは作成時に確認する。出力先の親ディレクトリを作り、`node dist/cli.js validate /path/to/design.infra` を実行する。成功は終了コード 0、エラーは 1。診断の行・列・コードを読んで原因を直し、再実行する。構文・参照の検証であり、通信成立・クラウドの実現可能性・安全性の証明ではない。解決に要件の判断が必要なら確認する。
@@ -55,7 +56,7 @@ CLIで `--perspective` を明示するときは、その章に手順がある観
 
 | 目的           | コマンド・制限                                                                                                                                                                                                                                                                                                          |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 合意用 HTML    | `html input.infra --style agreement --out shared.html`。`--perspective process/network/authentication/security`、`--chapter ID`、`--detail simple/full` で初期表示を指定できる。HTML は全設計を含むので、観点指定は情報の除外にはならない。                                                                             |
+| 合意用 HTML    | `html input.infra --style agreement --out shared.html`。`--perspective process/network/authentication/security`、`--chapter ID`、`--detail simple/full/parameters` で初期表示を指定できる（`parameters` は「詳細」）。HTML は全設計を含むので、観点指定は情報の除外にはならない。                                       |
 | 合意用 SVG     | `svg input.infra --style agreement --perspective network --out network.svg`。選んだ観点・章の全体像だけで、再生はできない。Playwright と Chromium がある開発環境が必要。npm 配布向けの開発依存なしの構成と現在の Docker では使えず、画面メニューの SVG 出力を使う。                                                     |
 | 従来の構成探索 | `html input.infra --out actual.html`、`svg input.infra --out actual.svg`。`--style agreement` なしでは従来の図を出力する。                                                                                                                                                                                              |
 | 点検           | `inspect input.infra [--chapter ID]` または `inspect aws-board.json`。1 行目に点検の範囲、続けて「問題なし／問題あり／判断できない」を出す。終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（または点検なし）、1=入力の誤り。`validate` とは別のコマンドで、`validate` の終了コードは変わらない。 |

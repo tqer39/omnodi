@@ -1,6 +1,9 @@
 import type { Agreement } from '../core/model.js';
 import type { AgreementViewState } from './view.js';
 import { agreementTextLines } from '../core/agreement-view.js';
+import { isAgreementIconType } from '../core/agreement-icons.js';
+import type { AgreementIconType } from '../core/agreement-icons.js';
+import { agreementIcon } from './icon-store.js';
 
 declare const __AGREEMENT_TEMPLATE__: string;
 export interface ShareData {
@@ -8,17 +11,35 @@ export interface ShareData {
   title: string;
   allowFree: boolean;
   initial?: AgreementViewState;
+  /** 図で使うアイコンだけ。使わない図では持たず、HTML の大きさを変えない。 */
+  icons?: Partial<Record<AgreementIconType, string>>;
 }
-export function embedAgreement(template: string, data: ShareData): string {
+/** 設計が使うアイコンの型。書き出す HTML にはこれだけを埋め込む。 */
+export function usedAgreementIcons(agreement: Agreement): AgreementIconType[] {
+  return [
+    ...new Set(agreement.components.map((c) => c.icon).filter((icon) => isAgreementIconType(icon))),
+  ].sort();
+}
+export function embedAgreement(
+  template: string,
+  data: ShareData,
+  icon: (type: AgreementIconType) => string | undefined = () => undefined,
+): string {
   if (!template.includes('__AGREEMENT_DATA__'))
     throw new Error('共有用テンプレートをビルドしてください。');
-  const encoded = JSON.stringify(data).replace(/</g, '\\u003c').replace(/&/g, '\\u0026');
+  const used = usedAgreementIcons(data.agreement);
+  const icons = Object.fromEntries(used.map((type) => [type, icon(type)]));
+  if (used.some((type) => !icons[type]))
+    throw new Error('アイコンを読み込めません。mise run build を実行してください。');
+  const encoded = JSON.stringify(used.length ? { ...data, icons } : data)
+    .replace(/</g, '\\u003c')
+    .replace(/&/g, '\\u0026');
   return template.replace('__AGREEMENT_DATA__', () => encoded);
 }
 export function sharedHTML(data: ShareData): string {
   if (typeof __AGREEMENT_TEMPLATE__ === 'undefined')
     throw new Error('共有用の画面をビルドしてください。');
-  return embedAgreement(__AGREEMENT_TEMPLATE__, data);
+  return embedAgreement(__AGREEMENT_TEMPLATE__, data, agreementIcon);
 }
 export function downloadFile(text: string, name: string, type: string): void {
   const url = URL.createObjectURL(new Blob([text], { type }));

@@ -1945,6 +1945,116 @@
     "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
   },
   {
+    "type": "aws.api-gateway",
+    "file": "aws-api-gateway.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Networking-Content-Delivery/48/Arch_Amazon-API-Gateway_48.svg",
+    "sha256": "08f0cb8f93f8d390425d3925054004c17422cabb7eee14edbabe238e678278af",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
+    "type": "aws.cloudfront",
+    "file": "aws-cloudfront.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Networking-Content-Delivery/48/Arch_Amazon-CloudFront_48.svg",
+    "sha256": "bdea6b292bb1b482f96b788d955adc2d84ce987ad1c2b7d6c719ae31ca7dbb94",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
+    "type": "aws.cognito",
+    "file": "aws-cognito.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Security-Identity/48/Arch_Amazon-Cognito_48.svg",
+    "sha256": "66a89c507aced4afefe99d39fa7d5b7bd22e3f6bed03f511a031bf44f57f34ce",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
+    "type": "aws.sqs",
+    "file": "aws-sqs.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Application-Integration/48/Arch_Amazon-Simple-Queue-Service_48.svg",
+    "sha256": "5b3f5beb065cd76e4a6ac65a24437aee2bd51000f6b749bce69bbaba45d73b75",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
+    "type": "aws.sns",
+    "file": "aws-sns.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Application-Integration/48/Arch_Amazon-Simple-Notification-Service_48.svg",
+    "sha256": "f0fbc241cafdf4d6d06b0f46a7bba9325339480c61fd5f62195e3db63c7582b9",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
+    "type": "aws.elasticache",
+    "file": "aws-elasticache.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Databases/48/Arch_Amazon-ElastiCache_48.svg",
+    "sha256": "13613f97e4b57b0ad79ffacb9def422cae3e8cdc5aaa302b1452828fc8ff4915",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
+    "type": "aws.secrets-manager",
+    "file": "aws-secrets-manager.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Security-Identity/48/Arch_AWS-Secrets-Manager_48.svg",
+    "sha256": "0258cbde7033b45683db4e814980f5871d3e88fd8490ad9e9f3f531049fffe40",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
+    "type": "aws.waf",
+    "file": "aws-waf.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Security-Identity/48/Arch_AWS-WAF_48.svg",
+    "sha256": "e67f918f21cf5fab0846faea3dfa703c9f167275da408c3b4e5f423e3e4ec24a",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
+    "type": "aws.kms",
+    "file": "aws-kms.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Security-Identity/48/Arch_AWS-Key-Management-Service_48.svg",
+    "sha256": "5655b1815bdfe9ea75a26c702efaac8d884884cccb3b306f75e54d6f542a325e",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
+    "type": "aws.cloudwatch",
+    "file": "aws-cloudwatch.svg",
+    "archivePath": "Architecture-Service-Icons_07312026/Arch_Management-Tools/48/Arch_Amazon-CloudWatch_48.svg",
+    "sha256": "9920f2db47fed7e2437c329e8b231edcb0f55db82f02413afa3f2d546c30d552",
+    "source": "https://aws.amazon.com/architecture/icons/",
+    "downloadURL": "https://d1.awsstatic.com/onedam/marketing-channels/website/public/shared/architecture-icon-release/Icon-package_07312026.5846e92413caa21490223536cc97f1269e44fa92.zip",
+    "retrievedAt": "2026-12-22",
+    "version": "配布物 SHA-256 d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526",
+    "archiveSha256": "d2d166c453526471749d520e0db022c459abef759d2946cf2dd1d1c992dc6526"
+  },
+  {
     "type": "azure.cloud",
     "file": "azure-cloud.svg",
     "archivePath": "Azure_Public_Service_Icons/Icons/other/10018-icon-service-Azure-A.svg",

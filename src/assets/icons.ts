@@ -1,6 +1,16 @@
 import nginx from './saas-nginx.svg';
 import envoyproxy from './saas-envoyproxy.svg';
 import aws_eks from './aws-eks.svg';
+import aws_api_gateway from './aws-api-gateway.svg';
+import aws_cloudfront from './aws-cloudfront.svg';
+import aws_cognito from './aws-cognito.svg';
+import aws_sqs from './aws-sqs.svg';
+import aws_sns from './aws-sns.svg';
+import aws_elasticache from './aws-elasticache.svg';
+import aws_secrets_manager from './aws-secrets-manager.svg';
+import aws_waf from './aws-waf.svg';
+import aws_kms from './aws-kms.svg';
+import aws_cloudwatch from './aws-cloudwatch.svg';
 import aws_vpc_lattice from './aws-vpc-lattice.svg';
 import aws_privatelink from './aws-privatelink.svg';
 import aws_route53 from './aws-route53.svg';
@@ -248,6 +258,16 @@ const icons: Record<string, string> = {
   'aws.s3': aws_s3,
   'aws.lambda': aws_lambda,
   'aws.iam': aws_iam,
+  'aws.api-gateway': aws_api_gateway,
+  'aws.cloudfront': aws_cloudfront,
+  'aws.cognito': aws_cognito,
+  'aws.sqs': aws_sqs,
+  'aws.sns': aws_sns,
+  'aws.elasticache': aws_elasticache,
+  'aws.secrets-manager': aws_secrets_manager,
+  'aws.waf': aws_waf,
+  'aws.kms': aws_kms,
+  'aws.cloudwatch': aws_cloudwatch,
   'gcp.cloud_run': gcp_cloud_run,
   'gcp.compute': gcp_compute,
   'gcp.sql': gcp_sql,

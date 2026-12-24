@@ -1,7 +1,5 @@
-import type { AgreementFact } from './model.js';
 import type { AgreementMap, AgreementBox, AgreementPoint } from './agreement-view.js';
 import {
-  factText,
   agreementNodeBadge,
   agreementHeading,
   agreementGroupBorders,
@@ -9,17 +7,15 @@ import {
   agreementSegmentIntersects,
   agreementTextLines,
   routeAgreement,
+  shortAgreementText,
+  shortAgreementWords,
+  agreementWordLines,
+  agreementLongestWord,
+  agreementParameterMaxColumns,
   tentative,
 } from './agreement-view.js';
 
-/** 仮の許可を許可済みに見せず、候補として書かれた範囲も失わない。 */
-export function agreementFactDetail(fact?: AgreementFact): string {
-  const text = factText(fact);
-  if (fact?.state !== 'tentative' || !['permission', 'permissionScope'].includes(fact.key))
-    return text;
-  const value = Array.isArray(fact.value) ? fact.value.join('、') : String(fact.value ?? '');
-  return value && value !== text ? `${text}：${value}` : text;
-}
+export { agreementFactDetail, shortAgreementText } from './agreement-view.js';
 
 export interface AgreementAnnotationRequest {
   id: string;
@@ -29,6 +25,14 @@ export interface AgreementAnnotationRequest {
   anchor: AgreementPoint;
   bounds?: AgreementBox;
   maxLines?: number;
+  /** 区画の指定がない注記の 1 行の文字数。狭い図で線の横の空きに収めるときに使う。 */
+  columns?: number;
+  /** 線から離れた場所に置いて取り違えないよう、置ける範囲を札からの距離で限る。 */
+  maxDistance?: number;
+  /** 語の途中で改行しない（「詳細」）。最も長い語が入る幅まで注記を広げる。 */
+  words?: boolean;
+  /** 周りの描画との外側の縁どうしの空き（「詳細」は 16）。省くと gap の余白で置く。 */
+  clearance?: number;
   /** 図の座標での文字の大きさ。縮小表示でも画面上の大きさを保つときだけ指定する。 */
   fontSize?: number;
   /** 止まる部品の印の注記なら、その部品の ID。手順の ID とは別に種類を示す。 */
@@ -42,41 +46,20 @@ export interface AgreementAnnotation extends AgreementBox {
   fullText?: string;
   lines: string[];
   provisional: boolean;
+  shortened: boolean;
   fontSize?: number;
   point?: string;
-  shortened: boolean;
 }
 const overlaps = (a: AgreementBox, b: AgreementBox, gap = 4) =>
   a.x < b.x + b.width + gap &&
   a.x + a.width + gap > b.x &&
   a.y < b.y + b.height + gap &&
   a.y + a.height + gap > b.y;
-/** 図内で短くしても仮の印を残し、全文は別の説明に保持する。 */
-export function shortAgreementText(
-  text: string,
-  columns: number,
-  maxLines = 1,
-  provisional = false,
-): string[] {
-  if (agreementTextLines(text, columns).length <= maxLines)
-    return agreementTextLines(text, columns);
-  const suffix = provisional ? (columns < 4 && maxLines === 1 ? '仮' : '（仮）') : '';
-  const chars = [...new Intl.Segmenter('ja', { granularity: 'grapheme' }).segment(text)].map(
-    (s) => s.segment,
-  );
-  let low = 0,
-    high = chars.length - 1;
-  let result = ['…' + suffix];
-  while (low <= high) {
-    const middle = Math.floor((low + high) / 2);
-    const lines = agreementTextLines(chars.slice(0, middle).join('') + '…' + suffix, columns);
-    if (lines.length <= maxLines) {
-      result = lines;
-      low = middle + 1;
-    } else high = middle - 1;
-  }
-  return result;
-}
+/**
+ * 配置の箱は線や枠の中心で測るため、空きには描いた太さの半分を足す。
+ * 注記の枠 0.25、選択中の線と部品の枠 1.5、区画名の縁取り 3 のうち大きいほうを合わせて 4 とする。
+ */
+export const agreementStrokeAllowance = 4;
 /** 再生の線は固定し、注記だけを既存の図形と交差しない空きへ置く。 */
 export function agreementAnnotations(
   map: AgreementMap,
@@ -87,7 +70,7 @@ export function agreementAnnotations(
   const routes = [
     ...new Map(map.steps.map((s, i) => [agreementLineKey(s), routeAgreement(map, s, i)])).values(),
   ];
-  const boxes: AgreementBox[] = [
+  const boxes: (AgreementBox & { gap?: number })[] = [
     ...extraObstacles,
     ...map.nodes,
     ...routes.map((r) => r.badge),
@@ -105,11 +88,21 @@ export function agreementAnnotations(
   const budget = Math.max(32, Math.min(1024, Math.floor(8192 / requests.length)));
   for (const request of requests) {
     const size = request.fontSize ?? 14;
-    const gap = request.gap ?? 4;
-    const columns = request.bounds
+    const gap =
+      request.clearance === undefined
+        ? (request.gap ?? 4)
+        : request.clearance + agreementStrokeAllowance;
+    const fitted = request.bounds
       ? Math.min(12, Math.max(2, Math.floor((request.bounds.width - 10) / size)))
-      : 12;
-    const lines = shortAgreementText(
+      : (request.columns ?? 12);
+    const columns = request.words
+      ? Math.max(
+          fitted,
+          Math.min(agreementParameterMaxColumns, Math.ceil(agreementLongestWord(request.text))),
+        )
+      : fitted;
+    const wrap = request.words ? agreementWordLines : agreementTextLines;
+    const lines = (request.words ? shortAgreementWords : shortAgreementText)(
       request.text,
       columns,
       request.maxLines ?? 3,
@@ -152,8 +145,10 @@ export function agreementAnnotations(
     for (const x of [region.x, region.x + region.width - width, cx])
       for (const y of [region.y, region.y + region.height - height, cy]) absolute(x, y);
     for (const obstacle of boxes) {
-      for (const x of [obstacle.x - width - 8, obstacle.x + obstacle.width + 8, cx])
-        for (const y of [obstacle.y - height - 8, obstacle.y + obstacle.height + 8, cy])
+      // 障害物から外す刻みを空きに合わせるのは「詳細」の依頼だけにし、ほかは main と同じ 8px で探す。
+      const step = request.clearance === undefined ? 8 : gap;
+      for (const x of [obstacle.x - width - step, obstacle.x + obstacle.width + step, cx])
+        for (const y of [obstacle.y - height - step, obstacle.y + obstacle.height + step, cy])
           absolute(x, y);
     }
     for (let radius = 0; radius <= 256 && candidates.length < budget; radius += 8) {
@@ -171,12 +166,17 @@ export function agreementAnnotations(
     );
     const free = candidates.find(
       (box) =>
+        (request.maxDistance === undefined ||
+          Math.hypot(
+            box.x + box.width / 2 - request.anchor.x,
+            box.y + box.height / 2 - request.anchor.y,
+          ) <= request.maxDistance) &&
         (!request.bounds ||
           (box.x >= request.bounds.x &&
             box.y >= request.bounds.y &&
             box.x + box.width <= request.bounds.x + request.bounds.width &&
             box.y + box.height <= request.bounds.y + request.bounds.height)) &&
-        !boxes.some((b) => overlaps(box, b, Math.max(gap, (b as { gap?: number }).gap ?? 4))) &&
+        !boxes.some((b) => overlaps(box, b, Math.max(gap, b.gap ?? 4))) &&
         !routes.some((route) =>
           [route.points, ...(route.leader ? [route.leader] : [])].some((points) =>
             points.slice(1).some((p, i) => agreementSegmentIntersects(points[i], p, box, gap)),
@@ -190,14 +190,15 @@ export function agreementAnnotations(
         text: request.text,
         fullText: request.fullText,
         provisional: request.provisional,
-        shortened: agreementTextLines(request.text, columns).length > (request.maxLines ?? 3),
+        shortened: wrap(request.text, columns).length > (request.maxLines ?? 3),
         lines,
         ...(request.fontSize ? { fontSize: request.fontSize } : {}),
         ...(request.point === undefined ? {} : { point: request.point }),
         ...(request.gap === undefined ? {} : { gap: request.gap }),
       };
       result.push(label);
-      boxes.push(label);
+      // 後から置く注記にも、この注記が求める空きを守らせる。
+      boxes.push({ ...label, gap });
     }
   }
   return result;

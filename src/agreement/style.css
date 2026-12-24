@@ -521,6 +521,11 @@ nav button {
   fill: var(--muted);
   font-size: 14px;
 }
+.node-parameter {
+  text-anchor: middle;
+  fill: var(--ink);
+  font-size: 14px;
+}
 .diagram-annotation rect {
   fill: var(--paper);
   stroke: var(--line);
@@ -564,6 +569,7 @@ nav button {
 }
 
 .node.unrelated .node-subtitle,
+.node.unrelated .node-parameter,
 .node.unrelated .node-badge {
   fill: var(--ink);
 }

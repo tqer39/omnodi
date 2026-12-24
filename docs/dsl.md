@@ -74,12 +74,12 @@ diagram "注文の設計" {
 
 ### 部品・流れ・章・ステップ
 
-| 宣言                                               | 必須の内容                                                           | 任意の内容                                                  |
-| -------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `component ID "表示名"`                            | `role="役割"`                                                        | `product="製品名"`、`code=["コードの参照先"]`、情報ブロック |
-| `flow ID "表示名" { ... }`                         | 1 つ以上の `chapter`                                                 | なし                                                        |
-| `chapter ID "表示名" components=[ID, ...] { ... }` | 1 つ以上の部品、1 つ以上の `step`                                    | なし                                                        |
-| `step ID 送り手 -> 受け手`                         | `perspective`、`action="動作"`、`description="1 文の説明"`、`intent` | 情報ブロック                                                |
+| 宣言                                               | 必須の内容                                                           | 任意の内容                                                                     |
+| -------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `component ID "表示名"`                            | `role="役割"`                                                        | `product="製品名"`、`icon=アイコン名`、`code=["コードの参照先"]`、情報ブロック |
+| `flow ID "表示名" { ... }`                         | 1 つ以上の `chapter`                                                 | なし                                                                           |
+| `chapter ID "表示名" components=[ID, ...] { ... }` | 1 つ以上の部品、1 つ以上の `step`                                    | なし                                                                           |
+| `step ID 送り手 -> 受け手`                         | `perspective`、`action="動作"`、`description="1 文の説明"`、`intent` | 情報ブロック                                                                   |
 
 ID は従来と同じ形式で、合意用データ全体で一意です。情報名は部品またはステップ内で一意です。
 表示名・役割・製品・動作・説明には空でない文字列を指定します。説明は人が 1 文で書き、句読点による文数の機械判定はしません。
@@ -243,12 +243,56 @@ node dist/cli.js trace-check design.infra --clone site=../member-site
 
 題名や手順の文に手で書いた名前は自動で消せません。取り除いた値と同じ語が残る場合は注意を表示しますが、言い換えた内容までは検出しません。`.infra`・JSON・設計ファイルの保存と `preview` は再編集用で、すべての対応を含みます。共有には使わないでください。
 
+### 詳細：設定値と AWS のアイコン
+
+詳しさの 3 段階目「詳細」では、部品の中に AWS サービスのアイコンと、部品の設定値（`fact`）をすべて出します。線のそばにも、その手順の設定値をすべて出します。設定値は新しい宣言を作らず、既存の `fact` に書きます。完全な架空例は [agreement-parameters.infra](../examples/agreement-parameters.infra) です。
+
+```text
+component handler "予約の処理" role="アプリ" product="AWS Lambda" icon=aws.lambda {
+  fact runtime state=confirmed value="Node.js 24"
+  fact memory state=tentative value="1024 MB"
+  fact timeout state=confirmed value="10 秒"
+  fact iamPermission state=tentative value="dynamodb:PutItem"
+}
+step data handler -> store perspective=network action="データへ届ける" description="Lambda から DynamoDB へ届けます。" intent=allow {
+  fact port state=confirmed value=443
+  fact cidr state=undecided
+}
+```
+
+- `icon` は製品を決めた部品（`product` を書いた部品）にだけ付けられます。候補の製品（`fact product state=tentative`）や製品未定の部品に付けると `agreement.icon` で拒否します。名前や製品名からアイコンを推測しません。
+- 使えるアイコン名は、同梱した AWS 公式アイコンのうち次の 26 種です。AWS 以外の部品はアイコンなしで、今までどおり名前と役割・製品を出します。
+
+  `aws.alb`、`aws.api-gateway`、`aws.beanstalk-environment`、`aws.cloudfront`、`aws.cloudwatch`、`aws.cognito`、`aws.direct-connect`、`aws.dynamodb`、`aws.ec2`、`aws.ecs`、`aws.eks`、`aws.elasticache`、`aws.iam`、`aws.identity-center`、`aws.kms`、`aws.lambda`、`aws.privatelink`、`aws.rds`、`aws.route53`、`aws.s3`、`aws.secrets-manager`、`aws.sns`、`aws.sqs`、`aws.transit-gateway`、`aws.vpn-connection`、`aws.waf`
+
+- 設定値の名前は自由です。次の名前は画面で日本語の項目名になります。そのほかの名前はそのまま表示します。
+
+  | 情報名                                      | 表示名             | 指定する場所   |
+  | ------------------------------------------- | ------------------ | -------------- |
+  | `instanceType`                              | インスタンスの種類 | 部品           |
+  | `memory`                                    | メモリ             | 部品           |
+  | `timeout`                                   | タイムアウト       | 部品・ステップ |
+  | `runtime`                                   | ランタイム         | 部品           |
+  | `iamPermission`                             | IAM の権限         | 部品・ステップ |
+  | `port`、`cidr`、`protocol` ほか既存の情報名 | 既存の表示名       | 既存の場所     |
+
+- 仮・確定・未定の扱いは既存の情報と同じです。`iamPermission` も仮なら「許可が必要（仮）」と表示し、許可済みに見せません。DSL に書いていない値は作りません。
+- 部品の中には設定値を 6 件まで、1 件 4 行まで出します。折り返しは空白・「：」・「／」の後と「（」の前だけで、`dynamodb:PutItem` などの識別子は途中で切りません。ただし部品は幅 300px までしか広げず、それより長い切れ目のない値（日本語の長い値や URL）は文字単位で折り返します。入らない分は「ほか N 件」や「…」にし、全文を図の下の「注記の全文」と部品の一覧に残します。文字は 14px より小さくしません。
+- 「詳細」だけは、中身が入るように部品を高く広くし、図を縦横に広げます。部品と区画の組み合わせと配置の方式は「くわしく」と同じで、部品・線・番号札の間隔は「くわしく」より狭くしません。広げた図は縮小せず、画面では縦横にスクロールして読みます。やさしく・くわしくの配置は今までどおりで、`icon` や設定値を書いていない図の表示と書き出しも変わりません。
+  - 例外: 既存の図でも `memory`・`timeout`・`runtime`・`instanceType`・`iamPermission` のどれかを書いていれば、詳細用の設定値を書いた図として扱います。その図では、これらの項目名が上の表の日本語（「メモリ」など）で表示され、「詳細」のボタンと説明の文が加わり、線の注記が区画の枠線をまたがないように置かれます。
+- 「詳細」は、部品に `icon` か、詳細用の設定値（`instanceType`、`memory`、`timeout`、`runtime`、`iamPermission`）を書いた図でだけ選べます。書いていない図には、ボタンも説明の文も足しません。CLI の `--detail parameters` も断ります。
+- 「詳細」と「アプリの処理」は、詳しさの切り替えに横に並びます。同時には選べません。
+- CLI では `--detail parameters` で初期表示を「詳細」にできます。`svg --style agreement --detail parameters` はアイコンを SVG の中に埋め込み、外部を参照しません。
+
+この属性はリリース前の機能です。旧 CLI は `icon` を未知の属性として拒否します。
+
 ### 合意用画面の配置と詳しさ
 
 開発用の別入口は `agreement.html` です。`mise run agreement:preview` で、サンプルを含む
 `artifacts/agreement/order.html` を生成できます。外部への通信なしで開けます。
 既存画面・CLI の書き出し指定には接続しません。
 「くわしく」では記述された製品・情報を図にも表示します。長い値の全文と未定の一覧は図の外に残します。
+「詳細」では、さらに AWS のアイコンとすべての設定値を出します（[詳細：設定値と AWS のアイコン](#詳細設定値と-aws-のアイコン)）。
 詳しさ・一覧による処理の選択・動きの決まりは [2D 仕様](2d-spec.md#2-観点別の図) を参照してください。
 
 | 情報名               | 指定する場所   | 値と配置上の意味                                                                           |
