@@ -107,6 +107,7 @@ test('まとめた箱も、再生・描き足し・一覧の確認で両方の�
   const height = Number(await merged.locator('rect').first().getAttribute('height'));
   expect(frame).toContain(height + 8);
   await expect(page.locator('.redundant-note')).toContainText('1 つの箱にまとめています');
+  await expect(page.locator('#map-description')).toContainText('2 台のうち 1 台あれば動く');
   await detail(page, 'full');
   await expect(page.locator('.redundant-note')).toHaveCount(0);
 });

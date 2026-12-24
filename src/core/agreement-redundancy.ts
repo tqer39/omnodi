@@ -15,7 +15,7 @@ export interface AgreementRedundancy {
 }
 
 /** 名前の末尾の番号。「API 2」「API B」「API（c）」のように、同じものを数えるための印だけを外す。 */
-const numbered = /^(.*\S)\s*(?:[（(]\s*([A-Za-z]|\d{1,2})\s*[）)]|([A-Za-z]|\d{1,2}))$/u;
+const numbered = /^(.*\S)\s*(?:[（(]\s*([A-Za-z]|\d{1,2})\s*[）)]|([A-Za-z]|(?<!\d)\d{1,2}))$/u;
 function splitName(label: string): { base: string; mark: string } | undefined {
   const found = numbered.exec(label.trim().normalize('NFKC'));
   if (!found) return undefined;

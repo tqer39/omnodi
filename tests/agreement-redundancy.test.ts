@@ -73,6 +73,17 @@ test('図に書いてあることが食い違う組はまとめない', () => {
   assert.deepEqual(change('"予約 API B"', '"在庫 API B"'), []);
   assert.deepEqual(change('"予約 API B"', '"予約 API A"'), []);
   assert.deepEqual(change('"予約 API A" role', '"予約 API" role'), []);
+  // 「DB」「IPv6」の末尾は番号ではない
+  const named = (a: string, b: string) =>
+    found(source.replaceAll('"予約 API A"', `"${a}"`).replaceAll('"予約 API B"', `"${b}"`));
+  assert.deepEqual(named('予約 DA', '予約 DB'), []);
+  assert.deepEqual(named('予約 IPv4', '予約 IPv6'), []);
+  assert.deepEqual(named('予約 API 110', '予約 API 111'), []);
+  // 2 桁の番号は全部を番号として読む
+  assert.deepEqual(
+    named('予約 API 10', '予約 API 11').map((g) => [g.members, g.label]),
+    [[['apiA', 'apiB'], '予約 API 10・11']],
+  );
   // 書いてある台数と図の台数が違う
   assert.deepEqual(found(source.replaceAll('2 台のうち 1 台', '3 台のうち 1 台')), []);
   // 片方だけつながりが違う

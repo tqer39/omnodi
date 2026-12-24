@@ -620,13 +620,6 @@ export function mountAgreement(
       };
       return { group, heading: agreementHeading(group) };
     });
-    let content = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">${escape([...headings.map(({ group }) => group.label), description || 'この観点のステップはありません。', ...nodes.flatMap((n) => (n.note ? [`${n.component.label}：${n.note}`] : []))].join('。'))}</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
-    content += layout.groups
-      .map(
-        (g) =>
-          `<g class="region ${g.tentative ? 'tentative' : ''}" data-group="${escape(g.id)}" ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}><rect x="${g.x}" y="${g.y}" width="${g.width}" height="${g.height}" rx="8"/></g>`,
-      )
-      .join('');
     const bundles = new Map<string, { s: (typeof layout.steps)[number]; indexes: number[] }>();
     layout.steps.forEach((s, i) => {
       const key = agreementLineKey(s);
@@ -669,6 +662,13 @@ export function mountAgreement(
       el('.caption').setAttribute('aria-live', 'polite');
       return;
     }
+    let content = `<title id="map-title">${escape(perspectiveLabels[perspective])}</title><desc id="map-description">${escape([...headings.map(({ group }) => group.label), description || 'この観点のステップはありません。', ...nodes.flatMap((n) => (n.note ? [`${n.component.label}：${n.note}`] : []))].join('。'))}</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
+    content += layout.groups
+      .map(
+        (g) =>
+          `<g class="region ${g.tentative ? 'tentative' : ''}" data-group="${escape(g.id)}" ${build && displayedPosition === 0 ? 'visibility="hidden"' : ''}><rect x="${g.x}" y="${g.y}" width="${g.width}" height="${g.height}" rx="8"/></g>`,
+      )
+      .join('');
     content += [...bundles.values()]
       .sort(
         (a, b) =>
