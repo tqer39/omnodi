@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseDSL } from '../../src/core/parser.js';
 
 const base = `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`;
 const source = readFileSync('examples/agreement-source.infra', 'utf8');
@@ -322,6 +323,25 @@ test('CLI の HTML は非公開の対応を既定で残さず、明示した場�
     }
     const plain = run('examples/agreement-branch.infra', '--style', 'agreement');
     expect([plain.status, plain.stdout, plain.stderr]).toEqual([0, '', '']);
+    // JSON の入力では、診断に手元のパスが入り得る。対応を持つ図の共有用の出力には残さない。
+    const json = join(folder, 'model.json');
+    const diagram = parseDSL(source).diagram!;
+    diagram.diagnostics = [
+      {
+        file: '/home/example/private/design.infra',
+        line: 3,
+        column: 5,
+        code: 'sample',
+        message: '架空の診断',
+        severity: 'warning',
+      },
+    ];
+    writeFileSync(json, JSON.stringify(diagram));
+    for (const style of [['--style', 'agreement'], []]) {
+      const result = run(json, ...style, '--include-private-source', 'true');
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(output, 'utf8')).not.toContain('/home/example');
+    }
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

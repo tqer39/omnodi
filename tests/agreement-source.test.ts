@@ -14,6 +14,7 @@ import {
   serializeDSL,
   shareableAgreement,
   validateDiagram,
+  withoutSourcePaths,
 } from '../src/core/index.js';
 import type { Agreement, AgreementTrace, Diagram } from '../src/core/model.js';
 import { readAgreementDraft, writeAgreementDraft } from '../src/core/agreement-editor.js';
@@ -42,6 +43,22 @@ test('source と trace は DSL・JSON・設計ファイルを往復しても変�
     readAgreementDraft(writeAgreementDraft(diagram.agreement!)),
     JSON.parse(JSON.stringify(diagram.agreement)),
   );
+});
+
+test('digest は任意で、往復しても残り、非公開の対応と一緒に取り除かれる', () => {
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const text = source.replace('lines=[12, 28]', `lines=[12, 28] digest="${digest}"`);
+  const diagram = sample(text);
+  assert.equal(trace(diagram.agreement!, 'start').items[0].digest, digest);
+  assert.deepEqual(semantic(sample(serializeDSL(diagram))), semantic(diagram));
+  assert.deepEqual(
+    readAgreementDraft(writeAgreementDraft(diagram.agreement!)),
+    JSON.parse(JSON.stringify(diagram.agreement)),
+  );
+  assert(prepareAgreementShare(diagram.agreement!).notice.some((l) => l.includes('digest')));
+  assert(!serializeDSL(sample()).includes('digest'));
+  const hidden = sample(text.replace(' visibility=public', '')).agreement!;
+  assert(!JSON.stringify(shareableAgreement(hidden)).includes(digest));
 });
 
 test('書かれていない図には source と trace を補わず、共有でも同じデータを使う', () => {
@@ -75,6 +92,14 @@ test('参照・確度・理由・分岐・行とパスの誤りを、位置の�
     ['call redirect', 'call startLogin', 'trace.id'],
     ['lines=[12, 28]', 'lines=[28, 12]', 'trace.lines'],
     ['lines=[12, 28]', 'lines=[0, 12]', 'trace.lines'],
+    ['lines=[12, 28]', 'lines=[12, 28] digest="sha256:abc"', 'trace.digest'],
+    ['lines=[12, 28]', `lines=[12, 28] digest="${'a'.repeat(64)}"`, 'trace.digest'],
+    ['lines=[12, 28]', `lines=[12, 28] digest="sha256:${'A'.repeat(64)}"`, 'trace.digest'],
+    [
+      'result description="両方を通ると会員の取得へ進む"',
+      `result digest="sha256:${'a'.repeat(64)}" description="両方を通ると会員の取得へ進む"`,
+      'trace.item',
+    ],
     ['lines=[12, 28]', 'lines=[12]', 'trace.lines'],
     ['lines=[12, 28]', 'lines=[x, y]', 'trace.lines'],
     ['lines=[12, 28]', '', 'trace.lines'],
@@ -288,13 +313,81 @@ test('公開と書かれていない対応を、共有するデータから取�
     assert.match(share.notice.join('\n'), /取り除きます（5 手順/);
     assert.deepEqual(agreement, before);
     assert.deepEqual(agreementDiagnostics(share.agreement), []);
-    assert.equal(shareableAgreement(agreement, true), agreement);
+    assert.deepEqual(shareableAgreement(agreement, true), semantic(agreement));
     const full = prepareAgreementShare(agreement, true).notice.join('\n');
     for (const value of ['member-site', '0123456789abcdef', 'GET /login', 'startLogin', 'src/auth'])
       assert(full.includes(value), value);
   }
   const shared = sample().agreement!;
-  assert.equal(shareableAgreement(shared), shared);
+  assert.deepEqual(shareableAgreement(shared), semantic(shared));
+});
+
+test('公開だけの図や、非公開を含めると明示した書き出しにも診断用の位置を残さない', () => {
+  // JSON の入力では、位置に手元のパスが入り得る。
+  const located = (text: string) =>
+    validateDiagram(
+      JSON.parse(
+        JSON.stringify(sample(text), (key, value: unknown) =>
+          key === 'location'
+            ? { ...(value as object), file: '/home/example/private/design.infra' }
+            : value,
+        ),
+      ),
+    ).agreement!;
+  for (const [agreement, includePrivate] of [
+    [located(source), false],
+    [located(source), true],
+    [located(privateSource('')), true],
+  ] as const) {
+    const before = structuredClone(agreement);
+    const text = JSON.stringify(prepareAgreementShare(agreement, includePrivate).agreement);
+    assert(!text.includes('"location"') && !text.includes('/home/example'));
+    assert(text.includes('startLogin'));
+    assert.deepEqual(agreement, before);
+  }
+  // 対応のない図は、これまでどおり同じデータを渡す。
+  const plain = sample(readFileSync('examples/agreement-order.infra', 'utf8')).agreement!;
+  assert.equal(prepareAgreementShare(plain, true).agreement, plain);
+});
+
+test('図全体の書き出しは、診断と位置のパスだけを除き、構成の由来のファイルは残す', () => {
+  const diagram = sample(source);
+  // 構成の由来は、clone の中の相対パスで、共有先でも読める。
+  diagram.resources.push({
+    id: 'web',
+    type: 'compute',
+    label: 'web',
+    // 構成の属性の location は位置ではないため、そのまま残す。
+    attributes: { location: ['tokyo', 'osaka'] },
+    location: { file: '/home/example/private/design.infra', line: 3, column: 1 },
+    provenance: { kind: 'design', file: 'infra/main.tf', line: 12 },
+  });
+  diagram.diagnostics = [
+    {
+      file: '/home/example/private/design.infra',
+      line: 2,
+      column: 1,
+      code: 'example',
+      message: 'example',
+      severity: 'warning',
+    },
+  ];
+  const shared = withoutSourcePaths(diagram);
+  assert(!JSON.stringify(shared).includes('/home/example'));
+  assert.deepEqual(shared.resources.at(-1)!.location, { line: 3, column: 1 });
+  assert.deepEqual(shared.resources.at(-1)!.attributes, { location: ['tokyo', 'osaka'] });
+  assert.deepEqual(shared.diagnostics[0], {
+    line: 2,
+    column: 1,
+    code: 'example',
+    message: 'example',
+    severity: 'warning',
+  });
+  assert.deepEqual(shared.resources.at(-1)!.provenance, {
+    kind: 'design',
+    file: 'infra/main.tf',
+    line: 12,
+  });
 });
 
 test('手で書いた文に残る関数名や API を、書き出す前に知らせる', () => {
