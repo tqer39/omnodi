@@ -6,6 +6,7 @@ import type {
   AgreementTraceItem,
   AgreementTraceState,
   Attribute,
+  Diagram,
 } from './model.js';
 
 type Row = Record<string, unknown>;
@@ -154,6 +155,7 @@ export function validateAgreementTrace(
         'function',
         'file',
         'lines',
+        'digest',
         'description',
         'outcome',
         'response',
@@ -210,8 +212,19 @@ export function validateAgreementTrace(
           'trace.lines',
           'lines は [開始行, 終了行] の 1 以上の整数で、開始行を終了行以下にしてください。',
         );
+      if (
+        item.digest !== undefined &&
+        (typeof item.digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.digest))
+      )
+        fail(
+          item,
+          'trace.digest',
+          'digest は trace-check が表示した sha256: で始まる値を、二重引用符で指定してください。',
+        );
     } else if (
-      ['id', 'function', 'file', 'lines', 'response'].some((key) => item[key] !== undefined)
+      ['id', 'function', 'file', 'lines', 'digest', 'response'].some(
+        (key) => item[key] !== undefined,
+      )
     )
       fail(item, 'trace.item', 'result には description と outcome だけを対応として書けます。');
     if (item.kind === 'call' && (item.outcome !== undefined || item.response !== undefined))
@@ -296,15 +309,53 @@ export function agreementSourceLink(
   return `${repository}/blob/${source.commit}/${file}#L${item.lines[0]}-L${item.lines[1]}`;
 }
 
+/** 取り除く対応があるか。公開だけの図と、含めると明示した場合は取り除かない。 */
+function removesPrivateSource(agreement: Agreement, includePrivate: boolean): boolean {
+  return (
+    !includePrivate &&
+    hasAgreementSource(agreement) &&
+    !(
+      (agreement.sources ?? []).every(isPublic) &&
+      agreementSteps(agreement).every((step) => !step.trace || isPublicTrace(agreement, step.trace))
+    )
+  );
+}
+
+// location.file には手元のパスが入り得る。診断用の位置は共有先で使わない。
+const withoutLocation = (agreement: Agreement): Agreement =>
+  JSON.parse(
+    JSON.stringify(agreement, (key, value: unknown) => (key === 'location' ? undefined : value)),
+  ) as Agreement;
+
+const withoutFile = (value: unknown): unknown => {
+  // 構成の属性にも location という名前の配列があり得るため、位置の形だけを扱う。
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const { file: _, ...rest } = value as { file?: unknown };
+  return rest;
+};
+
+/**
+ * 図全体を書き出すときに、JSON の入力が持ち得る手元のパスを除く。
+ * 診断や位置の行・列は画面で使うため残す。構成の由来（provenance）のファイルは
+ * リポジトリからの相対パスで、共有先でも意味があるため残す。
+ */
+export function withoutSourcePaths(diagram: Diagram): Diagram {
+  return JSON.parse(
+    JSON.stringify(diagram, (key, value: unknown) =>
+      key === 'location'
+        ? withoutFile(value)
+        : key === 'diagnostics' && Array.isArray(value)
+          ? value.map(withoutFile)
+          : value,
+    ),
+  ) as Diagram;
+}
+
 /** 非公開と未指定の対応を、渡すデータそのものから取り除く。元の設計は変更しない。 */
 export function shareableAgreement(agreement: Agreement, includePrivate = false): Agreement {
-  if (includePrivate || !hasAgreementSource(agreement)) return agreement;
-  const steps = agreementSteps(agreement);
-  if (
-    (agreement.sources ?? []).every(isPublic) &&
-    steps.every((step) => !step.trace || isPublicTrace(agreement, step.trace))
-  )
-    return agreement;
+  // 対応のない図は従来の書き出しと同じデータを渡す。
+  if (!hasAgreementSource(agreement)) return agreement;
+  if (!removesPrivateSource(agreement, includePrivate)) return withoutLocation(agreement);
   const sources = (agreement.sources ?? []).filter(isPublic);
   const shared: Agreement = {
     ...agreement,
@@ -324,10 +375,7 @@ export function shareableAgreement(agreement: Agreement, includePrivate = false)
   };
   if (sources.length) shared.sources = sources;
   else delete shared.sources;
-  // location.file には手元のパスが入り得る。診断用の位置は共有先で使わない。
-  return JSON.parse(
-    JSON.stringify(shared, (key, value: unknown) => (key === 'location' ? undefined : value)),
-  ) as Agreement;
+  return withoutLocation(shared);
 }
 
 /** 書き出す前に読み手が確かめられるよう、実際に含まれる値を列挙する。 */
@@ -353,6 +401,9 @@ export function agreementSourceSummary(agreement: Agreement): string[] {
       'ファイルと行',
       unique(items.map((item) => item.file && `${item.file}:${item.lines?.join('-')}`)),
     ),
+    ...(items.some((item) => item.digest)
+      ? [`範囲の内容から計算した値（digest）：${items.filter((item) => item.digest).length} 件`]
+      : []),
     ...row(
       '処理・判定・応答・理由の文',
       unique([
@@ -409,15 +460,16 @@ export function prepareAgreementShare(
 ): { agreement: Agreement; notice: string[] } {
   if (!hasAgreementSource(agreement)) return { agreement, notice: [] };
   const shared = shareableAgreement(agreement, includePrivate);
+  const removes = removesPrivateSource(agreement, includePrivate);
   const count = (value: Agreement) =>
     agreementSteps(value).filter((step) => step.trace !== undefined).length;
   const removed = count(agreement) - count(shared);
   const included = agreementSourceSummary(shared);
-  const remaining = shared === agreement ? [] : remainingSourceTerms(agreement, shared, title);
+  const remaining = !removes ? [] : remainingSourceTerms(agreement, shared, title);
   return {
     agreement: shared,
     notice: [
-      ...(shared !== agreement
+      ...(removes
         ? [
             `非公開または公開範囲の指定がないコードとの対応を取り除きます（${removed} 手順、部品の参照先を含む）。`,
           ]
@@ -453,7 +505,7 @@ export function serializeAgreementTrace(trace: AgreementTrace): string[] {
     `${header} {`,
     ...trace.items.map(
       (item) =>
-        `  ${item.kind}${item.id === undefined ? '' : ` ${item.id}`}${attributes(item, ['function', 'file', 'lines', 'description', 'outcome', 'response', 'state', 'reason'])}`,
+        `  ${item.kind}${item.id === undefined ? '' : ` ${item.id}`}${attributes(item, ['function', 'file', 'lines', 'digest', 'description', 'outcome', 'response', 'state', 'reason'])}`,
     ),
     '}',
   ];

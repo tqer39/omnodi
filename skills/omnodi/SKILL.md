@@ -65,4 +65,5 @@ CLIで `--perspective` を明示するときは、その章に手順がある観
 `trace` を持つ図は `--detail source` で「アプリの処理」から開ける。非公開と、公開範囲を書いていないリポジトリの対応は、HTML と SVG から既定で取り除かれる。`--include-private-source true` は、依頼者が共有先と含まれる内容を確かめて求めた場合だけ使う。
 
 AWS 構成図は別モデルで、合意用の共有 HTML と新しい SVG の対象外。4 観点・ステップ再生へ自動変換しない。
-`trace` とコードの自動照合、Terraform 生成、汎用セキュリティ監査の CLI はない。`inspect` は図の部品と線から分かる項目だけを点検し、準拠や安全を判定しない。判断できない項目を問題なしとして伝えない。
+`trace` の行がローカルの clone と同じかは `trace-check input.infra --clone <source ID>=<clone のパス>` で調べる。指定してよいのは、依頼者が読むことを許可した clone だけ。終了 2 は未再確認ありで、結果だけを根拠に `confirmed` へ変えない。手順は `references/source-trace.md` を読む。
+説明とコードの意味の自動照合、Terraform 生成、汎用セキュリティ監査の CLI はない。`inspect` は図の部品と線から分かる項目だけを点検し、準拠や安全を判定しない。判断できない項目を問題なしとして伝えない。
