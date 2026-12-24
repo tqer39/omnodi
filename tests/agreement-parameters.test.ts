@@ -16,6 +16,7 @@ import {
   agreementParameterRows,
   agreementParameterSubtitle,
   agreementSpacingViolations,
+  agreementSplitsWord,
   agreementTextLines,
   layoutAgreement,
   routeAgreement,
@@ -421,7 +422,7 @@ test('詳細の部品は小数の幅の識別子も 1 行に収まる幅にす�
   );
 });
 
-test('詳細の切れ目のない長い値は文字単位で折り返し、部品の幅の上限 300px を守る', async () => {
+test('詳細の切れ目のない長い値は折り返し、部品の幅の上限 312px を守る', async () => {
   const { agreementParameterWidth, agreementTextWidth } =
     await import('../src/core/agreement-view.js');
   for (const value of ['あ'.repeat(42), `https://example.invalid/${'a'.repeat(38)}`]) {
@@ -432,11 +433,150 @@ test('詳細の切れ目のない長い値は文字単位で折り返し、部�
       facts: [{ key: 'runtime', state: 'confirmed' as const, value }],
     };
     const width = agreementParameterWidth(component, 120);
-    assert.ok(width <= 300, `${value}: ${width}`);
+    assert.ok(width <= 312, `${value}: ${width}`);
     for (const row of agreementParameterRows(component, width))
       for (const line of row.lines)
         assert.ok(agreementTextWidth(line) * 14 + 16 <= width, `${line}: ${width}`);
   }
+});
+
+test('製品名は切らずに語の切れ目で折り返し、注記は閉じ括弧の前で折り返さない', async () => {
+  const { agreementSubtitleLines, layoutAgreement } = await import('../src/core/agreement-view.js');
+  const component = (product: string) => ({
+    id: 'a',
+    label: '名前',
+    role: '役割',
+    product,
+    facts: [],
+  });
+  for (const name of ['Amazon Cognito', 'Amazon DynamoDB', 'Amazon API Gateway'])
+    assert.deepEqual(agreementSubtitleLines(component(name), 180), [name]);
+  assert.deepEqual(
+    agreementSubtitleLines(component('Amazon Managed Streaming for Apache Kafka'), 180),
+    ['Amazon Managed', 'Streaming for', 'Apache Kafka'],
+  );
+  assert.deepEqual(agreementTextLines('3 範囲：許可が必要（仮）：予約の表だけ', 12), [
+    '3 範囲：許可が必要',
+    '（仮）：予約の表だけ',
+  ]);
+  // 折り返しが増えた分だけ部品を高くする。
+  const agreement = sample().agreement!;
+  const long = structuredClone(agreement);
+  long.components.find((c) => c.id === 'store')!.product =
+    'Amazon Managed Streaming for Apache Kafka';
+  const height = (a: typeof agreement) =>
+    layoutAgreement(a, a.flows[0].chapters[0], 'process').nodes.find(
+      (n) => n.component.id === 'store',
+    )!.height;
+  assert.ok(height(long) >= height(agreement) + 36 - 12);
+});
+
+test('行頭に置けない文字の前では、直前の語ごと次の行へ送る', () => {
+  assert.deepEqual(agreementTextLines('1 認証：未定／トークン：未定', 12), [
+    '1 認証：未定／',
+    'トークン：未定',
+  ]);
+  assert.deepEqual(agreementTextLines('確認トークン', 5), ['確認', 'トークン']);
+  // 語ごと送ると行が空になる長い語だけは、文字単位で送る。
+  assert.deepEqual(agreementTextLines('トークントークン：未定', 8), ['トークントーク', 'ン：未定']);
+});
+
+test('語の途中の折り返しを見分ける', () => {
+  assert.equal(agreementSplitsWord('ID トークン：未定', ['ID トー', 'クン：未定']), true);
+  assert.equal(agreementSplitsWord('ID トークン：未定', ['ID', 'トークン：', '未定']), false);
+  assert.equal(agreementSplitsWord('GitHub OAuth', ['GitHub O', 'Auth']), true);
+  assert.equal(agreementSplitsWord('GitHub OAuth の応答', ['GitHub ', 'OAuth…']), false);
+});
+
+test('長い製品名があっても配置を組み替えず、部品の行だけを広げる', () => {
+  const long = 'Amazon Managed Streaming for Apache Kafka';
+  for (const [file, product, only] of [
+    ['examples/agreement-order.infra', 'AWS Application Load Balancer', '注文の入口'],
+    ['examples/agreement-order.infra', 'Amazon RDS for PostgreSQL', '注文の入口'],
+    ['examples/agreement-order.infra', long, undefined],
+    ['tests/fixtures/agreement-review/network-12-chain.infra', long, undefined],
+    ['tests/fixtures/agreement-review/spacing-roadmap.infra', long, undefined],
+    ['tests/fixtures/agreement-review/boundary-stops.infra', long, undefined],
+  ] as const) {
+    const agreement = parseDSL(read(file)).diagram!.agreement!;
+    const named = structuredClone(agreement);
+    const changed = named.components.filter((c) => !only || c.label === only);
+    assert.ok(changed.length);
+    for (const c of changed) {
+      c.product = product;
+      c.facts = c.facts.filter((f) => f.key !== 'product');
+    }
+    const chapter = agreement.flows[0].chapters[0];
+    for (const perspective of ['process', 'network', 'authentication', 'security'] as const)
+      for (const compact of [false, true]) {
+        if (!chapter.steps.some((s) => s.perspective === perspective)) continue;
+        const before = layoutAgreement(agreement, chapter, perspective, compact);
+        const after = layoutAgreement(named, named.flows[0].chapters[0], perspective, compact);
+        const label = `${file} ${product} ${perspective} ${compact}`;
+        assert.equal(after.width, before.width, label);
+        assert.ok(after.height <= before.height * 1.3, `${label}: ${after.height}`);
+        assert.ok(after.height <= before.height + 36 * after.nodes.length, label);
+        // 部品の列と上下の順は変わらない。
+        assert.deepEqual(
+          after.nodes.map((n) => [n.component.id, n.x, n.width]),
+          before.nodes.map((n) => [n.component.id, n.x, n.width]),
+          label,
+        );
+        const rows = (map: typeof after) =>
+          [...map.nodes].sort((a, b) => a.y - b.y || a.x - b.x).map((n) => n.component.id);
+        assert.deepEqual(rows(after), rows(before), label);
+        assert.deepEqual(agreementSpacingViolations(after), [], label);
+        if (['network', 'security'].includes(perspective))
+          after.steps.forEach((step, i) => {
+            const { points } = routeAgreement(after, step, i);
+            for (const [k, p] of points.slice(1).entries())
+              assert.ok(p.x === points[k].x || p.y === points[k].y, `${label} 直角`);
+          });
+      }
+  }
+});
+
+test('長い IAM の操作名は単語の途中で切らず、行を「、」で始めない', async () => {
+  const { agreementWordLines, agreementParameterWidth } =
+    await import('../src/core/agreement-view.js');
+  assert.deepEqual(agreementWordLines('dynamodb:BatchWriteItem、kms:GenerateDataKey', 21), [
+    'dynamodb:BatchWrite',
+    'Item、',
+    'kms:GenerateDataKey',
+  ]);
+  // ちょうど 20 文字の操作名は、続く「、」も含めて 1 行に入る幅まで部品を広げる。
+  const names = ['dynamodb:PutItemsNow', 'dynamodb:GetItemsNow'];
+  assert.equal(names[0].length, 20);
+  const component = {
+    id: 'store',
+    label: '記録',
+    role: 'store',
+    facts: [{ key: 'iamPermission', state: 'confirmed' as const, value: names }],
+  };
+  const [row] = agreementParameterRows(component, agreementParameterWidth(component, 120));
+  assert.deepEqual(row.lines.slice(-2), [`${names[0]}、`, names[1]]);
+  for (const line of agreementWordLines(`${'あ'.repeat(21)}、い`, 21))
+    assert.doesNotMatch(line, /^、/);
+});
+
+test('icon を書いた部品は、やさしく・くわしくでもアイコンの分だけ高くなる', async () => {
+  const { layoutAgreement, agreementIconHeight } = await import('../src/core/agreement-view.js');
+  const agreement = sample().agreement!;
+  const plain = structuredClone(agreement);
+  for (const c of plain.components) delete c.icon;
+  for (const perspective of ['process', 'network', 'authentication', 'security'] as const)
+    for (const compact of [false, true]) {
+      const heights = (a: typeof agreement) =>
+        layoutAgreement(a, a.flows[0].chapters[0], perspective, compact).nodes;
+      const before = new Map(heights(plain).map((n) => [n.component.id, n.height]));
+      for (const n of heights(agreement)) {
+        const grown = n.height - before.get(n.component.id)!;
+        assert.ok(
+          n.component.icon ? grown >= agreementIconHeight(n.component) - 12 : grown === 0,
+          `${perspective} ${n.component.id}: ${grown}`,
+        );
+      }
+    }
 });
 
 test('検査用の agreementHTML も、icon のある図に使うアイコンだけを埋め込む', () => {

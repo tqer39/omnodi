@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 for (const width of [375, 1280])
-  test(`スクロール・手順の場所・名前の固定をキーボードでも操作する（${width}px）`, async ({
+  test(`スクロール・手順の場所を保ち、詳しさを変えても部品の枠を動かさず、キーボードでも操作する（${width}px）`, async ({
     page,
   }, info) => {
     const html = info.outputPath('dense.html');
@@ -21,14 +21,18 @@ for (const width of [375, 1280])
     const canvas = page.locator('.canvas');
     const coordinates = await page
       .locator('.node rect')
-      .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
-    const labels = await page
-      .locator('.node-label')
-      .evaluateAll((ns) => ns.map((n) => n.getAttribute('y')));
+      .evaluateAll((ns) =>
+        ns.map((n) => ['x', 'y', 'width', 'height'].map((k) => n.getAttribute(k))),
+      );
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+    // 名前は補助行と合わせて中央へ揃え直すが、部品の枠は動かさない。
     expect(
-      await page.locator('.node-label').evaluateAll((ns) => ns.map((n) => n.getAttribute('y'))),
-    ).toEqual(labels);
+      await page
+        .locator('.node rect')
+        .evaluateAll((ns) =>
+          ns.map((n) => ['x', 'y', 'width', 'height'].map((k) => n.getAttribute(k))),
+        ),
+    ).toEqual(coordinates);
     await canvas.focus();
     await page.keyboard.press('Shift+ArrowDown');
     if (width <= 700) expect(await canvas.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
@@ -62,7 +66,9 @@ for (const width of [375, 1280])
     expect(
       await page
         .locator('.node rect')
-        .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')])),
+        .evaluateAll((ns) =>
+          ns.map((n) => ['x', 'y', 'width', 'height'].map((k) => n.getAttribute(k))),
+        ),
     ).toEqual(coordinates);
     await page.emulateMedia({ media: 'print' });
     await expect(page.locator('.map-scroll-note')).toBeHidden();

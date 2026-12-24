@@ -170,6 +170,15 @@ test('シーケンスの遮断は正方向・逆方向・自己参照とも宛�
     assert.match(sequence, /止める設計/);
     assert.doesNotMatch(sequence, /marker-end=/);
     assert.match(sequence, expected);
+    assert.doesNotMatch(sequence, /sequence-preview-stop-casing/);
+    // 確認中の帯（現在の手順と重なる場合も）は、止まる印とその縁より先に描く。
+    for (const position of [index, index + 1]) {
+      const preview = agreementSequence(agreement, items, [index], position, index);
+      const message = preview.slice(preview.indexOf('sequence-blocked'));
+      const drawn = [...message.matchAll(/<path class="(sequence-[^"]+)"/g)].map((m) => m[1]);
+      assert.deepEqual(drawn.slice(-2), ['sequence-preview-stop-casing', 'sequence-stop']);
+      assert.ok(drawn.includes('sequence-preview-line'));
+    }
   }
   const allowed = agreementSequence(agreement, [base], [1], 1);
   assert.match(allowed, /marker-end="url\(#sequence-arrow\)"/);
