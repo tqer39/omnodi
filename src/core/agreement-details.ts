@@ -59,7 +59,7 @@ const overlaps = (a: AgreementBox, b: AgreementBox, gap = 4) =>
  * 配置の箱は線や枠の中心で測るため、空きには描いた太さの半分を足す。
  * 注記の枠 0.25、選択中の線と部品の枠 1.5、区画名の縁取り 3 のうち大きいほうを合わせて 4 とする。
  */
-const agreementStrokeAllowance = 4;
+export const agreementStrokeAllowance = 4;
 /** 再生の線は固定し、注記だけを既存の図形と交差しない空きへ置く。 */
 export function agreementAnnotations(
   map: AgreementMap,
@@ -145,7 +145,8 @@ export function agreementAnnotations(
     for (const x of [region.x, region.x + region.width - width, cx])
       for (const y of [region.y, region.y + region.height - height, cy]) absolute(x, y);
     for (const obstacle of boxes) {
-      const step = Math.max(8, gap);
+      // 障害物から外す刻みを空きに合わせるのは「詳細」の依頼だけにし、ほかは main と同じ 8px で探す。
+      const step = request.clearance === undefined ? 8 : gap;
       for (const x of [obstacle.x - width - step, obstacle.x + obstacle.width + step, cx])
         for (const y of [obstacle.y - height - step, obstacle.y + obstacle.height + step, cy])
           absolute(x, y);

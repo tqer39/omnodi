@@ -1,5 +1,6 @@
 import {
   agreementAnnotations,
+  agreementStrokeAllowance,
   shortAgreementText,
   agreementFactDetail,
 } from '../core/agreement-details.js';
@@ -821,6 +822,10 @@ export function mountAgreement(
     ]);
     // 「詳細」は周りの描画と外側の縁どうしで 16px を空け、空けられない注記は全文欄に回す。
     if (parameterView) for (const r of requests) r.clearance = 16;
+    // 印の注記を部品の隣とみなす空き。「詳細」は上の空きで置くので、その分まで隣とする。
+    const pointNear = parameterView
+      ? Math.max(pointNoteGap, 16 + agreementStrokeAllowance)
+      : pointNoteGap;
     // 枠線を避けて置けない注記だけは、図の外へ追い出さずに枠線を避けない置き方へ戻す。
     const placeAll = (list: typeof requests) => {
       const placed = agreementAnnotations(layout, list, borders);
@@ -843,8 +848,8 @@ export function mountAgreement(
       return (
         a.x + a.width < n.x ||
         a.x > n.x + n.width ||
-        a.y - (n.y + n.height) > pointNoteGap ||
-        n.y - (a.y + a.height) > pointNoteGap
+        a.y - (n.y + n.height) > pointNear ||
+        n.y - (a.y + a.height) > pointNear
       );
     };
     const distant = new Set([

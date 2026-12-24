@@ -175,7 +175,7 @@ export function agreementTextWidth(text: string): number {
   return [...graphemes.segment(text)].reduce((sum, { segment }) => sum + graphemeWidth(segment), 0);
 }
 /**
- * 「詳細」の値の折り返し。空白・「：」・「／」の後と「（」の前だけで改行し、
+ * 「詳細」の値の折り返し。空白・「：」・「／」・「、」の後と「（」の前だけで改行し、
  * 英字の識別子（dynamodb:PutItem など）や「（仮）」を途中で切らない。
  */
 export function agreementWords(text: string): string[] {
@@ -193,7 +193,8 @@ export function agreementWords(text: string): string[] {
     }
     if (segment === '（' && word) flush();
     word += segment;
-    if (/^[：／]$/.test(segment)) flush();
+    // 配列の設定値は「、」で連結するので、その後でも折り返す。
+    if (/^[：／、]$/.test(segment)) flush();
   }
   flush();
   return words;

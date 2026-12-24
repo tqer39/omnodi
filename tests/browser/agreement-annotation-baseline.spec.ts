@@ -9,10 +9,17 @@ import { pathToFileURL } from 'node:url';
 /**
  * icon や設定値を書いていない図は、「詳細」を足す前（main）と同じ図を描く。
  * 部品・線・番号札に加え、ブラウザーで置く注記の位置と文まで、全観点・全段階・全手順で比べる。
+ * ネットワークの観点は、止まる部品の印をオンにした場合も比べる。
  * 基準は main の CLI で AGREEMENT_ANNOTATION_BASELINE=write を付けて作る。
  */
 const fixture = 'tests/fixtures/agreement-annotation-baseline.json';
-const examples = ['agreement-audience', 'agreement-branch', 'agreement-order', 'agreement-source'];
+const examples = [
+  ...['agreement-audience', 'agreement-branch', 'agreement-order', 'agreement-source'].map(
+    (name) => `examples/${name}.infra`,
+  ),
+  'tests/fixtures/agreement-review/spacing-roadmap.infra',
+  'tests/fixtures/agreement-review/network-12-chain.infra',
+];
 const writing = process.env.AGREEMENT_ANNOTATION_BASELINE === 'write';
 
 for (const width of [375, 1280])
@@ -24,11 +31,11 @@ for (const width of [375, 1280])
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       for (const example of examples) {
-        const html = join(folder, `${example}.html`);
+        const html = join(folder, `${example.replaceAll('/', '_')}.html`);
         execFileSync(process.execPath, [
           'dist/cli.js',
           'html',
-          `examples/${example}.infra`,
+          example,
           '--style',
           'agreement',
           '--out',
@@ -38,8 +45,18 @@ for (const width of [375, 1280])
         const perspectives = await page
           .locator('#perspectives button:not([disabled])')
           .evaluateAll((buttons) => buttons.map((b) => (b as HTMLElement).dataset.value!));
-        for (const perspective of perspectives) {
+        for (const [perspective, points] of perspectives.flatMap((p): [string, boolean][] =>
+          p === 'network'
+            ? [
+                [p, false],
+                [p, true],
+              ]
+            : [[p, false]],
+        )) {
           await page.locator(`#perspectives [data-value=${perspective}]`).click();
+          const pressed =
+            (await page.locator('#single-points').getAttribute('aria-pressed')) === 'true';
+          if (pressed !== points) await page.locator('#single-points').click();
           const details = await page
             .locator('#detail button')
             .evaluateAll((buttons) => buttons.map((b) => (b as HTMLElement).dataset.value!));
@@ -66,15 +83,16 @@ for (const width of [375, 1280])
                   legend: (svg as SVGSVGElement).dataset.annotationLegend ?? '',
                 });
               });
-              actual[`${example}/${perspective}/${detail}/${position}/${width}`] = createHash(
-                'sha256',
-              )
+              const name = example.replace(/^examples\//, '').replace(/\.infra$/, '');
+              const view = points ? `${perspective}+points` : perspective;
+              actual[`${name}/${view}/${detail}/${position}/${width}`] = createHash('sha256')
                 .update(drawn)
                 .digest('hex');
               if (!(await page.locator('#next').isEnabled())) break;
               await page.locator('#next').click();
             }
           }
+          if (points) await page.locator('#single-points').click();
         }
       }
     } finally {

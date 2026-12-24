@@ -320,8 +320,8 @@ test('共有 HTML には図で使うアイコンだけを入れ、使わない�
   );
 });
 
-test('詳細の折り返しは空白・「：」・「／」の後と「（」の前だけで、識別子や「（仮）」を切らない', async () => {
-  const { agreementWordLines, agreementLongestWord, shortAgreementWords } =
+test('詳細の折り返しは空白・「：」・「／」・「、」の後と「（」の前だけで、識別子や「（仮）」を切らない', async () => {
+  const { agreementWordLines, agreementLongestWord, shortAgreementWords, agreementParameterRows } =
     await import('../src/core/agreement-view.js');
   // 英字は 1 文字幅、記号と数字は 0.6 文字幅で数える。
   assert.deepEqual(agreementWordLines('Amazon API Gateway', 14), ['Amazon API', 'Gateway']);
@@ -337,9 +337,33 @@ test('詳細の折り返しは空白・「：」・「／」の後と「（」�
   ]);
   assert.ok(Math.abs(agreementLongestWord('IAM の権限：dynamodb:PutItem') - (15 + 0.6)) < 1e-9);
   assert.deepEqual(agreementWordLines('タイムアウト：10 秒', 20), ['タイムアウト：10 秒']);
-  // 「(」や「、」では切らない。入る語はまとめて次の行へ送る。
+  // 「(」や「「」では切らない。入る語はまとめて次の行へ送る。
   assert.deepEqual(agreementWordLines('foo abcdefghij(klmn)', 16), ['foo', 'abcdefghij(klmn)']);
   assert.deepEqual(agreementWordLines('値あ、値い「値う」', 20), ['値あ、値い「値う」']);
+  assert.deepEqual(agreementWordLines('値あいう、値えお「値か」', 8), [
+    '値あいう、',
+    '値えお「値か」',
+  ]);
+  // 配列の設定値は「、」で連結するので、その後で折り返し、識別子を途中で切らない。
+  const iam = (value: string[]) =>
+    agreementParameterRows(
+      {
+        id: 'x',
+        label: 'x',
+        role: 'r',
+        facts: [{ key: 'iamPermission', state: 'confirmed', value }],
+      },
+      300,
+    )[0].lines;
+  assert.deepEqual(iam(['dynamodb:PutItem', 'dynamodb:GetItem']), [
+    'IAM の権限：',
+    'dynamodb:PutItem、',
+    'dynamodb:GetItem',
+  ]);
+  assert.deepEqual(iam(['s3:GetObject', 's3:PutObject']), [
+    'IAM の権限：s3:GetObject、',
+    's3:PutObject',
+  ]);
   // 語の間に残す空白も幅に数え、幅を超える行を作らない。
   assert.deepEqual(agreementWordLines('ab cd', 4), ['ab', 'cd']);
   assert.deepEqual(agreementWordLines('ab cd', 5), ['ab cd']);
