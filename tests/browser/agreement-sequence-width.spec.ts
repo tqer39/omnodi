@@ -38,20 +38,52 @@ for (const font of ['Arial', '"Hiragino Sans","Yu Gothic",sans-serif'])
       }
     });
 
+// 書き出し時間の大半はブラウザーの起動で、CI の混み具合により数倍揺れる。
+// 同じ起動だけをする処理と交互に測り、混雑の影響を打ち消して書き出し自体の重さを比べる。
+const browserOnly = `
+  import { chromium } from '@playwright/test';
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.setContent('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  await page.evaluate(() => document.querySelector('svg').outerHTML);
+  await browser.close();
+`;
+
 test('密な25手順のSVG書き出しも短時間で終わる', async ({ page }, info) => {
+  test.setTimeout(60_000);
   const { execFileSync } = await import('node:child_process');
   const output = info.outputPath('dense.svg');
-  const start = performance.now();
-  execFileSync(process.execPath, [
-    'dist/cli.js',
-    'svg',
-    'tests/fixtures/agreement-review/spacing-dense.infra',
-    '--style',
-    'agreement',
-    '--out',
-    output,
-  ]);
-  expect(performance.now() - start).toBeLessThan(1500);
+  const measure = (args: string[]): number => {
+    const start = performance.now();
+    execFileSync(process.execPath, args);
+    return performance.now() - start;
+  };
+  const measureBaseline = () => measure(['--input-type=module', '--eval', browserOnly]);
+  const measureExport = () =>
+    measure([
+      'dist/cli.js',
+      'svg',
+      'tests/fixtures/agreement-review/spacing-dense.infra',
+      '--style',
+      'agreement',
+      '--out',
+      output,
+    ]);
+  // 初回だけのファイル読み込みを測定に含めない。
+  measureBaseline();
+  measureExport();
+  const baseline: number[] = [];
+  const dense: number[] = [];
+  for (let run = 0; run < 5; run++) {
+    baseline.push(measureBaseline());
+    dense.push(measureExport());
+  }
+  // 混雑は時間を延ばす方向にだけ働くため、最小値が処理本来の時間に最も近い。
+  const ratio = Math.min(...dense) / Math.min(...baseline);
+  const summary = `起動のみ ${baseline.map(Math.round)}ms、書き出し ${dense.map(Math.round)}ms、比 ${ratio.toFixed(2)}`;
+  console.log(summary);
+  // 通常は 2 弱。混雑の残りを許しつつ、書き出し固有の処理が倍を超えて延びれば検出する。
+  expect(ratio, summary).toBeLessThan(3);
   await page.setContent(readFileSync(output, 'utf8'));
   await expect(page.locator('.node')).toHaveCount(9);
 });
