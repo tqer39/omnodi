@@ -23,6 +23,7 @@ import {
 import { boardRemainingAZs } from '../src/core/aws-board-failure.js';
 import {
   compareAWSBoards,
+  compareScenarios,
   comparisonExitCode,
   comparisonLines,
 } from '../src/core/aws-board-compare.js';
@@ -116,6 +117,12 @@ test('比較: 例外は件数から分け、取り消せば増えた違反に数
   const revoked = item(excepted, before, 'placement');
   assert.equal(revoked.status, 'worse');
   assert.match(revoked.notes.join(), /^例外を取り消した違反：/);
+  // 部品を動かして例外が外れたときは、取り消したとは言わない。
+  const moved = moveBoardNode(excepted, 'ecs1', 'application', 'c');
+  assert.equal(moved.exceptions.length, 0);
+  const lapsed = item(excepted, moved, 'placement');
+  assert.equal(lapsed.status, 'worse');
+  assert.match(lapsed.notes.join(), /^配置が変わり、例外が効かなくなった違反：/);
   assert.equal(item(excepted, excepted, 'placement').status, 'same');
   assert.equal(item(excepted, chain('both'), 'placement').status, 'same');
   const both = moveBoardNode(before, 'rds1', 'data', 'a');
@@ -332,4 +339,35 @@ test('CLI compare: 例の出力と終了コード 0・2・3・1', () => {
   const agreement = cli(two, 'examples/agreement-order.infra');
   assert.equal(agreement.status, 1);
   assert.match(agreement.stderr, /比べられるのは AWS 構成図だけです/);
+});
+test('比較: 1 つの障害を両方の図に当て、図にない AZ と部品は「ない」とする', () => {
+  const before = chain('both');
+  const after = addBoardNode(chain('all', 3), 's3', 'service', 'both');
+  const scenarios = compareScenarios(before, after);
+  const find = (id: string) => scenarios.find((s) => s.item.id === id)!;
+  assert.deepEqual(
+    scenarios.map((s) => s.item.id),
+    [
+      'az:0:a',
+      'az:0:b',
+      'az:0:c',
+      'part:alb1/alb',
+      'part:ecs1/ecs',
+      'part:rds1/rds',
+      'part:s31/s3',
+    ],
+  );
+  for (const id of ['az:0:b', 'part:s31/s3']) {
+    assert.equal(find(id).before, undefined);
+    assert.deepEqual([find(id).item.before, find(id).item.status], ['修正前の図にない', 'only']);
+  }
+  assert.deepEqual([...find('part:ecs1/ecs').before!.failed], ['ecs1']);
+  assert.equal(find('part:ecs1/ecs').item.after, '止まる');
+  // 表の AZ の行は、同じ処理の結果をそのまま使う。
+  const { items } = compareAWSBoards(before, after);
+  for (const s of scenarios.filter((s) => s.type === 'zone'))
+    assert.deepEqual(
+      items.find((i) => i.id === s.item.id),
+      s.item,
+    );
 });
