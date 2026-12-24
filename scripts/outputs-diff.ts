@@ -47,7 +47,7 @@ const boardPairs = [['tests/fixtures/aws-board-2az.infra', 'tests/fixtures/aws-b
 const terraform = 'examples/terraform';
 const details = ['simple', 'full', 'parameters', 'source'];
 const unread =
-  'PNG と PDF、trace-check、preview、従来の図の画面、再生やクリックの後の画面、依存の更新による違い';
+  'PNG と PDF、trace-check、reconcile、preview、従来の図の画面、再生やクリックの後の画面、依存の更新による違い';
 
 export function planRuns(samples: Sample[], hasTerraform: boolean): OutputRun[] {
   const runs: OutputRun[] = [];

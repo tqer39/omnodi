@@ -46,6 +46,8 @@ CLI では標準エラーと `--out` の JSON に出し、`--dsl` のファイ�
 | 0          | 取り込めた。上の診断があっても 0                                                          |
 | 1          | 入力の誤り。存在しない `--root`、失敗した plan（`errored` が `true`）、読めない JSON など |
 
+取り込み結果と合意用の図の違いは、[`reconcile`](2d-reconcile.md) で調べます。
+
 `errored` と `complete` は [Terraform 公式 JSON 仕様](https://developer.hashicorp.com/terraform/internals/json-format)の
 plan の項目です。ライブラリでは、存在しない root と失敗した plan は `TerraformInputError` になります。
 
