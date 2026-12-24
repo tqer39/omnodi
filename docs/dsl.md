@@ -328,6 +328,8 @@ AWS のアイコンはどの詳しさでも出し、「詳細」では、さら�
 | `trustLevel`         | 部品           | `external`（外部）、`public`（公開）、`internal`（内部）、`confidential`（機密）の順に置く |
 | `authenticationKind` | 認証のステップ | `identity`（利用者の本人確認）、`system`（システム自身の権限）                             |
 
+`trustLevel`・`icon`・`runtime` と `intent=block` は、`inspect --attack true` を付けたときだけ、[乗っ取りの届き方](2d-inspection.md#乗っ取りの届き方何台乗っ取れば機密データに届くか) の点検でも読みます。例は [agreement-attack.infra](../examples/agreement-attack.infra) です。
+
 区画・信頼の段階が未指定、未定、または信頼の段階が上記以外の値なら「未定」の区画に置きます。
 仮の区画・信頼段階は、破線と「仮」を残します。名前や役割から区画や信頼を推測しません。
 認証では、確定した `authenticationKind` だけを配置に使用します。両方の区分に出る部品や区分が不明な部品は

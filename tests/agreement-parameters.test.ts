@@ -84,7 +84,11 @@ test('既存の合意用サンプルは「詳細」を足しても、やさし�
 test('既存のサンプルは icon を持たず、DSL の書き出しも往復で変わらない', () => {
   const files = readdirSync('examples', { recursive: true })
     .map(String)
-    .filter((f) => f.endsWith('.infra') && f !== 'agreement-parameters.infra');
+    .filter(
+      (f) =>
+        f.endsWith('.infra') &&
+        !['agreement-parameters.infra', 'agreement-attack.infra'].includes(f),
+    );
   assert.ok(files.length > 20);
   for (const file of files) {
     const text = read(join('examples', file));

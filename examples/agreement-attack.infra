@@ -1,0 +1,39 @@
+diagram "架空の予約サイト：2 段で守る設計" {
+  agreement {
+    component visitor "利用者" role="利用者" product="ブラウザー" {
+      fact zone state=confirmed value="外部"
+      fact trustLevel state=confirmed value=external
+    }
+    component entrance "予約の入口" role="入口" product="Application Load Balancer" icon=aws.alb {
+      fact zone state=confirmed value="公開区画"
+      fact trustLevel state=confirmed value=public
+    }
+    component screen "予約の画面" role="画面を返すアプリ" product="Amazon ECS" icon=aws.ecs {
+      fact zone state=confirmed value="画面区画"
+      fact trustLevel state=confirmed value=internal
+    }
+    component booking "予約の処理" role="予約を受け付けるアプリ" {
+      fact zone state=confirmed value="処理区画"
+      fact trustLevel state=confirmed value=internal
+      fact runtime state=confirmed value="Node.js 24"
+    }
+    component store "予約データ" role="データベース" product="Amazon RDS" icon=aws.rds {
+      fact zone state=confirmed value="データ区画"
+      fact trustLevel state=confirmed value=confidential
+    }
+    flow reserve "予約する" {
+      chapter submit "予約を受け付ける" components=[visitor, entrance, screen, booking, store] {
+        step request visitor -> entrance perspective=process action="予約する" description="ブラウザーが入口に HTTPS で予約の内容を送ります。確認の方法と失敗時の応答は未定です。" simpleDescription="利用者が予約を申し込みます。" intent=allow
+        step pass entrance -> screen perspective=process action="画面へ渡す" description="入口が予約の画面に依頼を振り分けます。確認の方法と失敗時の応答は未定です。" simpleDescription="入口が申し込みを受け付けの画面へ渡します。" intent=allow
+        step call screen -> booking perspective=process action="処理を頼む" description="予約の画面が予約の処理の API を呼びます。確認の方法と失敗時の応答は未定です。" simpleDescription="画面が予約の手続きを頼みます。" intent=allow
+        step save booking -> store perspective=process action="予約を記録する" description="予約の処理がデータベースに予約を書き込みます。確認の方法と失敗時の応答は未定です。" simpleDescription="予約の内容を保存します。" intent=allow
+        step netEntrance visitor -> entrance perspective=network action="公開区画で受ける" description="入口が外部からの HTTPS を公開区画で受ける設計です。受け付けない場合の応答は未定です。" simpleDescription="外からの申し込みは入口で受けます。" intent=allow
+        step netScreen entrance -> screen perspective=network action="画面区画へ渡す" description="入口から予約の画面への通信を通す設計です。ポートと失敗時の応答は未定です。" simpleDescription="入口から画面へ進めます。" intent=allow
+        step netBooking screen -> booking perspective=network action="処理区画へ渡す" description="予約の画面から予約の処理への通信を通す設計です。ポートと失敗時の応答は未定です。" simpleDescription="画面から予約の手続きへ進めます。" intent=allow
+        step netStore booking -> store perspective=network action="データ区画へ接続する" description="予約の処理からデータベースへの接続を通す設計です。ポートと失敗時の応答は未定です。" simpleDescription="予約の手続きだけが保存先につながります。" intent=allow
+        step stopVisitor visitor -> store perspective=security action="直接の接続を止める" description="利用者からデータベースへの直接の接続を止める設計です。遮断の方式と確認の方法は未定です。" simpleDescription="利用者は保存先に直接つながりません。" intent=block
+        step stopScreen screen -> store perspective=security action="画面からの接続を止める" description="予約の画面からデータベースへの直接の接続を止める設計です。遮断の方式と確認の方法は未定です。" simpleDescription="画面からも保存先に直接つながりません。" intent=block
+      }
+    }
+  }
+}

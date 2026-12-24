@@ -1,0 +1,477 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  addAgreementAttack,
+  addBoardAttack,
+  attackReaches,
+  type AttackGraph,
+  type AttackKind,
+} from '../src/core/attack-reach.js';
+import {
+  addBoardNode,
+  connectBoardNodes,
+  editAWSBoard,
+  emptyAWSBoard,
+  writeAWSBoard,
+  type AWSBoard,
+} from '../src/core/aws-board.js';
+import { generateAWSRequirements, initialAnswers } from '../src/core/aws-requirements.js';
+import {
+  inspectAWSBoard,
+  inspectAgreement,
+  inspectionExitCode,
+  type CheckResult,
+} from '../src/core/inspection.js';
+import { parseDSL } from '../src/core/parser.js';
+
+const sample = readFileSync('examples/agreement-attack.infra', 'utf8');
+const edited = (...edits: [string | RegExp, string][]): string =>
+  edits.reduce((source, [from, to]) => {
+    const next = source.replace(from, to);
+    assert.notEqual(next, source, `置き換える文がない: ${from}`);
+    return next;
+  }, sample);
+const attackOf = (source: string, chapter?: string): CheckResult[] => {
+  const parsed = parseDSL(source);
+  assert.deepEqual(parsed.diagnostics, []);
+  const agreement = parsed.diagram!.agreement!;
+  const before = inspectAgreement(agreement, chapter);
+  const after = addAgreementAttack(before, agreement, chapter);
+  assert.deepEqual(after.results.slice(0, before.results.length), before.results);
+  return after.results.slice(before.results.length);
+};
+const only = (source: string): CheckResult => {
+  const results = attackOf(source);
+  assert.equal(results.length, 1, JSON.stringify(results));
+  assert.equal(results[0].group, 'other');
+  return results[0];
+};
+const step = (
+  id: string,
+  pair: string,
+  perspective: string,
+  { intent = 'allow', extra = '', facts = '' } = {},
+) =>
+  `step ${id} ${pair} perspective=${perspective} action="架空の動作" description="架空の説明です。" intent=${intent}${extra}${facts ? ` {\n${facts}\n}` : ''}\n        `;
+/** 章の手順の最後に足す。 */
+const withStep = (text: string): [string, string] => [
+  'step stopVisitor visitor',
+  `${text}step stopVisitor visitor`,
+];
+const removed = (id: string): [RegExp, string] => [new RegExp(`^ *step ${id} .*\\n`, 'm'), ''];
+
+test('近道と直接の通信を止める設計がそろった図だけ、問題なしになる', () => {
+  const result = only(sample);
+  assert.equal(result.status, 'pass');
+  assert.equal(result.label, '予約データに届くまでの台数（章「予約を受け付ける」）');
+  assert.equal(result.note, '図の設計では 2 台以上');
+});
+
+test('近道を止めると書いていなければ、1 台で届くとみなして足りない所を示す', () => {
+  const result = only(edited(removed('stopScreen')));
+  assert.equal(result.status, 'unknown');
+  assert.equal(
+    result.note,
+    '1 台で届くとみなす。予約の画面 → 予約データ を止めると書かれていない。経路：利用者 → 予約の入口 → ［予約の画面］ → 予約データ',
+  );
+  const direct = only(edited(removed('stopVisitor')));
+  assert.equal(direct.status, 'unknown');
+  assert.equal(
+    direct.note,
+    '2 台以上とは判断できない。利用者 → 予約データ を止めると書かれていない',
+  );
+});
+
+test('普通の 3 段構成は 1 台、直結は 0 台で届き、問題ありになる', () => {
+  const one = only(edited(withStep(step('short', 'entrance -> booking', 'network'))));
+  assert.equal(one.status, 'fail');
+  assert.equal(one.note, '1 台で届く。経路：利用者 → 予約の入口 → ［予約の処理］ → 予約データ');
+  const zero = only(edited(withStep(step('short', 'entrance -> store', 'security'))));
+  assert.equal(zero.status, 'fail');
+  assert.equal(zero.note, '乗っ取らなくても届く。経路：利用者 → 予約の入口 → 予約データ');
+});
+
+test('許可が仮の手順を通る経路は、許可済みに見せない', () => {
+  const facts = 'fact permission state=tentative value="予約の読み書き"';
+  const result = only(edited(withStep(step('short', 'entrance -> booking', 'network', { facts }))));
+  assert.equal(result.status, 'fail');
+  assert.match(result.note!, /「許可が必要（仮）」の手順を含む/);
+});
+
+test('仮・未定・分岐の中の「止める」と、通す手順もある組は、止まるとみなさない', () => {
+  const block = (facts: string) =>
+    only(
+      edited(
+        removed('stopScreen'),
+        withStep(step('stop', 'screen -> store', 'security', { intent: 'block', facts })),
+      ),
+    );
+  for (const facts of [
+    'fact permission state=tentative value="拒否"',
+    'fact permission state=undecided',
+  ]) {
+    assert.equal(block(facts).status, 'unknown');
+    assert.match(
+      block(facts).note!,
+      /予約の画面 → 予約データ を止める手順は、仮か未定の情報があるため止まるとみなさない/,
+    );
+  }
+  assert.equal(block('fact permission state=confirmed value="拒否"').status, 'pass');
+  const branch = only(
+    edited(
+      removed('stopScreen'),
+      withStep(
+        step('check', 'screen -> screen', 'security', {
+          extra: ' decision="受け付けるか" outcomes=["はい", "いいえ"]',
+        }) +
+          step('stopNo', 'screen -> store', 'security', {
+            intent: 'block',
+            extra: ' branch=check outcome="いいえ"',
+          }) +
+          step('goYes', 'screen -> booking', 'security', { extra: ' branch=check outcome="はい"' }),
+      ),
+    ),
+  );
+  assert.equal(branch.status, 'unknown');
+  assert.match(branch.note!, /分岐の結果で変わるため/);
+  const process = only(edited(withStep(step('peek', 'screen -> store', 'process'))));
+  assert.equal(process.status, 'unknown');
+  assert.match(process.note!, /予約の画面 → 予約データ の線は、処理の流れか認証の観点にしかない/);
+});
+
+test('認証や処理の流れだけの止める手順は、止まる所に数えない', () => {
+  const result = only(
+    edited(
+      removed('stopScreen'),
+      withStep(step('stop', 'screen -> store', 'process', { intent: 'block' })),
+    ),
+  );
+  assert.equal(result.status, 'unknown');
+});
+
+test('機密データから処理の部品や利用者へ渡る線も、届く経路に数える', () => {
+  const read = only(edited(withStep(step('read', 'store -> screen', 'network'))));
+  assert.equal(read.status, 'fail');
+  assert.equal(read.note, '1 台で届く。経路：利用者 → 予約の入口 → ［予約の画面］ ← 予約データ');
+  const out = only(
+    edited(
+      withStep(
+        step('read', 'store -> entrance', 'network') +
+          step('reply', 'entrance -> visitor', 'network'),
+      ),
+    ),
+  );
+  assert.equal(out.status, 'fail');
+  assert.equal(out.note, '乗っ取らなくても届く。経路：利用者 ← 予約の入口 ← 予約データ');
+});
+
+test('種類・入口・機密のどれかが分からなければ、問題なしにしない', () => {
+  const kind = only(edited([' icon=aws.ecs', '']));
+  assert.equal(kind.status, 'unknown');
+  assert.match(kind.note!, /予約の画面 は種類が書かれていないため/);
+  // 種類の分からない部品を根拠に「問題あり」とは言わない。
+  const short = only(
+    edited(
+      [/^ *fact runtime .*\n/m, ''],
+      withStep(step('short', 'entrance -> booking', 'network')),
+    ),
+  );
+  assert.equal(short.status, 'unknown');
+  assert.match(short.note!, /^1 台で届くとみなす/);
+  // 処理を動かさないアイコンと runtime が食い違う部品も、種類が分からないとする。
+  const mixed = only(
+    edited([
+      'icon=aws.ecs {',
+      'icon=aws.alb {\n      fact runtime state=confirmed value="架空の実行環境"',
+    ]),
+  );
+  assert.equal(mixed.status, 'unknown');
+  const relay = only(edited(['icon=aws.ecs', 'icon=aws.sqs']));
+  assert.equal(relay.status, 'unknown');
+  assert.match(relay.note!, /予約の画面 を通り抜けられるかは図から分からない/);
+
+  const entry = only(edited(['value=external', 'value=public']));
+  assert.equal(entry.status, 'unknown');
+  assert.match(entry.note!, /入口が未定/);
+  const data = only(edited(['value=confidential', 'value=internal']));
+  assert.equal(data.status, 'unknown');
+  assert.match(data.note!, /機密の部品が未定/);
+
+  const trust = attackOf(edited([/(icon=aws\.ecs \{\n.*\n) *fact trustLevel .*\n/, '$1']));
+  assert.deepEqual(
+    trust.map((r) => r.status),
+    ['pass', 'unknown'],
+  );
+  assert.equal(trust[1].note, '予約の画面：入口か機密データかが図にない');
+});
+
+test('どこからも受けない内部の送り手は、入口かもしれないと示す', () => {
+  const result = only(
+    edited(
+      [
+        '    flow reserve',
+        '    component batch "夜の集計" role="集計" {\n      fact trustLevel state=confirmed value=internal\n      fact runtime state=confirmed value="Node.js 24"\n    }\n    flow reserve',
+      ],
+      ['booking, store]', 'booking, store, batch]'],
+      withStep(step('count', 'batch -> store', 'network')),
+    ),
+  );
+  assert.equal(result.status, 'unknown');
+  assert.match(result.note!, /夜の集計 は、どこからも受けない送り手で、外からの入口かもしれない/);
+});
+
+test('仮の信頼の段階を使ったことを、どの結果でも示す', () => {
+  const result = only(
+    edited(['state=confirmed value=confidential', 'state=tentative value=confidential']),
+  );
+  assert.equal(result.status, 'pass');
+  assert.match(result.note!, /信頼の段階が仮の部品：予約データ/);
+});
+
+test('判定は章ごとで、ほかの章の線をつなぐと届く図は問題なしにしない', () => {
+  const other = (pair: string) =>
+    edited([
+      /\n {4}\}\n {2}\}\n\}\n$/,
+      `\n      chapter other "別の章" components=[visitor, entrance, screen, booking, store] {\n        ${step('otherLine', pair, 'network')}}\n    }\n  }\n}\n`,
+    ]);
+  const joined = attackOf(other('screen -> store'), 'submit');
+  assert.deepEqual(
+    joined.map((r) => [r.status, r.note]),
+    [['unknown', '2 台以上とは判断できない。ほかの章の線をつなぐと、2 台以上とは言えない']],
+  );
+  assert.equal(attackOf(other('booking -> store'), 'submit')[0].status, 'pass');
+  assert.equal(attackOf(other('booking -> store')).length, 2);
+});
+
+test('2 台以上かどうかは、小さな図をたくさん作った総当たりと一致する', () => {
+  let seed = 20261225;
+  const random = (n: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor((seed / 2147483648) * n);
+  };
+  const seen = { pass: 0, fail: 0, unknown: 0 };
+  for (let k = 0; k < 6000; k++) {
+    const size = 3 + random(4);
+    const kinds: AttackKind[] = ['compute', 'compute', 'compute', 'pass', 'relay', 'unknown'];
+    const parts = Array.from({ length: size }, (_, i) => ({
+      id: `p${i}`,
+      label: `部品${i}`,
+      kind: i === size - 1 ? ('relay' as const) : kinds[random(kinds.length)],
+      entry: i === 0,
+      target: i === size - 1,
+    }));
+    const graph: AttackGraph = { parts, lines: [], blocks: new Map(), maybeEntries: [] };
+    for (const a of parts)
+      for (const b of parts) {
+        if (a === b) continue;
+        const pick = random(10);
+        if (pick < 2)
+          graph.lines.push({
+            source: a.id,
+            target: b.id,
+            sure: random(5) > 0,
+            tentative: false,
+          });
+        else if (pick < 8) graph.blocks.set(`${a.id}\n${b.id}`, true);
+      }
+    const target = parts.at(-1)!;
+    // 乗っ取る部品を 1 つ以下に決め、届く範囲が増えなくなるまで広げる独立の判定。
+    const reached = (passing: Set<string>, sureOnly: boolean, taken?: string): boolean => {
+      const lines = graph.lines.filter((l) => l.sure || !sureOnly);
+      const flows = (from: Set<string>, through: (id: string) => boolean): Set<string> => {
+        for (let grown = true; grown;) {
+          grown = false;
+          for (const l of lines)
+            if (from.has(l.source) && through(l.source) && !from.has(l.target)) {
+              from.add(l.target);
+              grown = true;
+            }
+        }
+        return from;
+      };
+      const outside = flows(new Set(['p0']), (id) => id === 'p0' || passing.has(id));
+      const held = new Set(['p0']);
+      if (taken && outside.has(taken)) {
+        held.add(taken);
+        const start = new Set(outside).add(taken);
+        if (!sureOnly)
+          for (const p of parts)
+            if (p.id !== taken && !graph.blocks.has(`${taken}\n${p.id}`)) start.add(p.id);
+        for (const id of flows(start, (id) => held.has(id) || passing.has(id))) outside.add(id);
+      }
+      const given = flows(new Set([target.id]), (id) => id === target.id || passing.has(id));
+      return outside.has(target.id) || [...held].some((id) => given.has(id));
+    };
+    const reachable = (unknownPasses: string[], sureOnly: boolean): boolean => {
+      const passing = new Set(
+        parts
+          .filter(
+            (p) =>
+              !p.entry &&
+              !p.target &&
+              (p.kind === 'pass' ||
+                (p.kind === 'relay' && !sureOnly) ||
+                unknownPasses.includes(p.id)),
+          )
+          .map((p) => p.id),
+      );
+      return [
+        undefined,
+        ...parts
+          .filter(
+            (p) =>
+              !p.entry &&
+              (p.kind === 'compute' ||
+                (p.kind === 'unknown' && !sureOnly && !unknownPasses.includes(p.id))),
+          )
+          .map((p) => p.id),
+      ].some((taken) => reached(passing, sureOnly, taken));
+    };
+    const unknown = parts.filter((p) => p.kind === 'unknown' && !p.entry).map((p) => p.id);
+    const choices = Array.from({ length: 1 << unknown.length }, (_, mask) =>
+      unknown.filter((_, i) => mask & (1 << i)),
+    );
+    const blocked =
+      graph.blocks.has(`p0\n${target.id}`) ||
+      graph.lines.some((l) => l.source === 'p0' && l.target === target.id);
+    const expected = reachable([], true)
+      ? 'fail'
+      : choices.some((c) => reachable(c, false)) ||
+          !blocked ||
+          !graph.lines.some((l) => l.source === 'p0')
+        ? 'unknown'
+        : 'pass';
+    const [reach] = attackReaches(graph);
+    assert.equal(reach.status, expected, JSON.stringify({ ...graph, blocks: [...graph.blocks] }));
+    assert.ok(!reach.reasons.includes('2 台以上になる根拠が図にない'));
+    seen[expected]++;
+  }
+  assert.ok(Math.min(...Object.values(seen)) > 100, JSON.stringify(seen));
+});
+
+test('部品と機密データが多い図でも、固まらずに判定する', () => {
+  const count = 2000;
+  const graph: AttackGraph = {
+    parts: Array.from({ length: count }, (_, i) => ({
+      id: `p${i}`,
+      label: `部品${i}`,
+      kind: 'compute' as const,
+      entry: i === 0,
+      target: i % 4 === 3,
+    })),
+    lines: Array.from({ length: count - 1 }, (_, i) => ({
+      source: `p${i}`,
+      target: `p${i + 1}`,
+      sure: true,
+      tentative: false,
+    })),
+    blocks: new Map(),
+    maybeEntries: [],
+  };
+  const started = performance.now();
+  assert.equal(attackReaches(graph).length, 500);
+  assert.ok(performance.now() - started < 5000);
+});
+
+const boardAttack = (board: AWSBoard): CheckResult[] => {
+  const before = inspectAWSBoard(board);
+  return addBoardAttack(before, board).results.slice(before.results.length);
+};
+test('AWS 構成図の普通の構成は 1 台で届き、違反の項目には入れない', () => {
+  const source = readFileSync('tests/fixtures/aws-board-2az.infra', 'utf8');
+  const diagram = parseDSL(source).diagram!;
+  const board: AWSBoard = { mode: 'wa', exceptions: [], diagram };
+  assert.equal(inspectionExitCode(inspectAWSBoard(board)), 0);
+  const [result] = boardAttack(board);
+  assert.equal(result.status, 'fail');
+  assert.equal(result.group, 'other');
+  assert.equal(result.note, '1 台で届く。経路：利用者 → 予約の入口 → ［予約アプリ］ → 予約データ');
+  // SG の印の違いでは、結果を変えない。
+  const grouped = editAWSBoard(board, (d) => {
+    for (const [i, id] of ['ecs1', 'rds1'].entries())
+      d.diagram.resources.push({
+        id: `sg${i}`,
+        type: 'sg',
+        label: `架空 ${i}`,
+        parentId: 'vpc',
+        attributes: { members: [id] },
+      });
+  });
+  assert.deepEqual(boardAttack(grouped), [result]);
+});
+
+test('AWS 構成図は、利用者・RDS・線が足りないときも問題なしにしない', () => {
+  assert.deepEqual(
+    boardAttack(emptyAWSBoard()).map((r) => [r.status, r.note]),
+    [['unknown', '機密データの部品（RDS）が図にない']],
+  );
+  let board = addBoardNode(emptyAWSBoard(), 'rds', 'data', 'both');
+  assert.match(boardAttack(board)[0].note!, /入口が未定/);
+  board = addBoardNode(board, 'user', 'external', 'both');
+  assert.match(boardAttack(board)[0].note!, /入口から先へつながる線がない/);
+  board = addBoardNode(board, 'ecs', 'application', 'both');
+  board = addBoardNode(board, 'ec2', 'application', 'both');
+  board = connectBoardNodes(connectBoardNodes(board, 'user1', 'ecs1'), 'ecs1', 'ec21');
+  board = connectBoardNodes(board, 'ec21', 'rds1');
+  const [two] = boardAttack(board);
+  assert.equal(two.status, 'unknown');
+  assert.match(two.note!, /^1 台で届くとみなす.*ECS → RDS/);
+  board = addBoardNode(board, 's3', 'service', 'both');
+  const [, storage] = boardAttack(board);
+  assert.equal(storage.status, 'unknown');
+  assert.equal(storage.note, 'S3：機密かどうかが図にない');
+});
+
+test('要件から作る構成図は、利用者からの経路がある RDS を 1 台で届くと出す', () => {
+  const results = boardAttack(generateAWSRequirements(initialAnswers()));
+  assert.equal(results[0].status, 'fail');
+  assert.ok(results.every((r) => r.status !== 'pass'));
+});
+
+test('inspect --attack は選んだときだけ点検を足し、終了コードは今の決まりに合わせる', () => {
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args], { encoding: 'utf8' });
+  const board = 'tests/fixtures/aws-board-2az.infra';
+  const plain = run('inspect', board);
+  assert.equal(plain.status, 0);
+  assert.doesNotMatch(plain.stdout, /乗っ取り/);
+  const off = run('inspect', board, '--attack', 'false');
+  assert.deepEqual([off.status, off.stdout], [0, plain.stdout]);
+  const on = run('inspect', board, '--attack', 'true');
+  assert.equal(on.status, 2);
+  assert.match(on.stdout.split('\n')[0], /・乗っ取りの届き方／.*SG の許可の中身、図にない入口/);
+  const directory = mkdtempSync(join(tmpdir(), 'omnodi-attack-'));
+  try {
+    // 止まる部品の点検を外し、乗っ取りの届き方だけで終了コードが決まる図にする。
+    const alone = (source: string) =>
+      source
+        .replace(/perspective=network/g, 'perspective=security')
+        .replace(
+          'step netEntrance',
+          `${step('self', 'visitor -> visitor', 'network')}step netEntrance`,
+        );
+    const file = join(directory, 'design.infra');
+    writeFileSync(file, alone(sample));
+    assert.equal(run('inspect', file).status, 0);
+    const pass = run('inspect', file, '--attack', 'true', '--chapter', 'submit');
+    assert.equal(pass.status, 0, pass.stdout + pass.stderr);
+    writeFileSync(file, alone(edited(removed('stopScreen'))));
+    assert.equal(run('inspect', file, '--attack', 'true').status, 3);
+    const free = join(directory, 'free.json');
+    writeFileSync(free, writeAWSBoard({ ...emptyAWSBoard(), mode: 'free' }));
+    assert.equal(run('inspect', free, '--attack', 'true').status, 3);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+  for (const args of [
+    ['inspect', board, '--attack', 'yes'],
+    ['inspect', board, '--attack'],
+    ['validate', board, '--attack', 'true'],
+    ['svg', board, '--attack', 'true', '--out', 'unused.svg'],
+  ])
+    assert.equal(run(...args).status, 1, args.join(' '));
+});
