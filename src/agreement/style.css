@@ -671,6 +671,12 @@ nav button {
   max-width: 100%;
   white-space: nowrap;
 }
+@media (max-width: 700px) {
+  /* 折り返して下の行に来たとき、枠を「現在の手順」の下線に重ねない。 */
+  .preview-key {
+    margin-top: 5px;
+  }
+}
 .edge.active > path:first-of-type,
 .sequence .active .sequence-line {
   stroke-width: 3;
