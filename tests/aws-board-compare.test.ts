@@ -26,6 +26,7 @@ import {
   comparisonExitCode,
   comparisonLines,
 } from '../src/core/aws-board-compare.js';
+import { inspectAWSBoard, inspectionExitCode } from '../src/core/inspection.js';
 import { generateAWSRequirements, initialAnswers } from '../src/core/aws-requirements.js';
 
 function chain(az: BoardAZ, azCount: 2 | 3 = 2): AWSBoard {
@@ -108,8 +109,19 @@ test('比較: 例外は件数から分け、取り消せば増えた違反に数
   const before = moveBoardNode(chain('both'), 'ecs1', 'application', 'a');
   const excepted = exceptBoardIssue(before, boardIssues(before)[0], '架空の検証用の理由');
   assert.equal(item(before, excepted, 'placement').after, '0 件（ほかに例外 1 件）');
-  assert.equal(item(before, excepted, 'placement').status, 'better');
-  assert.equal(item(excepted, before, 'placement').status, 'worse');
+  const added = item(before, excepted, 'placement');
+  assert.equal(added.status, 'excepted', '図を直していないので、良くなったとは言わない');
+  assert.match(added.notes.join(), /^例外にした違反（図には残っている）：ECS/);
+  assert.equal(code(before, excepted), 0);
+  const revoked = item(excepted, before, 'placement');
+  assert.equal(revoked.status, 'worse');
+  assert.match(revoked.notes.join(), /^例外を取り消した違反：/);
+  assert.equal(item(excepted, excepted, 'placement').status, 'same');
+  assert.equal(item(excepted, chain('both'), 'placement').status, 'same');
+  const both = moveBoardNode(before, 'rds1', 'data', 'a');
+  const mixed = item(both, excepted, 'placement');
+  assert.equal(mixed.status, 'better');
+  assert.equal(mixed.notes.length, 2, '直した違反と例外にした違反を分けて示す');
 });
 test('比較: 点検しない図と経路のない図は、問題なしにも 0 件にも数えない', () => {
   const wa = chain('both');
@@ -181,8 +193,8 @@ test('残る AZ: VPC の外を通る流れだけが続くとき、部品のな�
   assert.deepEqual(boardRemainingAZs(b, 'region', 'a'), []);
   const framed = configureBoard(b, 3, 1);
   assert.deepEqual(boardRemainingAZs(framed, 'region', 'a'), []);
-  assert.equal(code(b, framed), 0);
-  assert.equal(code(framed, b), 0, '部品のない枠を減らしても悪くならない');
+  assert.equal(item(b, framed, 'az:0:a:remaining').status, 'same');
+  assert.equal(code(framed, b), 3, '部品のない枠を減らしても悪くならない');
 });
 test('比較: 片方の図だけ流れが AZ を通らなければ、残る AZ は判断できない', () => {
   let outside = addBoardNode(emptyAWSBoard(), 'user', 'external', 'both');
@@ -219,6 +231,70 @@ test('比較: 勧めた水準は、保存ファイルの項目の順が違って
     Object.entries(board.requirements!.recommendation).reverse(),
   ) as unknown as NonNullable<AWSBoard['requirements']>['recommendation'];
   assert.equal(item(board, reordered, 'level').status, 'same');
+});
+test('比較: 経路上の VPC の外のサービスと国内保存は、点検と同じく判断できない', () => {
+  const plain = chain('both');
+  const s3 = connectBoardNodes(addBoardNode(plain, 's3', 'service', 'both'), 'ecs1', 's31');
+  for (const [before, after] of [
+    [plain, s3],
+    [s3, plain],
+    [s3, s3],
+  ]) {
+    assert.equal(item(before, after, 'outside-services').status, 'unknown');
+    assert.equal(code(before, after), 3);
+  }
+  assert.equal(inspectionExitCode(inspectAWSBoard(s3)), 3);
+  assert.equal(item(plain, s3, 'outside-services').before, '経路上にない');
+  assert.ok(!compareAWSBoards(plain, plain).items.some((i) => i.id === 'outside-services'));
+  const [none, unsure] = [1, 2].map((domestic) =>
+    generateAWSRequirements({ ...initialAnswers(), domestic }),
+  );
+  assert.ok(!compareAWSBoards(none, none).items.some((i) => i.id === 'domestic'));
+  const found = item(none, unsure, 'domestic');
+  assert.deepEqual([found.status, found.before], ['unknown', '決まりはない']);
+  assert.deepEqual(found.notes, ['修正後：決まりがあるかが未定']);
+});
+test('比較: 部品の ID だけを変えると別の部品として扱い、増えた・なくなったの両方に出す', () => {
+  const before = moveBoardNode(chain('both'), 'ecs1', 'application', 'a');
+  const after = readAWSBoard(writeAWSBoard(before).replaceAll('ecs1', 'app1'));
+  const found = item(before, after, 'placement');
+  assert.deepEqual([found.before, found.after, found.status], ['1 件', '1 件', 'worse']);
+  assert.match(found.notes.join('\n'), /^増えた違反：.*\nなくなった違反：/);
+  assert.equal(item(before, after, 'single-point').status, 'worse');
+  assert.deepEqual(
+    compareAWSBoards(before, after)
+      .changes.filter((c) => c.type === 'part')
+      .map((c) => [c.change, c.before ?? c.after]),
+    [
+      ['remove', 'ecs1'],
+      ['add', 'app1'],
+    ],
+  );
+  assert.equal(code(before, after), 2);
+});
+test('比較: 2 リージョンでは、残る AZ をリージョンごとに数え、書いた順で主と復旧先を決める', () => {
+  const recovery = (az: BoardAZ) => {
+    let b = configureBoard(chain('both'), 2, 2);
+    const region = boardRegions(b)[1].id;
+    b = addBoardNode(b, 'alb', 'public', az, region);
+    b = addBoardNode(b, 'ecs', 'application', az, region);
+    return connectBoardNodes(connectBoardNodes(b, 'user1', 'alb2'), 'alb2', 'ecs2');
+  };
+  const [before, after] = [recovery('a'), recovery('both')];
+  const second = item(before, after, 'az:1:a:remaining');
+  assert.equal(second.label, 'AZ a（リージョン 2） が止まった後に残る AZ');
+  assert.deepEqual([second.status, second.before, second.after], ['better', 'なし', '1 つ（c）']);
+  const first = item(before, after, 'az:0:a:remaining');
+  assert.deepEqual([first.status, first.before], ['same', '1 つ（c）']);
+  const swapped = editAWSBoard(before, (d) => {
+    const regions = d.diagram.resources.filter((r) => r.type === 'region');
+    d.diagram.resources = [
+      ...regions.reverse(),
+      ...d.diagram.resources.filter((r) => r.type !== 'region'),
+    ];
+  });
+  assert.equal(item(before, swapped, 'az:0:a:remaining').after, 'なし');
+  assert.equal(code(before, swapped), 2);
 });
 test('比較: 入力の図を書き換えない', () => {
   const [before, after] = [chain('a'), chain('all', 3)];

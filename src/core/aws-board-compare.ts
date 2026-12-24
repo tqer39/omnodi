@@ -18,15 +18,22 @@ import {
   type FlowOutcome,
   type StopImpact,
 } from './flow-stops.js';
-import { boardUnread } from './inspection.js';
+import {
+  boardUnread,
+  domesticCheck,
+  outsideServicesCheck,
+  type CheckResult,
+} from './inspection.js';
 import type { Resource } from './model.js';
 
 /** only は片方の図にしかない項目。良し悪しを比べられないので、終了コードに数えない。 */
-export type CompareStatus = 'worse' | 'unknown' | 'better' | 'same' | 'only';
+export type CompareStatus = 'worse' | 'unknown' | 'better' | 'excepted' | 'same' | 'only';
 export const compareStatusLabels: Record<CompareStatus, string> = {
   worse: '悪くなった',
   unknown: '判断できない',
   better: '良くなった',
+  // 図は直っていないので、良くなったとは分ける。
+  excepted: '例外にした',
   same: '変わらない',
   only: '片方の図だけ',
 };
@@ -248,12 +255,13 @@ function issueItem(
           board.exceptions.some(
             (e) => e.node === i.node && e.rule === i.rule && e.placement === i.placement,
           ),
-        ).length
-      : 0;
+        )
+      : [];
     return {
       issues: new Map(active.map((i) => [key(i), i.message])),
+      excepted: new Map(excepted.map((i) => [key(i), i.message])),
       text: inScope(board)
-        ? `${active.length} 件${excepted ? `（ほかに例外 ${excepted} 件）` : ''}`
+        ? `${active.length} 件${excepted.length ? `（ほかに例外 ${excepted.length} 件）` : ''}`
         : level
           ? '要件がない'
           : '点検しない（フリー）',
@@ -274,12 +282,23 @@ function issueItem(
   )
     return { ...item, status: 'unknown', notes: ['要件から勧めた水準が 2 つの図で違う'] };
   const added = [...b.issues].filter(([key]) => !a.issues.has(key));
-  const solved = [...a.issues].filter(([key]) => !b.issues.has(key));
+  const solved = [...a.issues].filter(([key]) => !b.issues.has(key) && !b.excepted.has(key));
+  const excepted = [...b.excepted].filter(([key]) => !a.excepted.has(key));
   return {
     ...item,
-    status: added.length ? 'worse' : solved.length ? 'better' : 'same',
+    status: added.length
+      ? 'worse'
+      : solved.length
+        ? 'better'
+        : excepted.length
+          ? 'excepted'
+          : 'same',
     notes: [
-      ...added.map(([, message]) => `増えた違反：${message}`),
+      ...added.map(
+        ([key, message]) =>
+          `${a.excepted.has(key) ? '例外を取り消した違反' : '増えた違反'}：${message}`,
+      ),
+      ...excepted.map(([, message]) => `例外にした違反（図には残っている）：${message}`),
       ...solved.map(([, message]) => `なくなった違反：${message}`),
     ],
   };
@@ -414,6 +433,37 @@ const remainingText = (azs: string[] | undefined, absent?: string) =>
   absent ??
   (!azs ? '流れが AZ を通らない' : azs.length ? `${azs.length} つ（${azs.join('・')}）` : 'なし');
 
+/** 点検で判断できない項目は、2 つの図で同じでも「変わらない」とは言わない。 */
+function unknownItems(before: AWSBoard, after: AWSBoard): CompareItem[] {
+  const boards = [before, after];
+  const item = (
+    checks: (CheckResult | undefined)[],
+    absent: (board: AWSBoard) => string,
+  ): CompareItem[] => {
+    const found = checks[1] ?? checks[0];
+    if (!found) return [];
+    const [x, y] = checks.map((c, i) => (c ? '判断できない' : absent(boards[i])));
+    return [
+      {
+        id: found.id,
+        label: found.label,
+        status: 'unknown',
+        before: x,
+        after: y,
+        notes: checks.flatMap((c, i) => (c ? [`${i ? '修正後' : '修正前'}：${c.note}`] : [])),
+      },
+    ];
+  };
+  const points = boards.map(boardSinglePoints);
+  return [
+    ...item(
+      boards.map((b, i) => outsideServicesCheck(b, points[i])),
+      (b) => (points[boards.indexOf(b)].unknown ? '経路が未定' : '経路上にない'),
+    ),
+    ...item(boards.map(domesticCheck), (b) => (b.requirements ? '決まりはない' : '要件がない')),
+  ];
+}
+
 /** 2 つの図の違いを計算する。図は書き換えず、値も補わない。 */
 export function compareAWSBoards(before: AWSBoard, after: AWSBoard): BoardComparison {
   const mode = (board: AWSBoard) =>
@@ -427,6 +477,7 @@ export function compareAWSBoards(before: AWSBoard, after: AWSBoard): BoardCompar
         ? [issueItem(before, after, true, (b) => !!b.requirements)]
         : []),
       pointItem(before, after),
+      ...unknownItems(before, after),
       ...scenarioItems(before, after),
     ],
     changes: boardChanges(before, after),
@@ -442,7 +493,7 @@ export function comparisonLines(comparison: BoardComparison): string[] {
   const count = (status: CompareStatus) => items.filter((i) => i.status === status).length;
   return [
     comparison.scope,
-    (['worse', 'unknown', 'better', 'same', 'only'] as const)
+    (['worse', 'unknown', 'better', 'excepted', 'same', 'only'] as const)
       .map((status) => `${compareStatusLabels[status]} ${count(status)} 項目`)
       .join('・'),
     ...items.flatMap((i) => [
