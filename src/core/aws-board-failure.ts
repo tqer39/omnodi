@@ -151,13 +151,11 @@ export function boardRemainingAZs(
 ): string[] | undefined {
   const graph = boardFlowGraph(board);
   const placed = boardNodes(board).filter((n) => n.region === region && inVPC(n));
-  const used = flowFailure(graph, new Set()).remaining;
-  if (
-    !graph.lines.some(
-      (l) => used.has(l.id) && placed.some((n) => n.id === l.source || n.id === l.target),
-    )
-  )
-    return undefined;
+  const passes = ({ remaining }: FlowFailure) =>
+    graph.lines.some(
+      (l) => remaining.has(l.id) && placed.some((n) => n.id === l.source || n.id === l.target),
+    );
+  if (!passes(flowFailure(graph, new Set()))) return undefined;
   const others = boardAZs(board, region).filter((az) => az !== down);
   const withOnly = (alive: string[]) =>
     flowFailure(
@@ -170,7 +168,9 @@ export function boardRemainingAZs(
   if (after.outcome === 'stop') return [];
   return others.filter((az) => {
     const alone = withOnly([az]);
+    // VPC の外を通る流れだけが続く図で、部品のない AZ を数えない。
     return (
+      passes(alone) &&
       alone.outcome === after.outcome &&
       alone.paths === after.paths &&
       alone.lostPaths === after.lostPaths

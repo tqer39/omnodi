@@ -173,6 +173,53 @@ test('比較: 部品・線・属性の違いを示し、書いた順と線の番
   ])
     assert.ok(lines.includes(text), `${text}\n${lines}`);
 });
+test('残る AZ: VPC の外を通る流れだけが続くとき、部品のない AZ を数えない', () => {
+  let b = addBoardNode(emptyAWSBoard(), 'user', 'external', 'both');
+  b = addBoardNode(b, 'ecs', 'application', 'a');
+  b = addBoardNode(b, 's3', 'service', 'both');
+  b = connectBoardNodes(connectBoardNodes(b, 'user1', 'ecs1'), 'user1', 's31');
+  assert.deepEqual(boardRemainingAZs(b, 'region', 'a'), []);
+  const framed = configureBoard(b, 3, 1);
+  assert.deepEqual(boardRemainingAZs(framed, 'region', 'a'), []);
+  assert.equal(code(b, framed), 0);
+  assert.equal(code(framed, b), 0, '部品のない枠を減らしても悪くならない');
+});
+test('比較: 片方の図だけ流れが AZ を通らなければ、残る AZ は判断できない', () => {
+  let outside = addBoardNode(emptyAWSBoard(), 'user', 'external', 'both');
+  outside = connectBoardNodes(addBoardNode(outside, 's3', 'service', 'both'), 'user1', 's31');
+  const found = item(chain('both'), outside, 'az:0:a:remaining');
+  assert.deepEqual([found.status, found.after], ['unknown', '流れが AZ を通らない']);
+  assert.equal(found.notes.length, 1);
+  assert.equal(code(chain('both'), outside), 3);
+});
+test('比較: 同じ名前の SG の付け替えを ID で見分け、名前の変更は SG だけに示す', () => {
+  const before = editAWSBoard(chain('both'), (d) => {
+    d.diagram.resources.find((r) => r.id === 'sg2')!.label = '入口';
+    d.diagram.resources.find((r) => r.id === 'ecs1')!.attributes.securityGroups = ['sg1'];
+  });
+  const moved = editAWSBoard(before, (d) => {
+    d.diagram.resources.find((r) => r.id === 'ecs1')!.attributes.securityGroups = ['sg2'];
+  });
+  assert.deepEqual(
+    compareAWSBoards(before, moved).changes.map((c) => c.details),
+    [['SG 入口（sg1） → 入口（sg2）']],
+  );
+  const renamed = editAWSBoard(before, (d) => {
+    d.diagram.resources.find((r) => r.id === 'sg1')!.label = '公開口';
+  });
+  assert.deepEqual(
+    compareAWSBoards(before, renamed).changes.map((c) => [c.type, c.details]),
+    [['group', ['名前 入口 → 公開口']]],
+  );
+});
+test('比較: 勧めた水準は、保存ファイルの項目の順が違っても同じとみなす', () => {
+  const board = generateAWSRequirements({ ...initialAnswers(), domestic: 1 });
+  const reordered = structuredClone(board);
+  reordered.requirements!.recommendation = Object.fromEntries(
+    Object.entries(board.requirements!.recommendation).reverse(),
+  ) as unknown as NonNullable<AWSBoard['requirements']>['recommendation'];
+  assert.equal(item(board, reordered, 'level').status, 'same');
+});
 test('比較: 入力の図を書き換えない', () => {
   const [before, after] = [chain('a'), chain('all', 3)];
   const saved = [writeAWSBoard(before), writeAWSBoard(after)];
@@ -185,7 +232,7 @@ const cli = (...args: string[]) =>
     encoding: 'utf8',
   });
 test('CLI compare: 例の出力と終了コード 0・2・3・1', () => {
-  const [two, three] = ['examples/aws-board-2az.infra', 'examples/aws-board-3az.infra'];
+  const [two, three] = ['tests/fixtures/aws-board-2az.infra', 'tests/fixtures/aws-board-3az.infra'];
   const ok = cli(two, three);
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /^比べた範囲：AWS 構成図・Well-Architected／/);

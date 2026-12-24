@@ -65,12 +65,18 @@ const regionKey = (board: AWSBoard, id: string | undefined) =>
 const partKey = (node: BoardNode) => `${node.id}/${node.kind}`;
 const azText = (node: BoardNode) =>
   node.az === 'both' ? 'a/c' : node.az === 'all' ? 'a/b/c' : [...node.az].join('/');
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** 手で直した JSON でも、項目の書いた順の違いは違いに数えない。 */
+const stable = (value: unknown) =>
+  JSON.stringify(value, (_, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  );
 
-/** 同じ名前の部品があれば、ID を添えて区別する。 */
-const partName = (nodes: BoardNode[], id: string) => {
-  const label = nodes.find((n) => n.id === id)!.label;
-  return nodes.filter((n) => n.label === label).length > 1 ? `${label}（${id}）` : label;
+/** 同じ名前のものがあれば、ID を添えて区別する。 */
+const labelWithId = (items: { id: string; label: string }[], id: string) => {
+  const label = items.find((n) => n.id === id)!.label;
+  return items.filter((n) => n.label === label).length > 1 ? `${label}（${id}）` : label;
 };
 
 interface Entry {
@@ -94,7 +100,7 @@ function boardEntries(board: AWSBoard): Map<string, Entry> {
   const entries = new Map<string, Entry>();
   const nodes = boardNodes(board);
   const resources = board.diagram.resources;
-  const name = (id: string) => partName(nodes, id);
+  const name = (id: string) => labelWithId(nodes, id);
   const groups = boardGroups(board);
   for (const region of boardRegions(board)) {
     const key = regionKey(board, region.id);
@@ -154,13 +160,8 @@ function boardEntries(board: AWSBoard): Map<string, Entry> {
             ] as [string, string][])
           : []),
         ['状態', node.state ? boardStates[node.state] : ''],
-        [
-          'SG',
-          node.groups
-            .map((id) => groups.find((g) => g.id === id)!.label)
-            .sort()
-            .join('、'),
-        ],
+        // 同じ名前の SG を区別できるよう ID で比べ、名前は表示のときに付ける。
+        ['SG', [...node.groups].sort().join(' ')],
         ...attributeFields(attributes, [
           'subnets',
           'securityGroups',
@@ -180,19 +181,23 @@ function boardEntries(board: AWSBoard): Map<string, Entry> {
 }
 function boardChanges(before: AWSBoard, after: AWSBoard): BoardChange[] {
   const [old, next] = [boardEntries(before), boardEntries(after)];
-  const regionName = (board: AWSBoard, field: string, value: string) =>
-    field === 'リージョン' ? boardRegions(board)[Number(value.split('#')[1])].label : value;
+  const shown = (board: AWSBoard, field: string, value: string) => {
+    if (!value) return '（なし）';
+    if (field === 'リージョン') return boardRegions(board)[Number(value.split('#')[1])].label;
+    if (field === 'SG')
+      return value
+        .split(' ')
+        .map((id) => labelWithId(boardGroups(board), id))
+        .join('、');
+    return value;
+  };
   const changes: BoardChange[] = [];
   for (const key of new Set([...old.keys(), ...next.keys()])) {
     const [a, b] = [old.get(key), next.get(key)];
     if (a && b) {
       const details = [...new Set([...a.fields.keys(), ...b.fields.keys()])].flatMap((field) => {
         const [x, y] = [a.fields.get(field) ?? '', b.fields.get(field) ?? ''];
-        return x === y
-          ? []
-          : [
-              `${field} ${regionName(before, field, x) || '（なし）'} → ${regionName(after, field, y) || '（なし）'}`,
-            ];
+        return x === y ? [] : [`${field} ${shown(before, field, x)} → ${shown(after, field, y)}`];
       });
       if (details.length)
         changes.push({
@@ -263,7 +268,10 @@ function issueItem(
   };
   if (!inScope(before) || !inScope(after))
     return { ...item, status: 'unknown', notes: ['両方の図を同じ点検で比べられない'] };
-  if (level && !same(before.requirements!.recommendation, after.requirements!.recommendation))
+  if (
+    level &&
+    stable(before.requirements!.recommendation) !== stable(after.requirements!.recommendation)
+  )
     return { ...item, status: 'unknown', notes: ['要件から勧めた水準が 2 つの図で違う'] };
   const added = [...b.issues].filter(([key]) => !a.issues.has(key));
   const solved = [...a.issues].filter(([key]) => !b.issues.has(key));
@@ -289,7 +297,7 @@ function pointItem(before: AWSBoard, after: AWSBoard): CompareItem {
       marks: new Map(
         boardNodes(board).map((n, _, nodes) => [
           partKey(n),
-          { label: partName(nodes, n.id), impact: points.marks.get(n.id) },
+          { label: labelWithId(nodes, n.id), impact: points.marks.get(n.id) },
         ]),
       ),
       text: points.unknown
@@ -375,14 +383,19 @@ function scenarioItems(before: AWSBoard, after: AWSBoard): CompareItem[] {
         before: remainingText(r, present[0] ? undefined : absentBefore),
         after: remainingText(s, present[1] ? undefined : absentAfter),
         status:
-          !r || !s
+          !present[0] || !present[1]
             ? 'only'
-            : s.length < r.length
-              ? 'worse'
-              : s.length > r.length
-                ? 'better'
-                : 'same',
-        notes: [],
+            : !r || !s
+              ? 'unknown'
+              : s.length < r.length
+                ? 'worse'
+                : s.length > r.length
+                  ? 'better'
+                  : 'same',
+        notes:
+          present[0] && present[1] && (!r || !s)
+            ? ['片方の図の流れが AZ に置いた部品を通らないため、数を比べられない']
+            : [],
       });
     };
     for (const az of ['a', 'b', 'c'])
