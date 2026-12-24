@@ -53,6 +53,10 @@ depends = ["build"]
 description = "合意用の図と架空サンプルをオフラインの単一 HTML にまとめる"
 run = "node --import tsx scripts/build-agreement.mjs"
 
+[tasks."outputs:diff"]
+description = "2 つの版で見本の出力をまとめて書き出し、違いを一覧にする（引数: --base 版 --head 版 --out 空のフォルダー）"
+run = "node --import tsx scripts/outputs-diff.ts"
+
 [tasks."skill:eval"]
 description = "スキルの評価課題を用意し、回答を機械で検査する（引数: list、prepare 課題 書き出し先、check 課題 回答のフォルダー）"
 run = "node --import tsx scripts/skill-evals.ts"
