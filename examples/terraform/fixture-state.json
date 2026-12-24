@@ -49,6 +49,7 @@
           "type": "aws_lb",
           "name": "web",
           "values": {
+            "load_balancer_type": "application",
             "subnets": [
               "subnet-public-a",
               "subnet-public-c"

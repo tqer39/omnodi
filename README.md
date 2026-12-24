@@ -193,6 +193,7 @@ HTML は JavaScript・CSS・アイコンを同梱した単一ファイルで、�
 
 実リポジトリでは root を明示し、既存の認証手順で生成した `terraform show -json` を使います。
 CLI は Terraform を実行せず、ローカルのファイルを読み取ります。
+読み切れたと言えない入力は標準エラーに診断を出し、存在しない `--root` と失敗した plan は終了コード 1 で終わります。
 詳しい操作と対応範囲は [Terraform 取り込み](docs/terraform.md) に記載しています。
 
 ## 公式 Agent Skill: omnodi

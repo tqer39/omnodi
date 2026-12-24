@@ -14,7 +14,7 @@ node dist/cli.js html /path/to/model.json --out /path/to/actual.html
 ```
 
 `--json` は利用者が事前に生成した `terraform show -json` の JSON。省略時は対応する HCL の静的解析を使う。入力を匿名化するか、出力モデル・DSL の source、属性、診断を含めて匿名化し直してから HTML を作る。
-未解決項目と診断を確認し、取り込めない構成を黙って補完しない。詳細は利用中の checkout の `docs/terraform.md`（[公開版](https://github.com/tqer39/omnodi/blob/main/docs/terraform.md)）を参照する。
+未解決項目と診断（標準エラーと、`--dsl` の先頭のコメント）を確認し、読み切れていない構成を「ない」と断定しない。取り込めない構成を黙って補完しない。詳細は利用中の checkout の `docs/terraform.md`（[公開版](https://github.com/tqer39/omnodi/blob/main/docs/terraform.md)）を参照する。
 
 一般のソースコードや設計書はエージェントが読み、対応する DSL に整理する。任意の入力を完全に変換する CLI はない。
 従来 DSL の構文と生成例は `docs/dsl.md` の「基本構文」「型付き接続」「診断と修正例」を必要なときだけ読む（[公開版](https://github.com/tqer39/omnodi/blob/main/docs/dsl.md)）。

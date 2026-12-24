@@ -12,7 +12,7 @@ const diagram = await importTerraformRepository({
   root: 'environments/production',
   json: 'local-plan.json',
 });
-const fromJSON = importTerraformJSON(document, { repository: '/path/to/repository' });
+const fromJSON = importTerraformJSON(document, { repository: 'https://git.example.com/sample/infra' });
 ```
 
 CLI の実行例です。出力した DSL は通常のビューアへ入力できます。
@@ -20,6 +20,34 @@ CLI の実行例です。出力した DSL は通常のビューアへ入力で�
 ```bash
 npm run cli -- import examples/terraform --json fixture-plan.json --out /tmp/model.json --dsl /tmp/imported.infra
 ```
+
+## 読み切れたかどうかの診断
+
+読み切れたと言えないときは、`Diagram` の `diagnostics` に警告を残します。
+CLI では標準エラーと `--out` の JSON に出し、`--dsl` のファイルでは先頭のコメントに書きます。
+コメントは、画面で図を編集して DSL を書き直すと消えます。
+
+| code                 | 場面                                                                                                        |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `TF_PLAN_INCOMPLETE` | plan の `complete` が `false`、または `complete` がない古い plan                                            |
+| `TF_EMPTY`           | 取り込んだ要素が 0 件                                                                                       |
+| `TF_SOURCE`          | `.tf.json`、シンボリックリンクの `.tf`、外部 module、読み切れない文字列など、`.tf` の読み取りで飛ばした箇所 |
+| `TF_STATIC`          | JSON を指定せず、`.tf` だけを読んだ                                                                         |
+
+`TF_SOURCE` は、JSON を指定した場合はソース位置だけ、指定しない場合は宣言の中身も欠けることを表します。
+読み切れない文字列は、引用符の閉じ忘れか、`"${...}"` の中の heredoc など対応していない書き方です。どちらかは区別せず、
+ファイルごとに最初の 1 件を知らせます。ほかの構文の誤りは検出しません。
+診断がない場合も、実際のクラウドの構成と一致することは示しません。
+
+`import` の終了コードは次のとおりです。
+
+| 終了コード | 場面                                                                                      |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| 0          | 取り込めた。上の診断があっても 0                                                          |
+| 1          | 入力の誤り。存在しない `--root`、失敗した plan（`errored` が `true`）、読めない JSON など |
+
+`errored` と `complete` は [Terraform 公式 JSON 仕様](https://developer.hashicorp.com/terraform/internals/json-format)の
+plan の項目です。ライブラリでは、存在しない root と失敗した plan は `TerraformInputError` になります。
 
 ## 入力の種類と根拠
 
@@ -42,6 +70,11 @@ Git の HEAD/ref をファイルから読める場合だけ commit を記録し�
 
 VPC、Subnet、EC2、ALB、ECS、RDS、SG、IGW、NAT、ルート、S3、Lambda、IAM Role、
 OIDC 等を代表種別へ変換します。その他も Terraform の種別で残します。
+
+`aws_lb` と `aws_alb` は `load_balancer_type` で分けます。`application` は `aws.alb`、`network` は `aws.nlb`、
+`gateway` は `aws.gwlb` です。`.tf` で省略した場合は、provider の既定の `application` とみなします。
+変数・機密・未確定の値と、JSON に値がない場合は ALB と決めつけず、`aws_lb`（または `aws_alb`）の種別のまま
+未解決として残します。NLB と GWLB の専用アイコンはありません。
 
 Subnet がルートテーブルへ明示的に関連し、IGW 宛ての IPv4/IPv6 デフォルトルートを
 確認できた場合だけ public とします。名称による判定はありません。証拠が足りない
@@ -72,8 +105,10 @@ Organizations account の非機密・確定した12桁の `id` は例外とし�
 機密・未確定のアカウントIDとAZ IDは表示せず、provider aliasからアカウントIDを推測しません。
 unknown は対応する安全属性の未確定情報として記録します。
 
-アドレス、ファイルパス、リポジトリパスは出典として残ります。共有前にはそれらの
-公開範囲も確認してください。Terraform は for_each の機密 key を許容しませんが、
+アドレスとリポジトリからの相対パスは出典として残ります。共有前にはそれらの公開範囲も確認してください。
+手元の絶対パスは利用者名などを含み得るため残しません。CLI の取り込み結果に `repository` は入らず、
+絶対パスの `--root` は相対パスに直します（リポジトリの外なら省きます）。`importTerraformJSON` では、
+`repository` の URL などの名前と `root` の相対パスだけを残し、絶対パスは省きます。Terraform は for_each の機密 key を許容しませんが、
 入力 JSON 自体が不正な場合のアドレス匿名化は行いません。
 
 JSON を指定しない場合は限定した HCL scanner で宣言・文字列/数値の literal と直接参照を

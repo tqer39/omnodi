@@ -13,6 +13,8 @@ export interface Sources {
   definitions: Map<string, Definition>;
   modules: Map<string, { file: string; line: number }>;
   warnings: string[];
+  /** 読み飛ばした宣言。.tf だけを読んだときと、JSON があるときで、欠けるものを書き分ける。 */
+  skipped: { content: string; position: string }[];
 }
 interface Token {
   text: string;
@@ -20,11 +22,56 @@ interface Token {
   end: number;
   line: number;
 }
+/**
+ * 文字列の終わりを、`${...}` の中の引用符と改行を区別して探す。
+ * 文字列の部分に改行かファイルの終わりが来たら、読み切れないとみなして undefined を返す。
+ * 引用符の閉じ忘れのほか、正しい書き方でも `${...}` の中の heredoc は読み切れないことがある。
+ */
+function stringEnd(text: string, start: number): number | undefined {
+  const modes: ('string' | 'template' | 'brace')[] = ['string'];
+  let i = start + 1;
+  while (i < text.length) {
+    const c = text[i]!;
+    const pair = text.slice(i, i + 2);
+    if (modes.at(-1) === 'string') {
+      if (c === '\n') return undefined;
+      if (c === '\\') i += 2;
+      else if (['$${', '%%{'].includes(text.slice(i, i + 3))) i += 3;
+      else if (pair === '${' || pair === '%{') {
+        modes.push('template');
+        i += 2;
+      } else {
+        i++;
+        if (c === '"') {
+          modes.pop();
+          if (!modes.length) return i;
+        }
+      }
+      continue;
+    }
+    if (c === '#' || pair === '//') {
+      while (i < text.length && text[i] !== '\n') i++;
+      continue;
+    }
+    if (pair === '/*') {
+      const end = text.indexOf('*/', i + 2);
+      if (end < 0) return undefined;
+      i = end + 2;
+      continue;
+    }
+    if (c === '"') modes.push('string');
+    else if (c === '{') modes.push('brace');
+    else if (c === '}') modes.pop();
+    i++;
+  }
+  return undefined;
+}
 // HCL は評価せず、式を不透明なソース断片として保持します。
-function tokens(text: string): Token[] {
+function tokens(text: string, onUnreadableString: (line: number) => void): Token[] {
   const out: Token[] = [];
   let i = 0;
   let line = 1;
+  let unreadable = false;
   while (i < text.length) {
     const start = i;
     const at = line;
@@ -65,12 +112,21 @@ function tokens(text: string): Token[] {
       }
     }
     if (c === '"') {
-      i++;
-      while (i < text.length) {
-        const ch = text[i++]!;
-        if (ch === '\n') line++;
-        if (ch === '\\') i++;
-        else if (ch === '"') break;
+      const end = unreadable ? undefined : stringEnd(text, start);
+      if (end !== undefined) {
+        line += text.slice(start, end).split('\n').length - 1;
+        i = end;
+      } else {
+        // 読み切れない文字列の後ろは区切りがずれるため、最初の 1 件だけを知らせる。
+        if (!unreadable) onUnreadableString(at);
+        unreadable = true;
+        i++;
+        while (i < text.length) {
+          const ch = text[i++]!;
+          if (ch === '\n') line++;
+          if (ch === '\\') i++;
+          else if (ch === '"') break;
+        }
       }
     } else if (/[\w-]/.test(c)) {
       while (i < text.length && /[\w-]/.test(text[i]!)) i++;
@@ -88,7 +144,12 @@ function literal(text: string | undefined): string | undefined {
   }
 }
 export async function readSources(repository: string, root: string): Promise<Sources> {
-  const result: Sources = { definitions: new Map(), modules: new Map(), warnings: [] };
+  const result: Sources = {
+    definitions: new Map(),
+    modules: new Map(),
+    warnings: [],
+    skipped: [],
+  };
   const base = await realpath(repository);
   async function visit(directory: string, prefix: string, ancestors: Set<string>): Promise<void> {
     let actual: string;
@@ -107,13 +168,33 @@ export async function readSources(repository: string, root: string): Promise<Sou
       return;
     }
     const next = new Set(ancestors).add(actual);
-    const entries = (await readdir(actual, { withFileTypes: true }))
-      .filter((e) => e.isFile() && e.name.endsWith('.tf'))
+    const files = (await readdir(actual, { withFileTypes: true }))
+      .filter((e) => e.isFile() || e.isSymbolicLink())
       .sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of files) {
+      // リンク先はリポジトリの外を指し得るため、.tf のシンボリックリンクも読まずに知らせる。
+      const reason = entry.name.endsWith('.tf.json')
+        ? ' .tf.json '
+        : entry.name.endsWith('.tf') && entry.isSymbolicLink()
+          ? 'シンボリックリンク'
+          : undefined;
+      if (!reason) continue;
+      const file = path.relative(base, path.join(actual, entry.name));
+      result.skipped.push({
+        content: `${file} は${reason}のため読んでいません。`,
+        position: `${file} は${reason}のため、ソース位置を読んでいません。`,
+      });
+    }
+    const entries = files.filter((e) => e.isFile() && e.name.endsWith('.tf'));
     for (const entry of entries) {
       const file = path.relative(base, path.join(actual, entry.name));
       const content = await readFile(path.join(actual, entry.name), 'utf8');
-      const stream = tokens(content);
+      const stream = tokens(content, (line) =>
+        result.skipped.push({
+          content: `${file}:${line} から始まる文字列を読み切れないため、後ろの宣言を読めていない可能性があります。引用符の閉じ忘れか、対応していない書き方が考えられます。`,
+          position: `${file}:${line} から始まる文字列を読み切れないため、後ろの宣言のソース位置を読めていない可能性があります。引用符の閉じ忘れか、対応していない書き方が考えられます。`,
+        }),
+      );
       for (let i = 0; i < stream.length; i++) {
         const head = stream[i]!;
         if (!['resource', 'data', 'module'].includes(head.text)) continue;
@@ -166,7 +247,11 @@ export async function readSources(repository: string, root: string): Promise<Sou
           const source = literal(attrs.source);
           if (source?.startsWith('./') || source?.startsWith('../'))
             await visit(path.resolve(actual, source), address + '.', next);
-          else result.warnings.push('外部 module のソース位置は未解決です。');
+          else
+            result.skipped.push({
+              content: `${address} は外部 module のため、中身を読んでいません。`,
+              position: '外部 module のソース位置は未解決です。',
+            });
         } else {
           const address = prefix + (head.text === 'data' ? 'data.' : '') + labels.join('.');
           result.definitions.set(address, {
