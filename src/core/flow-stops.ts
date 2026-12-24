@@ -303,6 +303,7 @@ function readFailure(
     graph.lines.filter((l) => failed.has(l.source) || failed.has(l.target)).map((l) => l.id),
   );
   const alive = aliveEnds(targets, lines, failed);
+  const living = new Set(alive);
   // 入口ごとに、届く終点から逆にたどれる線だけを、残る経路として強調する。
   const remaining = new Set<string>();
   for (const entry of new Set(alive.map((e) => e.entry))) {
@@ -324,7 +325,7 @@ function readFailure(
     outcome: outcomeOf(targets.length, alive.length),
     paths: targets.length,
     lostPaths: targets.length - alive.length,
-    lost: targets.filter((end) => !alive.includes(end)),
+    lost: targets.filter((end) => !living.has(end)),
     blocked,
     remaining,
   };
