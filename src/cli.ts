@@ -24,6 +24,14 @@ import {
 import { readAWSBoard, type AWSBoard } from './core/aws-board.js';
 import { compareAWSBoards } from './core/aws-board-compare.js';
 import { compareAgreements, type AgreementSide } from './core/agreement-compare.js';
+import {
+  notImportedMessage,
+  readCodeInput,
+  reconcileAgreement,
+  reconciliationExitCode,
+  reconciliationLines,
+  type Reconciliation,
+} from './core/agreement-reconcile.js';
 import { comparisonExitCode, comparisonLines, type Comparison } from './core/comparison.js';
 import {
   inspectAWSBoard,
@@ -33,7 +41,7 @@ import {
   type InspectionReport,
 } from './core/inspection.js';
 
-const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
+const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  reconcile <agreement.infra> --code <model.json> [--code ...] [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  reconcile: 合意用の図の部品を、code に書いた Terraform のアドレスで、import --out の JSON と照合します。手順（通信・認証・権限）は照合しません。終了コードは 0=差がない、2=差がある（判断できない項目があっても 2）、3=差は見つからないが判断できない項目がある（または照合した部品がない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
 export async function loadDiagram(path: string): Promise<Diagram> {
   const source = await readFile(path, 'utf8');
@@ -148,6 +156,37 @@ async function compareInputs(args: string[]): Promise<Comparison> {
   throw new Error('AWS 構成図と合意用の設計は比べられません。');
 }
 
+const reconcileUsage =
+  'reconcile には、合意用の設計（.infra）を 1 つと、--code <import --out の JSON> を 1 つ以上指定してください。';
+async function reconcileInputs(args: string[]): Promise<Reconciliation> {
+  const [file, ...rest] = args;
+  const codes: string[] = [];
+  let chapter: string | undefined;
+  for (let i = 0; i < rest.length; i += 2) {
+    const [key, value] = [rest[i], rest[i + 1]];
+    if (!value || value.startsWith('--')) throw new Error(reconcileUsage);
+    if (key === '--code') codes.push(value);
+    else if (key === '--chapter' && chapter === undefined) chapter = value;
+    else throw new Error(reconcileUsage);
+  }
+  if (!codes.length || file.endsWith('.json')) throw new Error(reconcileUsage);
+  const { agreement } = await loadDiagram(file);
+  if (!agreement) throw new Error(`${file}：合意用の設計（agreement）がありません。`);
+  const inputs = [];
+  for (const path of codes) {
+    const source = await readFile(path, 'utf8').catch(() => {
+      throw new Error(`${path}：読み込めません。`);
+    });
+    try {
+      inputs.push(readCodeInput(validateDiagram(JSON.parse(source) as unknown)));
+    } catch {
+      // 解析の誤りには中身の一部が入る。plan の JSON を渡し間違えても、機密値を出さない。
+      throw new Error(`${path}：${notImportedMessage}`);
+    }
+  }
+  return reconcileAgreement(agreement, inputs, chapter);
+}
+
 async function main(args: string[]) {
   const [command, input, ...rest] = args;
   if (!command || command === '--help' || command === 'help') {
@@ -167,6 +206,12 @@ async function main(args: string[]) {
     const comparison = await compareInputs([input, ...rest]);
     console.log(comparisonLines(comparison).join('\n'));
     process.exitCode = comparisonExitCode(comparison);
+    return;
+  }
+  if (command === 'reconcile') {
+    const result = await reconcileInputs([input, ...rest]);
+    console.log(reconciliationLines(result).join('\n'));
+    process.exitCode = reconciliationExitCode(result);
     return;
   }
   const options: Record<string, string> = {};
@@ -375,7 +420,7 @@ main(process.argv.slice(2)).catch((error: unknown) => {
     return;
   }
   if (
-    (['html', 'svg', 'png', 'pdf', 'trace-check', 'inspect', 'compare'].includes(
+    (['html', 'svg', 'png', 'pdf', 'trace-check', 'inspect', 'compare', 'reconcile'].includes(
       process.argv[2] ?? '',
     ) ||
       process.argv.includes('--style')) &&

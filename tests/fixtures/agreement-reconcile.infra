@@ -1,0 +1,21 @@
+# examples/terraform の見本と照合する、架空の予約サイトの合意用の図。
+diagram "架空の予約サイト" {
+  agreement {
+    component visitor "利用者" role="利用者" code=[]
+    component entry "予約の入口" role="入口" product="ALB" icon=aws.alb code=["aws_lb.web"]
+    component worker "予約の処理" role="アプリ" product="Amazon ECS" icon=aws.ecs code=["aws_instance.worker"]
+    component store "予約の記録" role="データベース" product="Amazon RDS" icon=aws.rds code=["aws_db_instance.main"]
+    component summary "集計" role="集計"
+    component network "予約の区画" role="ネットワーク" code=["module.network"]
+    flow reserve "予約する" {
+      chapter submit "予約を受け付ける" components=[visitor, entry, worker, store, network] {
+        step send visitor -> entry perspective=process action="予約を送る" description="利用者が予約の内容を入口へ送ります。" intent=allow
+        step run entry -> worker perspective=process action="処理を頼む" description="入口が予約の処理へ内容を渡します。" intent=allow
+        step save worker -> store perspective=process action="記録する" description="処理が予約を記録します。" intent=allow
+      }
+      chapter report "件数をまとめる" components=[summary, store] {
+        step read summary -> store perspective=process action="予約を読む" description="集計が予約の記録を読みます。" intent=allow
+      }
+    }
+  }
+}
