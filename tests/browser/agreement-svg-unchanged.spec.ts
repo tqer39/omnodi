@@ -1,28 +1,39 @@
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 /**
- * 止まる部品の印を使わない書き出しは、印の処理を通しても変わらない。
- * 印を指定しない書き出しと、--single-points false を指定した書き出しを、同じ木の中でバイト単位で比べ、
- * 印の class・注記・凡例が入らないことも確かめる。比べる相手を固定の版にしないので、
- * 今後 SVG を意図して変える変更でも、印の処理が書き出しを変えない限り落ちない。
+ * 印を指定しない SVG の書き出しは、main と分かれた所の版とバイト単位で同じにする。
+ * 文字の幅などは環境で変わり、記録した SVG やハッシュは CI と合わないので、比べる版を同じ環境でビルドする。
+ * 比べる図は、比べる版にある例とレビュー用の図を使う。この変更で図を足したり直したりしても落ちない。
+ *
+ * 意図して SVG を変えるときは、revisionFile の先頭の番号を 1 つ増やし、変える理由を書く。
+ * 番号が比べる版と違う間はバイト列の違いを許し、変わった組み合わせを検査の注記に残す。
+ * マージした後は新しい番号の版が比べる相手になるので、戻す作業は要らない。
  */
-const inputs = [
-  'examples/agreement-order.infra',
-  'examples/agreement-source.infra',
-  ...readdirSync('tests/fixtures/agreement-review')
-    .filter((name) => name.endsWith('.infra'))
-    .sort()
-    .map((name) => `tests/fixtures/agreement-review/${name}`),
-];
+const revisionFile = 'tests/fixtures/agreement-svg-revision.txt';
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+/** main と分かれた所。main そのものでの実行では、1 つ前の版と比べる。 */
+function baseCommit() {
+  const base = git('merge-base', 'HEAD', 'origin/main');
+  return base === git('rev-parse', 'HEAD') ? git('rev-parse', 'HEAD^1') : base;
+}
 
-test('印を使わない SVG の書き出しは、印の処理を通しても同じバイト列になる', () => {
+test('印を使わない SVG の書き出しは、意図した変更の記録がなければ main と同じバイト列になる', () => {
   test.setTimeout(600_000);
   const folder = mkdtempSync(join(tmpdir(), 'omnodi-svg-unchanged-'));
-  const exportSVG = (input: string, perspective: string, detail: string, extra: string[]) => {
+  const baseDir = join(folder, 'base');
+  const exportSVG = (cwd: string, input: string, perspective: string, detail: string) => {
     const output = join(folder, 'diagram.svg');
     try {
       execFileSync(
@@ -30,7 +41,7 @@ test('印を使わない SVG の書き出しは、印の処理を通しても同
         [
           'dist/cli.js',
           'svg',
-          input,
+          join(baseDir, input),
           '--style',
           'agreement',
           '--perspective',
@@ -39,9 +50,8 @@ test('印を使わない SVG の書き出しは、印の処理を通しても同
           detail,
           '--out',
           output,
-          ...extra,
         ],
-        { stdio: 'pipe' },
+        { cwd, stdio: 'pipe' },
       );
       return readFileSync(output);
     } catch (error) {
@@ -54,23 +64,61 @@ test('印を使わない SVG の書き出しは、印の処理を通しても同
     }
   };
   try {
+    const base = baseCommit();
+    mkdirSync(baseDir);
+    const archive = join(folder, 'base.tar');
+    git('archive', '--output', archive, base);
+    execFileSync('tar', ['-xf', archive, '-C', baseDir]);
+    symlinkSync(resolve('node_modules'), join(baseDir, 'node_modules'));
+    execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: baseDir, stdio: 'pipe' });
+
+    const revision = (root: string) => {
+      const file = join(root, revisionFile);
+      return existsSync(file) ? Number.parseInt(readFileSync(file, 'utf8'), 10) : undefined;
+    };
+    const before = revision(baseDir);
+    const now = revision('.');
+    expect(now, `${revisionFile} の先頭に番号を書いてください`).toBeGreaterThan(0);
+    // この検査を足した変更では、比べる版に番号がまだない。そのときも変更は許さない。
+    const intended = before !== undefined && now !== before;
+
+    const inputs = [
+      'examples/agreement-order.infra',
+      'examples/agreement-source.infra',
+      ...readdirSync(join(baseDir, 'tests/fixtures/agreement-review'))
+        .filter((name) => name.endsWith('.infra'))
+        .sort()
+        .map((name) => `tests/fixtures/agreement-review/${name}`),
+    ];
+    const changed: string[] = [];
     let compared = 0;
     for (const input of inputs)
       for (const perspective of ['process', 'network', 'authentication', 'security'])
         for (const detail of ['simple', 'full', 'source']) {
           const label = `${input} ${perspective} ${detail}`;
-          const plain = exportSVG(input, perspective, detail, []);
-          const off = exportSVG(input, perspective, detail, ['--single-points', 'false']);
-          expect(off === undefined, label).toBe(plain === undefined);
-          if (!plain) continue;
-          expect(off!.equals(plain), label).toBe(true);
-          const text = plain.toString('utf8');
-          for (const mark of ['single-point', 'data-point=', '点検の範囲'])
-            expect(text.includes(mark), `${label} ${mark}`).toBe(false);
+          const expected = exportSVG(baseDir, input, perspective, detail);
+          const actual = exportSVG('.', input, perspective, detail);
+          if (actual) {
+            const text = actual.toString('utf8');
+            for (const mark of ['single-point', 'data-point=', '点検の範囲'])
+              expect(text.includes(mark), `${label} ${mark}`).toBe(false);
+          }
+          if (!expected && !actual) continue;
+          if (!expected || !actual || !actual.equals(expected)) changed.push(label);
           compared++;
         }
     // 例とレビュー用の図には、書き出せる組み合わせが十分にある。
     expect(compared).toBeGreaterThan(30);
+    if (intended)
+      test.info().annotations.push({
+        type: '意図した SVG の変更',
+        description: changed.join('\n') || 'なし',
+      });
+    else
+      expect(
+        changed,
+        `${base.slice(0, 7)} から SVG が変わりました。意図した変更なら ${revisionFile} の番号を増やし、理由を書いてください`,
+      ).toEqual([]);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

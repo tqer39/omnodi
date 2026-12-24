@@ -369,6 +369,7 @@ for (const [width, height] of [
                 `.node[data-component="${CSS.escape(id)}"] > rect`,
               )!;
               return {
+                id,
                 note: n.getBoundingClientRect().toJSON(),
                 node: node.getBoundingClientRect().toJSON(),
               };
@@ -379,6 +380,42 @@ for (const [width, height] of [
           for (const { note } of visible) {
             expect(note.bottom).toBeLessThanOrEqual(panel!.y);
             expect(note.top).toBeGreaterThanOrEqual(canvas!.y);
+          }
+          // 部品が欄の下へ続く注記も、ページを送れば、欄に隠れず画面の中に全体が見える。
+          const below = placed.filter(({ node }) => node.bottom > panel!.y);
+          expect(below.length).toBeGreaterThan(0);
+          for (const { id } of below) {
+            const note = page.locator(`.diagram-annotation[data-point="${id}"]`);
+            const box = (await note.boundingBox())!;
+            await page.mouse.move(canvas!.x + canvas!.width / 2, canvas!.y + 40);
+            // 利用者と同じくホイールで、注記が画面の上から 3 分の 1 に来るまで送る。
+            await page.mouse.wheel(0, box.y - height / 3);
+            await expect
+              .poll(
+                () =>
+                  note.evaluate((n) => {
+                    const r = n.getBoundingClientRect();
+                    const panel = document
+                      .querySelector('.playback-panel')!
+                      .getBoundingClientRect();
+                    const clear = r.bottom <= panel.top || r.top >= panel.bottom;
+                    // 欄のほかに重なる物がないことも、四隅の少し内側と中央の最前面の要素で確かめる。
+                    const front = [
+                      [r.left + 2, r.top + 2],
+                      [r.right - 2, r.top + 2],
+                      [r.left + 2, r.bottom - 2],
+                      [r.right - 2, r.bottom - 2],
+                      [(r.left + r.right) / 2, (r.top + r.bottom) / 2],
+                    ].every(([x, y]) => {
+                      const top = document.elementFromPoint(x, y);
+                      return !!top && !!top.closest('.canvas') && !top.closest('.playback-panel');
+                    });
+                    return clear && r.top >= 0 && r.bottom <= innerHeight && front;
+                  }),
+                { message: id },
+              )
+              .toBe(true);
+            await page.evaluate(() => scrollTo(0, 0));
           }
           // 部品のすぐ上に置けた注記は部品名をくり返さず、読み上げ用の title には残す。
           const entry = page.locator('.diagram-annotation[data-point="entry"]');

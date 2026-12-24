@@ -55,20 +55,32 @@ interface FlowEnd {
 }
 /**
  * 何も止めていない図で決まる元の終点。入口ごとに決める。
- * 入口から線の数で測った距離で、先に着いた部品への逆向きの線（往復の戻り）を応答とみなし、
- * 応答のほかに線が出ない部品を終点とする。行き止まりもこれに含まれる。距離が同じ部品どうしの往復は応答にしない。
- * 線の書き順は使わない。終点に届かない往復だけの流れは、その入口へ戻ることを終点とする。
+ * 往復のうち、入口から線の数で測った距離が同じか近い部品へ向かう線を応答とみなす。
+ * 応答を除いた線で先へ進むと、行き止まりか、出口のない輪（外へ出る線のない強連結成分）で終わる。
+ * 行き止まりの部品と、輪の部品すべてを終点とする。輪のどこを止めても、少なくともその部品へ届かなくなる。
+ * 線の書き順は使わない。入口へ戻るだけの流れは、その入口へ戻ることを終点とする。
  */
 function originalEnds(graph: FlowGraph, lines: FlowLine[]): FlowEnd[] {
+  const pairs = new Set(lines.map((l) => JSON.stringify([l.source, l.target])));
   return graph.entries.flatMap((entry) => {
     const dist = distances(entry, lines);
-    const response = (l: FlowLine) =>
-      dist.get(l.target)! < dist.get(l.source)! &&
-      lines.some((back) => back.source === l.target && back.target === l.source);
-    const ends = [...dist.keys()].filter(
-      (id) => !graph.entries.includes(id) && lines.every((l) => l.source !== id || response(l)),
+    const forward = lines.filter(
+      (l) =>
+        dist.has(l.source) &&
+        !(
+          dist.get(l.target)! <= dist.get(l.source)! &&
+          pairs.has(JSON.stringify([l.target, l.source]))
+        ),
     );
-    if (ends.length) return ends.map((id) => ({ entry, id }));
+    const ahead = new Map([...dist.keys()].map((id) => [id, reach([id], forward, new Set())]));
+    // 先にあるどの部品からも戻って来られるなら、そこから外へは出られない。行き止まりは先に何もない。
+    const ends = [...ahead].filter(
+      ([id, next]) =>
+        !graph.entries.includes(id) &&
+        !next.has(entry) &&
+        [...next].every((other) => ahead.get(other)!.has(id)),
+    );
+    if (ends.length) return ends.map(([id]) => ({ entry, id }));
     return reach([entry], lines, new Set()).has(entry) ? [{ entry, id: entry }] : [];
   });
 }
@@ -179,8 +191,9 @@ function stepPaths(
 /**
  * たどる手順の数の上限。入口ごと・分岐の列ごとに手順を順に見る走査と、終点からのさかのぼりを合わせて数える。
  * 手順が長く、入口や分岐の列も多い図で固まらないよう、超えたら一部の列だけで判定せず、判断できないとする。
+ * 入口ごとに別の往復 100 組と判定 8 個（約 1,100 万）を判定でき、超える図も 1 秒かからず打ち切れる値にする。
  */
-export const stepWalkLimit = 5_000_000;
+export const stepWalkLimit = 20_000_000;
 /**
  * 流れ（入口）ごとに、部品を止めると、その流れのどの終点にも届かなくなれば全体停止、
  * 届かなくなる終点が一部だけなら一部停止とする。分岐の結果ごとの終点は別に数える。
