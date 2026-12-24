@@ -3,6 +3,9 @@ import { test, expect, type Page } from '@playwright/test';
 import {
   addBoardNode,
   boardIssues,
+  boardNodes,
+  boardRegions,
+  configureBoard,
   connectBoardNodes,
   deleteBoardNode,
   editAWSBoard,
@@ -12,6 +15,7 @@ import {
   writeAWSBoard,
   type AWSBoard,
 } from '../../src/core/aws-board.js';
+import { layoutAWSBoard } from '../../src/core/aws-board-layout.js';
 import { compareAWSBoards, compareStatusLabels } from '../../src/core/aws-board-compare.js';
 const offline = new URL('../../artifacts/aws-board/editor.html', import.meta.url).href;
 const source = (name: string) =>
@@ -46,6 +50,22 @@ async function compareFiles(page: Page, before: AWSBoard, after: AWSBoard): Prom
   await page.locator('#compare-after').setInputFiles(json('after.json', after));
   await expect(page.locator('.compare-table')).toBeVisible();
 }
+/** 図の表示範囲に全体が入っている要素の文字。 */
+const visibleTexts = (page: Page, side: string, selector: string) =>
+  page.locator(`[data-side="${side}"]`).evaluate((section, target) => {
+    const area = section.querySelector('.compare-scroll')!.getBoundingClientRect();
+    return [...section.querySelectorAll(target)]
+      .filter((e) => {
+        const box = e.getBoundingClientRect();
+        return (
+          box.left >= area.left &&
+          box.right <= area.right &&
+          box.top >= area.top &&
+          box.bottom <= area.bottom
+        );
+      })
+      .map((e) => e.textContent);
+  }, selector);
 const row = (page: Page, id: string) => page.locator(`[data-item="${id}"]`);
 
 for (const [width, height] of [
@@ -144,7 +164,14 @@ for (const [width, height] of [
       );
       expect(small).toEqual([]);
 
+      // 最初から部品の名前が見える。
+      for (const side of ['before', 'after'])
+        expect(await visibleTexts(page, side, '.node-name')).toContain('予約の入口');
       await page.screenshot({ path: info.outputPath('table.png'), fullPage: true });
+      if (narrow) {
+        await page.locator('.compare-figures-area').evaluate((e) => e.scrollIntoView());
+        await page.screenshot({ path: info.outputPath('first.png') });
+      }
 
       // 変えた部品を選ぶと、左右の図が両方とも同じ部品へ動く。
       await page.getByRole('button', { name: /変更 部品：予約アプリ/ }).click();
@@ -165,8 +192,10 @@ for (const [width, height] of [
       await page.getByRole('button', { name: /−削除 部品：S3/ }).click();
       expect(await inside('before', 's31')).toBe(true);
       const [a, b] = await scrolls();
-      // S3 は図の右端にあるので、幅の違う図でも両方が右端まで動く。
-      for (const [left, range] of [a, b]) expect(range - left).toBeLessThan(30);
+      // S3 は図の右端にある。ない方の図も右へ動かすが、部品の名前が見えるところで止める。
+      expect(a[1] - a[0]).toBeLessThan(30);
+      expect(b[0]).toBeGreaterThan(100);
+      expect(await visibleTexts(page, 'after', '.node-name')).not.toEqual([]);
       await expect(figure('after').locator('.compare-figure-notes')).toContainText(
         '修正後の図にない',
       );
@@ -185,6 +214,12 @@ for (const [width, height] of [
       await expect(page.locator('.compare-outcome')).toContainText('止まる → 修正後');
       await expect(figure('before').locator('[data-target="node:ecs1"]')).toHaveClass(/failed/);
       await expect(figure('after').locator('[data-target="node:ecs1"]')).toHaveClass(/reduced/);
+      // 前に選んだ S3 の場所ではなく、両方の図が止まる AZ へ動き、部品の名前も見える。
+      await expect(page.locator('.compare-selected')).toHaveCount(0);
+      for (const side of ['before', 'after']) {
+        expect(await visibleTexts(page, side, '.failed-label')).toEqual(['AZ a（止まる）']);
+        expect(await visibleTexts(page, side, '.node-name')).toContain('予約の入口');
+      }
       await page.screenshot({ path: info.outputPath('figures.png') });
       // 図にない AZ と部品は、問題なく続くとは言わない。
       for (const [scenario, side, absent] of [
@@ -277,4 +312,144 @@ test('今の図を修正前にして編集し、比べてから編集に戻る',
   await page.getByRole('button', { name: '編集画面に戻る' }).click();
   await page.getByRole('button', { name: '修正前を外す' }).click();
   await expect(page.locator('#board-baseline')).toBeHidden();
+});
+
+for (const width of [1280, 400])
+  test(`変えた線を押すと、左右の図が線の場所へ動く (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { before, after } = plans();
+    await compareFiles(page, before, after);
+    const line = (side: string) =>
+      page.locator(`[data-side="${side}"] .compare-selected`).evaluateAll((edges) =>
+        edges.map((edge) => {
+          const area = edge.closest('.compare-scroll')!.getBoundingClientRect();
+          const box = edge.querySelector('.edge-line')!.getBoundingClientRect();
+          const x = box.x + box.width / 2,
+            y = box.y + box.height / 2;
+          return x > area.left && x < area.right && y > area.top && y < area.bottom;
+        }),
+      );
+    const note = (side: string) => page.locator(`[data-side="${side}"] .compare-figure-notes`);
+    await page.getByRole('button', { name: '＋追加 線：予約の入口 → EC2' }).click();
+    expect(await line('after')).toEqual([true]);
+    expect(await line('before')).toEqual([]);
+    await expect(note('before')).toContainText('修正前の図にない');
+    await page.getByRole('button', { name: '−削除 線：予約アプリ → S3' }).click();
+    expect(await line('before')).toEqual([true]);
+    expect(await line('after')).toEqual([]);
+    await expect(note('after')).toContainText('修正後の図にない');
+    // 狭い幅では、線がある方の図に切り替わる。
+    await expect(page.locator('[data-side="before"]')).toBeVisible();
+  });
+
+for (const width of [1280, 400])
+  test(`2 リージョンの図で、選んだリージョンと AZ へ左右が動く (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const base = infra('aws-board-2az.infra');
+    let two = configureBoard(base, 2, 2);
+    const second = boardRegions(two)[1];
+    two = addBoardNode(two, 'ecs', 'application', 'a', second.id);
+    const wide = moveBoardNode(two, 'ecs2', 'application', 'both');
+    await compareFiles(page, two, wide);
+    const tops = () =>
+      page.locator('.compare-scroll').evaluateAll((areas) => areas.map((a) => a.scrollTop));
+    for (const [scenario, down] of [
+      [`region:1`, true],
+      ['region:0', false],
+      ['az:1:a', true],
+      ['az:0:c', false],
+    ] as const) {
+      await page.locator('#compare-scenario').selectOption(scenario);
+      for (const top of await tops())
+        if (down) expect(top).toBeGreaterThan(100);
+        else expect(top).toBeLessThan(20);
+      for (const side of ['before', 'after'])
+        expect(await visibleTexts(page, side, '.boundary-label')).toContain(
+          scenario === 'az:0:c' ? 'AZ c（止まる）' : boardRegions(two)[down ? 1 : 0].label,
+        );
+    }
+    // 片方にしかないリージョンでも、ない方の図は「ない」と出す。
+    await page.locator('#compare-before').setInputFiles(json('one.json', base));
+    await page.locator('#compare-scenario').selectOption('region:1');
+    await expect(page.locator('[data-side="before"] .compare-figure-notes')).toContainText(
+      '修正前の図にない',
+    );
+    expect((await tops())[1]).toBeGreaterThan(100);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+    ).toBeLessThanOrEqual(0);
+  });
+
+test('ファイルの修正後を編集しても、編集中の図・修正前・書きかけを画面から戻せる', async ({
+  page,
+}) => {
+  const { before, after } = plans();
+  const draft = async () => {
+    await page.goto(offline);
+    await page.locator('#board-open').setInputFiles(json('plan.json', before));
+    await expect(page.locator('#board-svg .board-node')).toHaveCount(5);
+    await page.getByRole('button', { name: '今の図を修正前にする' }).click();
+    await page.locator('#board-svg [data-action="node:ecs1"]').click();
+    await page.getByRole('button', { name: '理由を残して例外にする' }).first().click();
+    await page.locator('#board-reason').fill('架空の書きかけの理由');
+    await page.locator('#board-name').fill('書きかけの名前');
+    const name = await page.locator('#board-baseline strong').textContent();
+    await page.getByRole('button', { name: '2 つの案を比べる' }).click();
+    await page.locator('#compare-before').setInputFiles(json('before.json', before));
+    await page.locator('#compare-after').setInputFiles(json('after.json', after));
+    await page.getByRole('button', { name: '修正後を編集' }).click();
+    await expect(page.locator('#board-svg [data-action="node:ec21"]')).toBeVisible();
+    await expect(page.locator('#board-baseline')).toContainText('before.json');
+    await expect(page.locator('#board-baseline')).toContainText('元に戻せます');
+    return name!;
+  };
+  const restored = async (name: string) => {
+    await expect(page.locator('#board-svg .board-node')).toHaveCount(5);
+    await expect(page.locator('#board-name')).toHaveValue('書きかけの名前');
+    await expect(page.locator('#board-reason')).toHaveValue('架空の書きかけの理由');
+    await expect(page.locator('#board-baseline strong')).toHaveText(name);
+    await expect(page.locator('#board-baseline')).not.toContainText('元に戻せます');
+  };
+  let name = await draft();
+  await page.getByRole('button', { name: '入れ替える前に戻す' }).click();
+  await restored(name);
+  // 案内を閉じた後でも、「取り消す」で同じところまで戻る。
+  name = await draft();
+  await page.getByRole('button', { name: 'この案内を閉じる' }).click();
+  await expect(page.locator('#board-baseline')).not.toContainText('元に戻せます');
+  await page.getByRole('button', { name: '変更を取り消す' }).click();
+  await restored(name);
+});
+
+test('編集中の図がなければ、入れ替えの案内を出さない', async ({ page }) => {
+  const { before, after } = plans();
+  await compareFiles(page, before, after);
+  await page.getByRole('button', { name: '修正後を編集' }).click();
+  await expect(page.locator('#board-baseline')).toContainText('before.json');
+  await expect(page.locator('#board-baseline')).not.toContainText('元に戻せます');
+});
+
+test('高さの上限を超える図では、▲/△ を残して変更の印だけを外す', async ({ page }) => {
+  let before = moveBoardNode(infra('aws-board-2az.infra'), 'ecs1', 'application', 'a');
+  for (let i = 0; i < 85; i++) before = addBoardNode(before, 'ecs', 'application', 'c');
+  const after = editAWSBoard(before, (d) => {
+    for (const r of d.diagram.resources) if (/^ecs\d+$/.test(r.id)) r.label = '直した';
+  });
+  const changed = new Set(
+    boardNodes(before)
+      .filter((n) => n.kind === 'ecs')
+      .map((n) => n.id),
+  );
+  // 前提：▲/△ だけなら入り、変更の印も足すと入らない。
+  layoutAWSBoard(before, new Set(['ecs1']));
+  expect(() => layoutAWSBoard(before, new Set(['ecs1']), changed)).toThrow();
+  await compareFiles(page, before, after);
+  for (const side of ['before', 'after']) {
+    const figure = page.locator(`[data-side="${side}"]`);
+    await expect(figure.locator('[data-target="node:ecs1"] .node-mark')).toHaveText('▲ 全体停止');
+    await expect(figure.locator('.change-mark')).toHaveCount(0);
+    await expect(figure.locator('.compare-figure-notes')).toContainText(
+      '変更の印を図に付けていません',
+    );
+  }
 });

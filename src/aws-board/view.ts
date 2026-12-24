@@ -121,13 +121,49 @@ export function mountAWSBoard(root: HTMLElement): void {
   root.querySelector('header')!.insertBefore(el('board-modes'), el('board-boundaries'));
   // 修正前は保存形式に足さず、画面を開いている間だけ持つ。
   let baseline: { board: AWSBoard; name: string } | undefined;
+  /** 「修正後を編集」で入れ替える前の編集内容。図のほか、履歴に残らないものも戻せるようにする。 */
+  let replaced: { board: AWSBoard; depth: number; closed?: true; restore: () => void } | undefined;
+  function snapshot(): NonNullable<typeof replaced> {
+    const saved = { baseline, answers, selected, selectedEdge, exceptionKey, showChecks };
+    const names = [...nameDrafts],
+      reasons = [...reasonDrafts];
+    return {
+      board,
+      depth: history.length,
+      restore: () => {
+        ({ baseline, answers, selected, selectedEdge, exceptionKey, showChecks } = saved);
+        nameDrafts.clear();
+        reasonDrafts.clear();
+        for (const [key, value] of names) nameDrafts.set(key, value);
+        for (const [key, value] of reasons) reasonDrafts.set(key, value);
+        replaced = undefined;
+      },
+    };
+  }
   const comparison = mountComparison(el('board-comparison'), {
     close: () => render('compare-files'),
     edit: (before, after) => {
-      baseline = before;
       // 「今の図」と比べていたときは、書きかけの名前や理由を残して戻る。
-      if (after === board) render('compare-baseline');
-      else apply(() => after, 'compare-baseline', resetInteraction);
+      if (after === board) {
+        baseline = before;
+        render('compare-baseline');
+        return;
+      }
+      const previous = snapshot();
+      const nothing =
+        !baseline &&
+        !nameDrafts.size &&
+        !reasonDrafts.size &&
+        writeAWSBoard(board) === writeAWSBoard(emptyAWSBoard());
+      apply(
+        () => after,
+        'compare-baseline',
+        () => {
+          baseline = before;
+          replaced = nothing ? undefined : previous;
+          resetInteraction();
+        },
+      );
     },
   });
   function report(message: string): void {
@@ -211,10 +247,14 @@ export function mountAWSBoard(root: HTMLElement): void {
     ))
       part.hidden = requirementsOpen || comparison.open;
     root.querySelector<HTMLElement>('.board-entry')!.hidden = comparison.open;
-    el('board-baseline').hidden = !baseline || requirementsOpen || comparison.open;
-    el('board-baseline').innerHTML = baseline
-      ? `<p>修正前：<strong>${esc(baseline.name)}</strong>。ここからの編集が修正後になります。修正前はこの画面の中だけにあり、再読み込みすると消えます。</p>${button('修正前と比べる', 'compare-baseline')}${button('修正前を外す', 'clear-baseline')}`
-      : '';
+    el('board-baseline').hidden =
+      !(baseline || (replaced && !replaced.closed)) || requirementsOpen || comparison.open;
+    el('board-baseline').innerHTML =
+      `${replaced && !replaced.closed ? `<p role="status">編集中だった図と修正前を、比べたファイルに入れ替えました。書きかけの名前と例外の理由も含めて、元に戻せます。</p>${button('入れ替える前に戻す', 'restore-replaced')}${button('この案内を閉じる', 'dismiss-replaced')}` : ''}${
+        baseline
+          ? `<p>修正前：<strong>${esc(baseline.name)}</strong>。ここからの編集が修正後になります。修正前はこの画面の中だけにあり、再読み込みすると消えます。</p>${button('修正前と比べる', 'compare-baseline')}${button('修正前を外す', 'clear-baseline')}`
+          : ''
+      }`;
     if (requirementsOpen) el('board-requirements').innerHTML = questionsHTML(answers);
     el('board-saved-requirements').hidden =
       requirementsOpen || comparison.open || !board.requirements;
@@ -388,6 +428,13 @@ export function mountAWSBoard(root: HTMLElement): void {
       };
       report('');
       render('compare-baseline');
+    } else if (action === 'restore-replaced' && replaced) {
+      const { board: previous, restore } = replaced;
+      apply(() => previous, 'undo', restore);
+    } else if (action === 'dismiss-replaced') {
+      // 案内を閉じても、「取り消す」で戻したときは修正前と書きかけも戻す。
+      if (replaced) replaced.closed = true;
+      render('undo');
     } else if (action === 'clear-baseline') {
       baseline = undefined;
       render('baseline');
@@ -582,6 +629,8 @@ export function mountAWSBoard(root: HTMLElement): void {
       revision++;
       report(pointsOff ?? '');
       selected = picked = linking = selectedEdge = exceptionKey = undefined;
+      // 入れ替えを取り消したときは、図だけでなく修正前と書きかけも戻す。
+      if (replaced?.board === board && replaced.depth === history.length) replaced.restore();
       render('undo');
     } else if (action === 'clear') apply(() => emptyAWSBoard(), undefined, resetInteraction);
     else if (action === 'example') apply(() => example(board.mode), undefined, resetInteraction);

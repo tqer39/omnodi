@@ -26,6 +26,15 @@ const sideLabels: Record<Side, string> = { before: '修正前', after: '修正�
 /** 図の見出しは 12px なので、画面上で 14px になる倍率で描く。 */
 const figureScale = 14 / 12;
 
+type Span = [left: number, right: number];
+/** 図の中の場所。x と y は図の座標、top と keep は画面上の大きさ。 */
+interface Spot {
+  x: number;
+  y: number;
+  top?: number;
+  /** 横に動かしても必ず見えるようにする範囲。 */
+  keep?: Span;
+}
 interface Loaded extends NamedBoard {
   note?: string;
 }
@@ -69,9 +78,19 @@ function compute(before: AWSBoard, after: AWSBoard): Result {
         c.type === 'part' && c[side] !== undefined ? [[c[side], c.change] as const] : [],
       ),
     );
+    const marked = new Set(points.marks.keys());
     try {
-      const layout = layoutAWSBoard(board, new Set(points.marks.keys()), new Set(changes.keys()));
-      return { layout, points, changes };
+      return { layout: layoutAWSBoard(board, marked, new Set(changes.keys())), points, changes };
+    } catch {
+      // 変更は表の一覧でも分かるので、止まる部品の印を先に残す。
+    }
+    try {
+      return {
+        layout: layoutAWSBoard(board, marked),
+        points,
+        changes: new Map(),
+        plain: '図が高すぎるため、変更の印を図に付けていません。上の表で確かめてください。',
+      };
     } catch {
       return {
         layout: layoutAWSBoard(board),
@@ -224,29 +243,103 @@ export function mountComparison(
   }
   const scroller = (side: Side) =>
     root.querySelector<HTMLElement>(`[data-side="${side}"] .compare-scroll`);
+  const targetElement = (side: Side, target: string) =>
+    root.querySelector<SVGGraphicsElement>(
+      `[data-side="${side}"] [data-target="${CSS.escape(target)}"]`,
+    );
   const selectedElements = () => {
     const change = selected === undefined ? undefined : result?.comparison.changes[selected];
     return sides.map((side) =>
       change?.[side] === undefined
         ? undefined
-        : root.querySelector<SVGGraphicsElement>(
-            `[data-side="${side}"] [data-target="${CSS.escape(`${change.type === 'part' ? 'node' : 'edge'}:${change[side]}`)}"]`,
-          ),
+        : targetElement(side, `${change.type === 'part' ? 'node' : 'edge'}:${change[side]}`),
     );
   };
-  /** 片方の図にしかなければ、もう片方は近い位置を出して、何もないことを見比べられるようにする。 */
-  function reveal(): void {
-    const targets = selectedElements();
+  /**
+   * 希望の位置に近く、部品の名前が見えるところへ動かす。横長の部品は名前が中央にあり、
+   * 狭い幅では枠だけが見えて、どの部品か分からなくなるため。
+   */
+  function place(
+    side: Side,
+    { left, top, keep, names }: { left: number; top: number; keep?: Span; names: number },
+  ): void {
+    const area = scroller(side)!;
+    const width = area.clientWidth;
+    const y = Math.max(0, Math.min(top, area.scrollHeight - area.clientHeight));
+    const clamp = (x: number) => Math.max(0, Math.min(x, area.scrollWidth - width));
+    const spans = [...area.querySelectorAll<SVGGraphicsElement>('.node-name')]
+      .map((name) => name.getBBox())
+      // 左端の列（VPC の外の利用者）より、VPC の中の部品を先に見せる。
+      .filter(
+        (b) =>
+          b.x >= 112 &&
+          b.y * figureScale >= y &&
+          (b.y + b.height) * figureScale <= y + area.clientHeight,
+      )
+      .map((b): Span => [b.x * figureScale - 4, (b.x + b.width) * figureScale + 4]);
+    const inside = ([a, b]: Span, x: number) => a >= x && b <= x + width;
+    const wanted = clamp(left);
+    const score = (x: number) => Math.min(names, spans.filter((s) => inside(s, x)).length);
+    const best = [
+      wanted,
+      ...[...spans, ...(keep ? [keep] : [])].flatMap(([a, b]) => [clamp(a), clamp(b - width)]),
+    ]
+      .filter((x) => !keep || inside(keep, x))
+      .sort((a, b) => score(b) - score(a) || Math.abs(a - wanted) - Math.abs(b - wanted))[0];
+    area.scrollTo(best ?? wanted, y);
+  }
+  const placeFirst = () => {
+    for (const side of sides) place(side, { left: 0, top: 0, names: Infinity });
+  };
+  /** 両方の図を同じ対象へ動かす。片方の図にしかなければ、もう片方は近い位置を出す。 */
+  function reveal(targets: (Spot | undefined)[]): void {
     sides.forEach((side, i) => {
-      const target = (targets[i] ?? targets[1 - i])!;
-      const box = target.getBBox(),
-        view = target.ownerSVGElement!.viewBox.baseVal;
+      const spot = targets[i];
       const area = scroller(side)!;
+      if (spot) {
+        place(side, {
+          left: spot.x * figureScale - area.clientWidth / 2,
+          top: spot.top ?? spot.y * figureScale - area.clientHeight / 2,
+          ...(spot.keep ? { keep: spot.keep, names: Infinity } : { names: 0 }),
+        });
+        return;
+      }
+      const other = targets[1 - i]!;
+      const [own, from] = [side, sides[1 - i]].map((s) => result!.figures[s].layout);
       // AZ の数が違うと図の幅も違うため、座標ではなく図の中の割合でそろえる。
-      area.scrollTo(
-        ((box.x + box.width / 2) / view.width) * area.scrollWidth - area.clientWidth / 2,
-        ((box.y + box.height / 2) / view.height) * area.scrollHeight - area.clientHeight / 2,
-      );
+      place(side, {
+        left: (other.x / from.width) * own.width * figureScale - area.clientWidth / 2,
+        top:
+          other.top !== undefined
+            ? (other.top / from.height) * own.height
+            : (other.y / from.height) * own.height * figureScale - area.clientHeight / 2,
+        names: 1,
+      });
+    });
+  }
+  const elementSpot = (element: SVGGraphicsElement | undefined | null): Spot | undefined => {
+    const box = element?.getBBox();
+    return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  function scenarioSpots({ type, ...failures }: CompareScenario): (Spot | undefined)[] {
+    return sides.map((side) => {
+      const failure = failures[side];
+      if (!failure) return undefined;
+      if (type === 'part')
+        return elementSpot(targetElement(side, `node:${[...failure.failed][0]}`));
+      const { region, az } = failure.zones[0];
+      const frame = result!.figures[side].layout.regions.find((r) => r.id === region)!;
+      const column = frame.azs.findIndex((a) => a === az);
+      // 復旧先の帯は AZ の列に分かれていないので、リージョンの枠を出す。
+      const narrowed = column >= 0 && !frame.compact;
+      const label = narrowed ? 256 + column * 200 : 128;
+      return {
+        x: narrowed ? 272 + column * 200 : frame.x + frame.width / 2,
+        y: frame.y,
+        top: (frame.y - 8) * figureScale,
+        // 見出しの「AZ a（止まる）」は必ず見えるようにする。
+        keep: [label * figureScale - 4, (label + 88) * figureScale],
+      };
     });
   }
   function select(index: number): void {
@@ -255,7 +348,7 @@ export function mountComparison(
     // 狭い幅では、その部品がある方の図を出す。
     if (change[shown] === undefined) shown = shown === 'before' ? 'after' : 'before';
     render(`compare-change:${index}`);
-    reveal();
+    reveal(selectedElements().map(elementSpot));
     root.querySelector('.compare-figures-area')!.scrollIntoView({ block: 'start' });
   }
   root.addEventListener('click', (event) => {
@@ -285,7 +378,11 @@ export function mountComparison(
     const target = event.target as HTMLInputElement;
     if (target.id === 'compare-scenario') {
       scenario = target.value;
+      const chosen = result!.scenarios.find((s) => s.item.id === scenario);
+      // 前に選んだ変更の場所ではなく、止まる場所を両方の図で出す。
+      if (chosen) selected = undefined;
       render('compare-scenario');
+      if (chosen) reveal(scenarioSpots(chosen));
       return;
     }
     const side = sides.find((s) => target.id === `compare-${s}`);
@@ -298,6 +395,7 @@ export function mountComparison(
       else delete errors[side];
       if (next) setBoards({ [side]: next });
       render();
+      if (next && result) placeFirst();
     };
     if (file.size > boardMaxBytes) {
       finish('設計ファイルは 2 MB 以下にしてください。');
@@ -323,6 +421,7 @@ export function mountComparison(
       start();
       setBoards({ before, after });
       render('compare-edit');
+      placeFirst();
     },
   };
 }
