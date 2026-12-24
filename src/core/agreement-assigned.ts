@@ -4,6 +4,8 @@ import {
   agreementReachableBadgeWidth,
   agreementSpacingViolations,
   agreementHeading,
+  agreementStackGap,
+  agreementStacks,
   tentative,
 } from './agreement-view.js';
 
@@ -44,27 +46,43 @@ export function assignedAgreement(base: AgreementMap): AgreementMap {
   for (const g of grouping) {
     const members = base.nodes.filter((n) => !base.groups.length || n.group === g.id);
     if (!members.length) continue;
-    const columns = members.length > 1 ? 2 : 1;
+    const stacks = agreementStacks(members, (n) => n.component.id, base.redundant);
+    const columns = stacks.length > 1 ? 2 : 1;
     const leftEnds: { key: string; end: 'source' | 'target' }[] = [],
       rightEnds: typeof leftEnds = [];
-    for (const [i, n] of members.entries()) {
+    for (const [i, stack] of stacks.entries()) {
       const side = i % columns === 0 && columns === 2 ? leftEnds : rightEnds;
-      for (const [key, b] of entries) {
-        if (b.source === n.component.id) side.push({ key, end: 'source' });
-        if (b.target === n.component.id) side.push({ key, end: 'target' });
-      }
+      for (const n of stack)
+        for (const [key, b] of entries) {
+          if (b.source === n.component.id) side.push({ key, end: 'source' });
+          if (b.target === n.component.id) side.push({ key, end: 'target' });
+        }
     }
     const contentX = left + margin + leftEnds.length * pitch;
     const cellWidth = Math.max(180, ...members.map((n) => n.width)) + 72;
-    const rowHeight = Math.max(60, ...members.map((n) => n.height)) + fanHeight + 96;
-    members.forEach((n, i) =>
-      nodes.push({
-        ...n,
-        x: contentX + (i % columns) * cellWidth,
-        y: headingTop + Math.floor(i / columns) * rowHeight,
-        badgeSide: 'top',
-      }),
-    );
+    const stackGap = (stack: AgreementNode[]) => agreementStackGap(stack.map((n) => n.component));
+    const rowHeight =
+      Math.max(
+        60,
+        ...stacks.map(
+          (stack) =>
+            stack.reduce((sum, n) => sum + n.height, 0) + (stack.length - 1) * stackGap(stack),
+        ),
+      ) +
+      fanHeight +
+      96;
+    stacks.forEach((stack, i) => {
+      let y = headingTop + Math.floor(i / columns) * rowHeight;
+      for (const n of stack) {
+        nodes.push({
+          ...n,
+          x: contentX + (i % columns) * cellWidth,
+          y,
+          badgeSide: 'top',
+        });
+        y += n.height + stackGap(stack);
+      }
+    });
     leftEnds.forEach((r, i) => {
       rails.get(r.key)![r.end] = left + margin + i * pitch;
     });

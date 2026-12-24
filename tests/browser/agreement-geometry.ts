@@ -97,6 +97,14 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
           overlapping.push(`主線 ${a.owner}/${b.owner} の空きが16px未満: ${distance}`);
       }
     const failures: string[] = [...overlapping];
+    // まとめた箱は、入っているどの部品の線の端にもなる。
+    const holds = (node: Element, id: string | null) => {
+      const owner = node.closest('[data-component]');
+      const ids = owner?.getAttribute('data-members')?.split(' ') ?? [
+        owner?.getAttribute('data-component'),
+      ];
+      return ids.includes(id ?? undefined);
+    };
     const identify = (element: Element) =>
       `${element.closest('[data-step]')?.getAttribute('data-step') ?? element.closest('[data-component]')?.getAttribute('data-component')}:${element.getAttribute('class')}`;
     for (const [i, label] of labels.entries()) {
@@ -147,16 +155,8 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
       (Math.abs(p.y - r.y) < 1e-6 && q.y < p.y && p.x >= r.x && p.x <= r.x + r.width) ||
       (Math.abs(p.y - r.y - r.height) < 1e-6 && q.y > p.y && p.x >= r.x && p.x <= r.x + r.width);
     for (const line of paths) {
-      const source = nodes.find(
-        (n) =>
-          n.closest('[data-component]')?.getAttribute('data-component') ===
-          line.edge.getAttribute('data-source'),
-      );
-      const target = nodes.find(
-        (n) =>
-          n.closest('[data-component]')?.getAttribute('data-component') ===
-          line.edge.getAttribute('data-target'),
-      );
+      const source = nodes.find((n) => holds(n, line.edge.getAttribute('data-source')));
+      const target = nodes.find((n) => holds(n, line.edge.getAttribute('data-target')));
       const start = line.points[0],
         end = line.points.at(-1)!;
       const after = line.points.find((p) => Math.hypot(p.x - start.x, p.y - start.y) > 1e-6),
@@ -201,7 +201,7 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
       if (!line) continue;
       const componentGroup = (id: string | null) =>
         nodes
-          .find((n) => n.closest('[data-component]')?.getAttribute('data-component') === id)
+          .find((n) => holds(n, id))
           ?.closest('[data-group]')
           ?.getAttribute('data-group');
       const sourceGroup = componentGroup(line.edge.getAttribute('data-source'));
@@ -260,12 +260,11 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
     for (const line of paths) {
       for (const [i, end] of line.points.slice(1).entries()) {
         for (const node of nodes) {
-          const id = node.closest('[data-component]')?.getAttribute('data-component');
           if (
-            (i === 0 && id === line.edge.getAttribute('data-source')) ||
+            (i === 0 && holds(node, line.edge.getAttribute('data-source'))) ||
             (i === line.points.length - 2 &&
               !line.edge.classList.contains('blocked') &&
-              id === line.edge.getAttribute('data-target'))
+              holds(node, line.edge.getAttribute('data-target')))
           )
             continue;
           if (segmentHits(line.points[i], end, box(node), 16 + line.margin))
@@ -355,11 +354,10 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         )
           failures.push(`線 ${identify(line.element)} × 区画名`);
       for (const node of nodes) {
-        const id = node.closest('.node')!.getAttribute('data-component');
         const endpoint = [
           line.edge.getAttribute('data-source'),
           line.edge.getAttribute('data-target'),
-        ].includes(id);
+        ].some((id) => holds(node, id));
         if (
           line.points
             .slice(1)
@@ -367,7 +365,9 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
               segmentHits(line.points[j], point, box(node), endpoint ? 0 : line.margin),
             )
         )
-          failures.push(`線 ${identify(line.element)} × 部品 ${id}`);
+          failures.push(
+            `線 ${identify(line.element)} × 部品 ${node.closest('.node')!.getAttribute('data-component')}`,
+          );
       }
     }
     for (const label of [...world.querySelectorAll<SVGGraphicsElement>('.node-label')].filter(

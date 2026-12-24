@@ -524,6 +524,11 @@ nav button {
   fill: var(--muted);
   font-size: 14px;
 }
+.node .redundant-seam {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+}
 .node-parameter {
   text-anchor: middle;
   fill: var(--ink);
@@ -988,4 +993,36 @@ nav button {
     height: auto;
     overflow: visible;
   }
+}
+
+/* 部品が止まったら影響する流れの表。狭い欄でも 3 列のまま折り返して読む。 */
+.stop-table table {
+  width: 100%;
+  max-width: 960px;
+  border-collapse: collapse;
+  font-size: 14px;
+  table-layout: fixed;
+}
+.stop-table th,
+.stop-table td {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.stop-table :is(th, td):first-child,
+.stop-table :is(th, td):nth-child(2) {
+  width: 28%;
+}
+.stop-table ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.stop-table td span {
+  display: block;
+  color: var(--muted);
+}
+.stop-table tr.stop td:nth-child(2) {
+  font-weight: 700;
 }

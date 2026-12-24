@@ -103,6 +103,9 @@ export function standaloneSVG(svg: SVGSVGElement): string {
     ...(svg.dataset.branchLegend
       ? [['分岐と終了の凡例', JSON.parse(svg.dataset.branchLegend) as string[]] as const]
       : []),
+    ...(svg.dataset.redundantLegend
+      ? [['1 台あれば動く組', JSON.parse(svg.dataset.redundantLegend) as string[]] as const]
+      : []),
     ...(svg.dataset.annotationLegend
       ? [['注記の全文', JSON.parse(svg.dataset.annotationLegend) as string[]] as const]
       : []),

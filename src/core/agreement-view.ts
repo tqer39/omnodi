@@ -5,6 +5,7 @@ import {
   agreementLanePitch,
 } from './agreement-corridors.js';
 import { stretchForSubtitles } from './agreement-stretch.js';
+import { agreementRedundancies, type AgreementRedundancy } from './agreement-redundancy.js';
 import { agreementPerspectives } from './model.js';
 import type {
   Agreement,
@@ -519,6 +520,64 @@ export interface AgreementMap {
   escapes?: boolean;
   /** 製品名の折り返しの分を、部品の大きさに含めて配置するか。 */
   subtitles?: boolean;
+  /** 1 台あれば動く部品の組。「やさしく」で 1 つの箱にまとめられるよう、縦に隣り合わせて置く。 */
+  redundant?: AgreementRedundancy[];
+}
+
+/** 組の部品の間。線を通さない幅にし、仮の印を部品の上に出すときだけ印の分を足す。 */
+export const agreementStackGap = (members: AgreementComponent[]): number =>
+  members.some((c) => tentative(c.facts)) ? 48 : 24;
+/** 組の部品を続けて並べる。組がなければ元の順のまま。 */
+export function agreementStacks<T>(
+  items: T[],
+  idOf: (item: T) => string,
+  redundant: AgreementRedundancy[] = [],
+): T[][] {
+  const placed = new Set<T>();
+  return items.flatMap((item) => {
+    if (placed.has(item)) return [];
+    const group = redundant.find((r) => r.members.includes(idOf(item)));
+    const stack = group
+      ? group.members.flatMap((id) => items.filter((other) => idOf(other) === id))
+      : [item];
+    for (const other of stack) placed.add(other);
+    return [stack];
+  });
+}
+/**
+ * まとめた箱の範囲。部品が縦に隣り合い、間をほかの部品や線が通らないときだけ返す。
+ * 線の端は部品の外側の辺に付いているので、箱でおおっても線と番号札は動かず隠れない。
+ */
+export function agreementStackBounds(
+  map: AgreementMap,
+  group: AgreementRedundancy,
+): AgreementBox | undefined {
+  const nodes = map.nodes
+    .filter((n) => group.members.includes(n.component.id))
+    .sort((a, b) => a.y - b.y);
+  const first = nodes[0];
+  if (nodes.length !== group.members.length) return undefined;
+  if (nodes.some((n) => n.x !== first.x || n.width !== first.width || n.group !== first.group))
+    return undefined;
+  const last = nodes.at(-1)!;
+  const box = {
+    x: first.x,
+    y: first.y,
+    width: first.width,
+    height: last.y + last.height - first.y,
+  };
+  const inner = { x: box.x + 1, y: box.y + 1, width: box.width - 2, height: box.height - 2 };
+  if (map.nodes.some((n) => !nodes.includes(n) && boxesIntersect(n, box))) return undefined;
+  return map.steps.every((step, i) => {
+    const { points, badge, leader = [] } = routeAgreement(map, step, i);
+    return (
+      !boxesIntersect(badge, box) &&
+      !pathIntersects(points, inner) &&
+      !pathIntersects(leader, inner)
+    );
+  })
+    ? box
+    : undefined;
 }
 
 /** 第 1 段階と同じ数え方で、観点固有の部品と共通部品だけを取り出す。 */
@@ -823,8 +882,59 @@ export function layoutAgreement(
   compact = false,
   parameters = false,
 ): AgreementMap {
+  const layout = (redundant: AgreementRedundancy[]) =>
+    layoutWith(agreement, chapter, perspective, compact, parameters, redundant);
+  // この観点に全員が出る組だけを、隣り合わせて置く。
+  const shown = new Set(agreementParticipants(agreement, chapter, perspective).map((c) => c.id));
+  const redundant = agreementRedundancies(chapter, agreement.components).filter((group) =>
+    group.members.every((id) => shown.has(id)),
+  );
+  if (!redundant.length) return layout([]);
+  // 組を積むために、図を横へ広げたり、斜めの線や枠内の線を崩したりしない。
+  const diagonal = perspective === 'process' || perspective === 'authentication';
+  let plain: AgreementMap | undefined;
+  const stack = (groups: AgreementRedundancy[]): AgreementMap | undefined => {
+    let map: AgreementMap;
+    try {
+      map = layout(groups);
+    } catch {
+      // 組を積むと間隔を保てない図は、積まない配置で示す。
+      return;
+    }
+    if (map.width <= (compact ? 392 : 960) && !map.escapes && !(diagonal && map.corridors))
+      return map;
+    plain ??= layout([]);
+    return map.width > plain.width ||
+      (map.escapes && !plain.escapes) ||
+      (diagonal && map.corridors && !plain.corridors)
+      ? undefined
+      : map;
+  };
+  let map = stack(redundant);
+  // すべての組を積めなければ、積める組だけを積む。線が多い図は、探索を繰り返さない。
+  const lines = new Set(
+    chapter.steps.filter((s) => s.perspective === perspective).map(agreementLineKey),
+  );
+  if (!map && redundant.length > 1 && lines.size <= 16)
+    for (const group of redundant) {
+      map = stack(redundant.filter((g) => g !== group)) ?? stack([group]);
+      if (map) break;
+    }
+  map ??= plain ?? layout([]);
+  // 積まなかった組も、注記と点検では組として扱う。
+  map.redundant = redundant;
+  return map;
+}
+function layoutWith(
+  agreement: Agreement,
+  chapter: AgreementChapter,
+  perspective: AgreementPerspective,
+  compact: boolean,
+  parameters: boolean,
+  redundant: AgreementRedundancy[],
+): AgreementMap {
   const arrange = (subtitles: boolean) =>
-    arrangeAgreement(agreement, chapter, perspective, compact, parameters, subtitles);
+    arrangeAgreement(agreement, chapter, perspective, compact, parameters, subtitles, redundant);
   if (parameters) return arrange(true);
   const plain = arrange(false);
   // 直接つなぐ配置のままで製品名が入るなら、それを使う。
@@ -843,6 +953,7 @@ function arrangeAgreement(
   compact: boolean,
   parameters: boolean,
   subtitles: boolean,
+  redundant: AgreementRedundancy[],
 ): AgreementMap {
   // 章・幅を選び直しても重い配置を繰り返さない。入力の変更と呼び出し側の変更は分離する。
   const key = JSON.stringify([
@@ -850,6 +961,7 @@ function arrangeAgreement(
     compact,
     parameters,
     subtitles,
+    redundant.map((g) => g.members),
     agreement.components,
     chapter,
   ]);
@@ -857,7 +969,16 @@ function arrangeAgreement(
   const cached = layouts?.get(key);
   if (cached) return structuredClone(cached);
   const columns = (detailed: boolean, named: boolean) =>
-    layoutAgreementColumns(agreement, chapter, perspective, compact, new Set(), detailed, named);
+    layoutAgreementColumns(
+      agreement,
+      chapter,
+      perspective,
+      compact,
+      new Set(),
+      detailed,
+      named,
+      redundant,
+    );
   const base = columns(parameters, subtitles);
   const ids = new Set(base.nodes.map((n) => n.component.id));
   if (base.steps.some((s) => !ids.has(s.source) || !ids.has(s.target))) return base;
@@ -910,6 +1031,8 @@ function directAgreement(
         }))
     )
       return;
+    // 組の間を線が通る配置では、まとめた箱が線を隠してしまう。
+    if (map.redundant?.some((group) => !agreementStackBounds(map, group))) return;
     if (map.groups.length) return map;
     const lines = [
       ...new Map(
@@ -970,6 +1093,7 @@ function layoutAgreementColumns(
   folded: ReadonlySet<string>,
   parameters = false,
   subtitles = true,
+  redundant: AgreementRedundancy[] = [],
 ): AgreementMap {
   let width = compact ? 392 : 960;
   const steps = chapter.steps.filter((s) => s.perspective === perspective);
@@ -1059,6 +1183,10 @@ function layoutAgreementColumns(
       );
     if (entries.reduce((sum, entry) => sum + entry.columns.length, 0) === previousCount) break;
   }
+  for (const entry of redundant.length ? entries : [])
+    entry.columns = entry.columns.map((column) =>
+      agreementStacks(column, (c) => c.id, redundant).flat(),
+    );
   const flat = entries.flatMap((entry) => entry.columns.map((members) => ({ entry, members })));
   const count = flat.length;
   const fontSize = components.length > 8 ? 17 : 24;
@@ -1159,8 +1287,16 @@ function layoutAgreementColumns(
   const headerHeight = perspective === 'process' ? 0 : 52;
   const sumHeight = (members: AgreementComponent[]) =>
     members.reduce((sum, c) => sum + heights.get(c.id)!, 0);
+  // 組の部品の間は、線が通らない幅まで詰める。
+  const gapAfter = (members: AgreementComponent[], i: number, gap: number) => {
+    const group = redundant.find((r) => r.members.includes(members[i].id));
+    return group?.members.includes(members[i + 1]?.id)
+      ? Math.min(gap, agreementStackGap([members[i], members[i + 1]]))
+      : gap;
+  };
   const contentHeight = (members: AgreementComponent[], gap: number) =>
-    sumHeight(members) + Math.max(0, members.length - 1) * gap;
+    sumHeight(members) +
+    members.slice(0, -1).reduce((sum, _, i) => sum + gapAfter(members, i, gap), 0);
   // 「詳細」は 1 画面に収める詰め方をせず、上下にも通常の間隔を空ける。
   let gap = shortRows && !parameters ? 3 : 48,
     padding = shortRows ? 34 : 134,
@@ -1227,7 +1363,7 @@ function layoutAgreementColumns(
         headerHeight +
         topPadding +
         (height - headerHeight - inset - contentHeight(members, gap)) / 2;
-      for (const component of members) {
+      for (const [i, component] of members.entries()) {
         const nodeHeight = heights.get(component.id)!;
         nodes.push({
           component,
@@ -1243,8 +1379,8 @@ function layoutAgreementColumns(
               : 'right'
             : 'top',
         });
-        y += nodeHeight + gap;
-        if (compact) top += nodeHeight + compactGap;
+        y += nodeHeight + gapAfter(members, i, gap);
+        if (compact) top += nodeHeight + gapAfter(members, i, compactGap);
       }
       x += widths[column];
       column++;
@@ -1280,7 +1416,16 @@ function layoutAgreementColumns(
       if (upward > 1)
         group.headingInset = Math.min(group.width / 3, 8 + Math.ceil(upward / 2) * 18);
     }
-  return { nodes, groups, steps, width, height, subtitles, ...(parameters ? { parameters } : {}) };
+  return {
+    nodes,
+    groups,
+    steps,
+    width,
+    height,
+    subtitles,
+    ...(parameters ? { parameters } : {}),
+    ...(redundant.length ? { redundant } : {}),
+  };
 }
 
 export interface AgreementPoint {

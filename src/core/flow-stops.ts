@@ -49,7 +49,7 @@ function distances(entry: string, lines: FlowLine[]): Map<string, number> {
   return dist;
 }
 /** 入口ごとの元の終点。止めた後に届くかは、終点ごとにその入口から調べる。 */
-interface FlowEnd {
+export interface FlowEnd {
   entry: string;
   id: string;
 }
@@ -142,6 +142,12 @@ export interface FlowImpact {
   /** その影響が出る流れの入口。 */
   flows: string[];
 }
+/** 流れ（入口）ごとの、部品を止めたときの結果。 */
+export interface FlowOutcomes {
+  entry: string;
+  /** 終点へ続く経路に出る部品だけを持つ。入口は止める対象ではないので含めない。 */
+  parts: Map<string, FlowOutcome>;
+}
 /**
  * その流れでたどれる手順と、手順ごとの次の手順。手順 i（受け手 v）の次に進めるのは、
  * v から始まる、より後に書かれた手順のうち、間にこの流れでたどれる手順が v へ着いていないものだけ。
@@ -223,18 +229,20 @@ export function stepFlowImpacts(
   flows: string[];
   unreached: string[];
   impacts: Map<string, FlowImpact>;
+  outcomes: FlowOutcomes[];
   tooLarge?: true;
 } {
   const flows: string[] = [];
   const unreached: string[] = [];
   const impacts = new Map<string, FlowImpact>();
+  const outcomes: FlowOutcomes[] = [];
   // 自分への手順はどこへも進まず、入口への帰着にもしない。
   const routes = input.routes.map((route) => route.filter((l) => l.source !== l.target));
   const budget = { used: input.spent ?? 0, limit };
   for (const entry of input.entries) {
     const found = routes.map((route) => stepPaths(route, entry, budget));
     if (found.some((p) => !p))
-      return { flows: [], unreached: [], impacts: new Map(), tooLarge: true };
+      return { flows: [], unreached: [], impacts: new Map(), outcomes: [], tooLarge: true };
     const paths = found as NonNullable<(typeof found)[number]>[];
     const all = paths.reduce((sum, p) => sum + p.ends.size, 0);
     if (!all) {
@@ -252,10 +260,13 @@ export function stepFlowImpacts(
         paths[r].steps.flatMap((i) => [route[i].source, route[i].target]),
       ),
     );
+    const results = new Map<string, FlowOutcome>();
+    outcomes.push({ entry, parts: results });
     for (const id of parts) {
       // 入口を外すのは、その入口が起点の流れだけ。別の流れの入口でも、この流れの途中なら止まる対象として数える。
       if (id === entry) continue;
       const lost = lostEnds.get(id) ?? 0;
+      results.set(id, outcomeOf(all, all - lost)!);
       if (!lost) continue;
       const impact: StopImpact = lost === all ? 'stop' : 'partial';
       const known = impacts.get(id);
@@ -264,7 +275,7 @@ export function stepFlowImpacts(
       else if (known.impact === impact) known.flows.push(entry);
     }
   }
-  return { flows, unreached, impacts };
+  return { flows, unreached, impacts, outcomes };
 }
 
 export interface FlowFailure {
@@ -272,6 +283,8 @@ export interface FlowFailure {
   outcome?: FlowOutcome;
   paths: number;
   lostPaths: number;
+  /** 届かなくなった終点と、その入口。 */
+  lost: FlowEnd[];
   /** 止まった部品に触れる線と、止まる前は入口から終点まで通れたのに通れなくなった線。 */
   blocked: Set<string>;
   /** 止まった後も入口から終点まで通れる線。 */
@@ -290,6 +303,7 @@ function readFailure(
     graph.lines.filter((l) => failed.has(l.source) || failed.has(l.target)).map((l) => l.id),
   );
   const alive = aliveEnds(targets, lines, failed);
+  const living = new Set(alive);
   // 入口ごとに、届く終点から逆にたどれる線だけを、残る経路として強調する。
   const remaining = new Set<string>();
   for (const entry of new Set(alive.map((e) => e.entry))) {
@@ -311,6 +325,7 @@ function readFailure(
     outcome: outcomeOf(targets.length, alive.length),
     paths: targets.length,
     lostPaths: targets.length - alive.length,
+    lost: targets.filter((end) => !living.has(end)),
     blocked,
     remaining,
   };

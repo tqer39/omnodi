@@ -14,6 +14,8 @@ import {
   agreementParameterColumnGap,
   agreementParameterWidth,
   agreementReachableBadgeWidth,
+  agreementStackGap,
+  agreementStacks,
   agreementTextLines,
   agreementTextWidth,
   agreementNodeBadge,
@@ -119,7 +121,8 @@ function grid(
     : [{ id: '', label: '', x: 0, y: 0, width: 0, height: 0, tentative: false, undecided: true }];
   const entries = grouped.map((g) => {
     const nodes = base.nodes.filter((n) => n.group === g.id);
-    return { g, nodes: variant === 2 ? nodes.reverse() : nodes };
+    const cells = agreementStacks(nodes, (n) => n.component.id, base.redundant).length;
+    return { g, nodes: variant === 2 ? nodes.reverse() : nodes, cells };
   });
   const regional = base.groups.length > 0;
   const outerMargin = regionMargin + Math.min(2, expansion) * agreementLanePitch;
@@ -131,7 +134,7 @@ function grid(
     .map((e) =>
       regional
         ? Math.min(
-            e.nodes.length > 6 &&
+            e.cells > 6 &&
               base.steps.some(
                 (s) =>
                   e.nodes.some((n) => n.component.id === s.source) !==
@@ -139,9 +142,9 @@ function grid(
               )
               ? 2
               : regionCapacity,
-            Math.ceil(e.nodes.length / 2),
+            Math.ceil(e.cells / 2),
           )
-        : Math.ceil(e.nodes.length / (e.nodes.length > 10 ? 3 : 2)),
+        : Math.ceil(e.cells / (e.cells > 10 ? 3 : 2)),
     )
     .map((count) => (variant === 1 ? Math.max(1, count - 1) : count));
   const columns = Math.min(
@@ -268,31 +271,53 @@ function grid(
           ) * unit,
         );
       });
-      const rowHeight = Math.max(36, ...sizes);
-      const incoming = members.map(
-        (n) =>
-          new Set(base.steps.filter((s) => s.target === n.component.id).map(agreementLineKey)).size,
+      // 1 台あれば動く組は、1 つのますに縦に積む。
+      const stacks = agreementStacks(
+        members.map((n, i) => ({ n, size: sizes[i], font: fonts[i] })),
+        (item) => item.n.component.id,
+        base.redundant,
+      );
+      const stackGap = (stack: (typeof stacks)[number]) =>
+        agreementStackGap(stack.map((item) => item.n.component));
+      const rowHeight = Math.max(
+        36,
+        ...stacks.map(
+          (stack) =>
+            stack.reduce((sum, item) => sum + item.size, 0) + (stack.length - 1) * stackGap(stack),
+        ),
+      );
+      const incoming = stacks.map(
+        (stack) =>
+          new Set(
+            base.steps
+              .filter((s) => stack.some((item) => item.n.component.id === s.target))
+              .map(agreementLineKey),
+          ).size,
       );
       const hub = incoming.findIndex((n) => n >= 8),
-        positions = members.map((_, i) => i);
+        positions = stacks.map((_, i) => i);
       if (hub >= 0) {
         const center =
-          Math.floor((Math.ceil(members.length / count) - 1) / 2) * count +
+          Math.floor((Math.ceil(stacks.length / count) - 1) / 2) * count +
           Math.floor((count - 1) / 2);
         [positions[hub], positions[center]] = [positions[center], positions[hub]];
       }
-      members.forEach((n, i) =>
-        nodes.push({
-          ...n,
-          x: left + (positions[i] % count) * cell,
-          y: top + header + Math.floor(positions[i] / count) * (rowHeight + gap),
-          width: parameterWidth,
-          height: sizes[i],
-          fontSize: fonts[i],
-          badgeSide: 'top',
-        }),
-      );
-      const rowCount = Math.ceil(members.length / count);
+      stacks.forEach((stack, i) => {
+        let y = top + header + Math.floor(positions[i] / count) * (rowHeight + gap);
+        for (const { n, size, font } of stack) {
+          nodes.push({
+            ...n,
+            x: left + (positions[i] % count) * cell,
+            y,
+            width: parameterWidth,
+            height: size,
+            fontSize: font,
+            badgeSide: 'top',
+          });
+          y += size + stackGap(stack);
+        }
+      });
+      const rowCount = Math.ceil(stacks.length / count);
       const height =
         header +
         rowCount * rowHeight +
@@ -338,6 +363,7 @@ function grid(
     groups: base.groups.length ? groups : [],
     steps: base.steps,
     escapes: base.escapes,
+    ...(base.redundant ? { redundant: base.redundant } : {}),
     // 「詳細」は列の間を広げるので、区画の右の枠まで図に入れる。
     width: Math.max(
       width,
@@ -471,7 +497,19 @@ function routeGrid(
   const headings = map.groups.map(agreementHeadingBounds);
   const frames = agreementGroupBorders(map.groups);
   const nodeMarks = map.nodes.filter((n) => tentative(n.component.facts)).map(agreementNodeBadge);
-  const fixed = [...map.nodes, ...headings, ...nodeMarks];
+  // 仮の印の分だけ広げた組の間にも線を通さない。周りの空き 20px を含めて間がふさがる大きさにする。
+  const seams = (map.redundant ?? []).flatMap((group) => {
+    const members = map.nodes
+      .filter((n) => group.members.includes(n.component.id))
+      .sort((a, b) => a.y - b.y);
+    return members.slice(1).flatMap((n, i) => {
+      const top = members[i].y + members[i].height;
+      return n.y - top > 40
+        ? [{ x: n.x + 20, y: top + 20, width: n.width - 40, height: n.y - top - 40 }]
+        : [];
+    });
+  });
+  const fixed = [...map.nodes, ...headings, ...nodeMarks, ...seams];
   const result = new Map<string, AgreementLine>();
   const vertices: AgreementPoint[] = [];
   const vertexCache = new Map<string, boolean>();
