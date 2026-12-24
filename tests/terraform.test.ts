@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { readFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { importTerraformJSON, importTerraformRepository } from '../src/terraform/index.js';
+import { spawnSync } from 'node:child_process';
+import {
+  importTerraformJSON,
+  importTerraformRepository,
+  TerraformInputError,
+} from '../src/terraform/index.js';
 const repository = new URL('../examples/terraform', import.meta.url).pathname;
 // betterleaks の generic-password は「password: '文字列'」を拾うので、漏れ検査用の値は変数で渡す。
 const sentinel = 'SENTINEL';
@@ -1022,4 +1027,248 @@ test('ECSのCPU・メモリ・実行方式・希望タスク数は安全な確�
     for (const key of ['cpu', 'memory', 'requiresCompatibilities', 'launchType', 'desiredCount'])
       assert.equal(resource.attributes[key], undefined);
   }
+});
+
+/** 架空の Terraform のフォルダーを作り、終わったら消す。 */
+async function withFiles(
+  files: Record<string, string>,
+  run: (directory: string) => Promise<void>,
+): Promise<void> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'omnodi-import-'));
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(directory, name)), { recursive: true });
+      await writeFile(path.join(directory, name), content);
+    }
+    await run(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+const messages = (d: Awaited<ReturnType<typeof importTerraformRepository>>, code: string) =>
+  d.diagnostics.filter((item) => item.code === code).map((item) => item.message);
+
+test('plan の complete が true のときだけ読み切れたとみなし、失敗した plan は拒否する', async () => {
+  assert.deepEqual(importTerraformJSON(await fixture()).diagnostics, []);
+  for (const [complete, expected] of [
+    [false, /complete が false/],
+    [undefined, /complete がない/],
+    ['true', /complete がない/],
+  ] as const) {
+    const d = importTerraformJSON({ ...(await fixture()), complete });
+    assert.equal(messages(d, 'TF_PLAN_INCOMPLETE').length, 1);
+    assert.match(messages(d, 'TF_PLAN_INCOMPLETE')[0]!, expected);
+    assert.equal(d.resources.length, 13);
+  }
+  const errored = { ...(await fixture()), errored: true };
+  assert.throws(() => importTerraformJSON(errored), TerraformInputError);
+  // state には complete がないため、plan の診断を出さない。
+  const state = await importTerraformRepository({ repository, json: 'fixture-state.json' });
+  assert.deepEqual(state.diagnostics, []);
+});
+test('0 要素で終わった取り込みを診断に残す', async () => {
+  const plan = { format_version: '1.2', complete: true, planned_values: { root_module: {} } };
+  for (const input of [plan, { format_version: '1.0', values: {} }])
+    assert.equal(messages(importTerraformJSON(input), 'TF_EMPTY').length, 1);
+  await withFiles({ 'README.md': '' }, async (directory) => {
+    const d = await importTerraformRepository({ repository: directory });
+    assert.equal(messages(d, 'TF_EMPTY').length, 1);
+  });
+});
+test('読み飛ばした .tf.json と外部 module を、JSON の有無で書き分けて診断に残す', async () => {
+  await withFiles(
+    {
+      'main.tf': 'module "orders" {\n  source = "example/orders/aws"\n}\n',
+      'extra.tf.json': '{}',
+      'plan.json': JSON.stringify(await fixture()),
+    },
+    async (directory) => {
+      assert.deepEqual(
+        messages(await importTerraformRepository({ repository: directory }), 'TF_SOURCE'),
+        [
+          'extra.tf.json は .tf.json のため読んでいません。',
+          'module.orders は外部 module のため、中身を読んでいません。',
+        ],
+      );
+      assert.deepEqual(
+        messages(
+          await importTerraformRepository({ repository: directory, json: 'plan.json' }),
+          'TF_SOURCE',
+        ),
+        [
+          'extra.tf.json は .tf.json のため、ソース位置を読んでいません。',
+          '外部 module のソース位置は未解決です。',
+        ],
+      );
+    },
+  );
+});
+test('閉じていない引用符だけを診断に残し、正しい書き方は知らせない', async () => {
+  const after = '\nresource "aws_s3_bucket" "after" {}\n';
+  const unclosed = [
+    'resource "aws_s3_bucket" "a" {\n  bucket = "x\n}',
+    'resource "aws_s3_bucket" "a" {\n  bucket = "${var.x"\n}',
+    'resource "aws_s3_bucket" "a" {\n  bucket = "${lower("x)}"\n}',
+  ];
+  for (const source of unclosed)
+    await withFiles({ 'main.tf': source + after }, async (directory) => {
+      const found = messages(
+        await importTerraformRepository({ repository: directory }),
+        'TF_SOURCE',
+      );
+      assert.equal(found.length, 1, source);
+      assert.match(found[0]!, /^main\.tf:2 の引用符が閉じていない/);
+    });
+  const closed = [
+    '"a \\" b"',
+    '"$${not} %%{not}"',
+    '"${lookup(var.m, "key", "}")}"',
+    '"${join(",", [\n  "a", # "メモ\n  "b",\n])}"',
+    '"${jsonencode({ a = { b = "${var.x}" } })}"',
+    '"%{ if var.x }a%{ endif }"',
+    '<<-EOT\n  閉じない " 引用符\n  EOT',
+  ];
+  for (const value of closed)
+    await withFiles(
+      { 'main.tf': `# " コメント\nlocals {\n  v = ${value}\n}${after}` },
+      async (directory) => {
+        const d = await importTerraformRepository({ repository: directory });
+        assert.deepEqual(messages(d, 'TF_SOURCE'), [], value);
+        assert.equal(d.resources.length, 1, value);
+      },
+    );
+});
+test('load_balancer_type で ALB・NLB・GWLB を分け、確かめられない値を ALB としない', async () => {
+  const typeOf = (values: object, extra: object = {}) =>
+    importTerraformJSON({
+      format_version: '1.0',
+      values: {
+        root_module: {
+          resources: [{ address: 'aws_lb.web', type: 'aws_lb', values, ...extra }],
+        },
+      },
+    }).resources[0]!;
+  assert.equal(typeOf({ load_balancer_type: 'application' }).type, 'aws.alb');
+  assert.equal(typeOf({ load_balancer_type: 'network' }).type, 'aws.nlb');
+  assert.equal(typeOf({ load_balancer_type: 'gateway' }).type, 'aws.gwlb');
+  for (const unknown of [
+    typeOf({}),
+    typeOf({ load_balancer_type: 'SENTINEL' }),
+    typeOf({ load_balancer_type: 'network' }, { sensitive_values: { load_balancer_type: true } }),
+  ]) {
+    assert.equal(unknown.type, 'aws_lb');
+    assert.ok(unknown.unresolved?.some((v) => v.startsWith('load_balancer_type が未確定')));
+    assert.ok(!JSON.stringify(unknown).includes('SENTINEL'));
+  }
+  const input = await fixture();
+  input.resource_changes.push({
+    address: 'aws_lb.web',
+    change: { after_unknown: { load_balancer_type: true } },
+  });
+  const planned = importTerraformJSON(input);
+  assert.equal(
+    planned.resources.find((r) => r.provenance?.address === 'aws_lb.web')?.type,
+    'aws_lb',
+  );
+  await withFiles(
+    {
+      'main.tf': [
+        'resource "aws_lb" "omitted" {}',
+        'resource "aws_alb" "nlb" {\n  load_balancer_type = "network"\n}',
+        'resource "aws_lb" "variable" {\n  load_balancer_type = var.type\n}',
+      ].join('\n'),
+    },
+    async (directory) => {
+      const d = await importTerraformRepository({ repository: directory });
+      assert.deepEqual(
+        d.resources.map((r) => r.type),
+        ['aws.alb', 'aws.nlb', 'aws_lb'],
+      );
+    },
+  );
+});
+test('手元の絶対パスを取り込み結果に残さず、URL の repository は残す', async () => {
+  await withFiles(
+    {
+      'env/main.tf': 'resource "aws_vpc" "main" {}\n',
+      'plan.json': JSON.stringify(await fixture()),
+    },
+    async (directory) => {
+      for (const json of [undefined, 'plan.json']) {
+        const d = await importTerraformRepository({
+          repository: directory,
+          root: path.join(directory, 'env'),
+          json,
+        });
+        assert.ok(!JSON.stringify(d).includes(path.basename(directory)));
+        assert.equal(d.resources[0]?.provenance?.root, 'env');
+      }
+      const outside = await importTerraformRepository({
+        repository: path.join(directory, 'env'),
+        root: directory,
+        json: path.join(directory, 'plan.json'),
+      });
+      assert.equal(outside.resources[0]?.provenance?.root, undefined);
+    },
+  );
+  const repositoryOf = async (value: string) =>
+    importTerraformJSON(await fixture(), { repository: value }).resources[0]?.provenance
+      ?.repository;
+  for (const value of ['/home/example/infra', 'C:\\example\\infra', '~/infra', 'file:///infra'])
+    assert.equal(await repositoryOf(value), undefined, value);
+  const url = 'https://git.example.com/sample/infra';
+  assert.equal(await repositoryOf(url), url);
+});
+test('CLI の import は診断を標準エラーと DSL のコメントに出し、入力の誤りだけを 1 にする', async () => {
+  const { parseDSL } = await import('../src/core/parser.js');
+  const plan = await fixture();
+  await withFiles(
+    {
+      'plan.json': JSON.stringify({ ...plan, complete: false }),
+      'errored.json': JSON.stringify({ ...plan, errored: true }),
+      'complete.json': JSON.stringify(plan),
+      'odd\nname.tf.json': '{}',
+    },
+    async (directory) => {
+      const dsl = path.join(directory, 'out.infra');
+      const out = path.join(directory, 'out.json');
+      const run = (...args: string[]) =>
+        spawnSync(
+          process.execPath,
+          [
+            '--import',
+            'tsx',
+            'src/cli.ts',
+            'import',
+            directory,
+            ...args,
+            '--out',
+            out,
+            '--dsl',
+            dsl,
+          ],
+          { encoding: 'utf8' },
+        );
+      const incomplete = run('--json', 'plan.json');
+      assert.equal(incomplete.status, 0);
+      assert.match(incomplete.stderr, /TF_PLAN_INCOMPLETE/);
+      assert.match(await readFile(out, 'utf8'), /TF_PLAN_INCOMPLETE/);
+      const source = await readFile(dsl, 'utf8');
+      assert.match(source, /^# 取り込みの診断 \[TF_SOURCE\] odd name\.tf\.json/);
+      assert.match(source, /^# 取り込みの診断 \[TF_PLAN_INCOMPLETE\]/m);
+      assert.deepEqual(parseDSL(source).diagnostics, []);
+      await rm(dsl);
+      for (const args of [
+        ['--json', 'errored.json'],
+        ['--root', 'missing'],
+        ['--root', 'plan.json'],
+      ]) {
+        const failed = run(...args);
+        assert.equal(failed.status, 1, args.join(' '));
+        assert.match(failed.stderr, /errored が true|フォルダーが見つかりません/);
+        assert.ok(!failed.stderr.includes(directory));
+        await assert.rejects(readFile(dsl));
+      }
+    },
+  );
 });

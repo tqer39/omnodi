@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Attributes, Diagram, Provenance, Resource } from '../core/model.js';
 import { definitionAddress, readSources, staticLiteral, type Sources } from './source.js';
@@ -27,8 +27,6 @@ const types: Record<string, string> = {
   aws_organizations_policy_attachment: 'aws.organization-policy-attachment',
   aws_vpc: 'vpc',
   aws_subnet: 'subnet',
-  aws_lb: 'aws.alb',
-  aws_alb: 'aws.alb',
   aws_instance: 'aws.ec2',
   aws_ecs_cluster: 'aws.ecs-cluster',
   aws_ecs_service: 'aws.ecs-service',
@@ -90,6 +88,33 @@ function clean(values: Obj, sensitive: Obj): Attributes {
       attrs[key] = value;
   }
   return attrs;
+}
+/** 入力の誤りで取り込めないことを、手元のパスを含まない文で伝える。 */
+export class TerraformInputError extends Error {}
+/** 手元のパスは利用者名などを含み得るため、出典として残さない。URL などの名前は残す。 */
+function sourceRepository(repository: string | undefined): string | undefined {
+  return repository !== undefined &&
+    // win32 の判定は / で始まるパスも絶対パスとみなす。
+    (path.win32.isAbsolute(repository) || /^(?:~|file:)/i.test(repository))
+    ? undefined
+    : repository;
+}
+const loadBalancerTypes = new Map<unknown, string>([
+  ['application', 'aws.alb'],
+  ['network', 'aws.nlb'],
+  ['gateway', 'aws.gwlb'],
+]);
+/** 種類を確かめられないロードバランサーは、ALB と決めつけず undefined を返す。 */
+function resourceType(item: Item, kind: Provenance['kind']): string | undefined {
+  if (!['aws_lb', 'aws_alb'].includes(item.type)) return types[item.type];
+  if (
+    hasSensitive(item.sensitive.load_balancer_type) ||
+    hasSensitive(item.unknown.load_balancer_type)
+  )
+    return undefined;
+  const value = item.values.load_balancer_type;
+  // provider の既定は application。JSON には既定値も入るため、欠けていれば未確定とする。
+  return loadBalancerTypes.get(value === undefined && kind === 'static' ? 'application' : value);
 }
 interface Item {
   address: string;
@@ -165,6 +190,7 @@ function build(items: Item[], kind: Provenance['kind'], context: TerraformContex
     ];
   });
   const d = empty();
+  const repository = sourceRepository(context.repository);
   const ids = new Map<string, string>();
   const ambiguousIds = new Set<string>();
   const raw = new Map(items.map((i) => [i.address, i]));
@@ -172,7 +198,7 @@ function build(items: Item[], kind: Provenance['kind'], context: TerraformContex
     const source = context.sources?.definitions.get(definitionAddress(address));
     return {
       kind,
-      repository: context.repository,
+      repository,
       root: context.root,
       commit: context.commit,
       address,
@@ -191,7 +217,7 @@ function build(items: Item[], kind: Provenance['kind'], context: TerraformContex
       attributes: {},
       provenance: {
         kind,
-        repository: context.repository,
+        repository,
         root: context.root,
         commit: context.commit,
         address,
@@ -263,16 +289,22 @@ function build(items: Item[], kind: Provenance['kind'], context: TerraformContex
     )
       attributes.account = item.values.id;
     attributes.terraformType = item.type;
+    const type = resourceType(item, kind);
     const resource: Resource = {
       id: item.address,
-      type: types[item.type] ?? item.type,
+      type: type ?? item.type,
       label: item.address,
       parentId: parent,
       attributes,
       provenance: provenance(item.address),
       unresolved: [],
     };
-    if (!types[item.type]) resource.unresolved!.push('未対応の Terraform リソース種別');
+    if (!type)
+      resource.unresolved!.push(
+        ['aws_lb', 'aws_alb'].includes(item.type)
+          ? 'load_balancer_type が未確定のため、ALB・NLB・GWLB のどれかは未解決'
+          : '未対応の Terraform リソース種別',
+      );
     if (!resource.provenance?.file) resource.unresolved!.push('ソース位置は未解決');
     if (item.provider && /^[\w.-]+$/.test(item.provider)) attributes.provider = item.provider;
     if (hasSensitive(item.unknown))
@@ -606,6 +638,15 @@ function build(items: Item[], kind: Provenance['kind'], context: TerraformContex
           for (const subnet of resolve(value(item, 'subnet_id')))
             get(subnet).attributes.subnetVisibility = 'public';
   for (const message of context.sources?.warnings ?? []) warn(d, 'TF_SOURCE', message);
+  // JSON には宣言の中身も入るため、欠けるのはソース位置だけになる。
+  for (const skipped of context.sources?.skipped ?? [])
+    warn(d, 'TF_SOURCE', kind === 'static' ? skipped.content : skipped.position);
+  if (!d.resources.length)
+    warn(
+      d,
+      'TF_EMPTY',
+      '取り込んだ要素は 0 件です。構成が空なのか、読む場所や入力が違うのかは判断できません。',
+    );
   const safeId = (address: string): string => 'tf_' + Buffer.from(address, 'utf8').toString('hex');
   for (const resource of d.resources) {
     resource.id = safeId(resource.id);
@@ -634,6 +675,10 @@ export function importTerraformJSON(input: unknown, context: TerraformContext = 
   if (!kind)
     throw new Error(
       'Terraform plan/state の show -json 形式が必要です。raw tfstate は未対応です。',
+    );
+  if (kind === 'plan' && document.errored === true)
+    throw new TerraformInputError(
+      '失敗した plan（errored が true）は取り込めません。エラーを直して plan を作り直してください。',
     );
   const changes = new Map(
     arr(document.resource_changes).map((r) => [str(obj(r).address), obj(obj(r).change)]),
@@ -702,7 +747,16 @@ export function importTerraformJSON(input: unknown, context: TerraformContext = 
       config(obj(obj(call).module), prefix + 'module.' + name + '.');
   };
   config(obj(obj(document.configuration).root_module));
-  return build(items, kind, context);
+  const d = build(items, kind, context);
+  if (kind === 'plan' && document.complete !== true)
+    warn(
+      d,
+      'TF_PLAN_INCOMPLETE',
+      document.complete === false
+        ? 'plan の complete が false のため、構成をすべて読み切れていません。plan にない要素を「存在しない」とは判断できません。'
+        : 'plan に complete がないため、構成をすべて読み切れたとは言えません。plan にない要素を「存在しない」とは判断できません。',
+    );
+  return d;
 }
 async function readCommit(repository: string): Promise<string | undefined> {
   const validHash = (candidate: string | undefined): string | undefined =>
@@ -754,9 +808,20 @@ export async function importTerraformRepository(
   options: TerraformRepositoryOptions,
 ): Promise<Diagram> {
   const repository = path.resolve(options.repository);
-  const root = options.root ?? '.';
-  const sources = await readSources(repository, root);
-  const context = { repository, root, commit: await readCommit(repository), sources };
+  const directory = path.resolve(repository, options.root ?? '.');
+  if (!(await stat(directory).catch(() => undefined))?.isDirectory())
+    throw new TerraformInputError(
+      '取り込むフォルダーが見つかりません。リポジトリの指定と、--root（リポジトリからの相対パス）を確認してください。',
+    );
+  const sources = await readSources(repository, directory);
+  // 絶対パスの --root も、手元のパスを残さないようリポジトリからの相対パスにする。
+  const relative = path.relative(repository, directory) || '.';
+  const inside = relative.split(path.sep)[0] !== '..' && !path.isAbsolute(relative);
+  const context = {
+    root: inside ? relative : undefined,
+    commit: await readCommit(repository),
+    sources,
+  };
   if (options.json) {
     let data: unknown;
     try {
