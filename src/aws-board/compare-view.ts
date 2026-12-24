@@ -1,28 +1,28 @@
 import { boardMaxBytes, readAWSBoard, type AWSBoard } from '../core/aws-board.js';
 import {
-  absentAfter,
-  absentBefore,
-  changeTypeLabels,
   compareAWSBoards,
   compareScenarios,
-  compareStatusLabels,
-  comparisonSummary,
-  type BoardChange,
-  type BoardComparison,
-  type CompareItem,
   type CompareScenario,
 } from '../core/aws-board-compare.js';
+import {
+  absentAfter,
+  absentBefore,
+  compareMarkLabels,
+  compareStatusLabels,
+  comparisonSummary,
+  type CompareChange,
+  type Comparison,
+} from '../core/comparison.js';
 import { boardSinglePoints } from '../core/aws-board-failure.js';
 import { layoutAWSBoard, type BoardLayout } from '../core/aws-board-layout.js';
-import { button, compareMarkLabels, drawBoard, esc } from './draw.js';
+import { sideLabels, sides, tableHTML, type Side } from '../compare/table.js';
+import { button, esc } from '../html.js';
+import { drawBoard } from './draw.js';
 
 export interface NamedBoard {
   board: AWSBoard;
   name: string;
 }
-type Side = 'before' | 'after';
-const sides = ['before', 'after'] as const;
-const sideLabels: Record<Side, string> = { before: '修正前', after: '修正後' };
 /** 図の見出しは 12px なので、画面上で 14px になる倍率で描く。 */
 const figureScale = 14 / 12;
 
@@ -39,14 +39,14 @@ interface Loaded extends NamedBoard {
   note?: string;
 }
 interface Result {
-  comparison: BoardComparison;
+  comparison: Comparison;
   scenarios: CompareScenario[];
   figures: Record<
     Side,
     {
       layout: BoardLayout;
       points: ReturnType<typeof boardSinglePoints>;
-      changes: Map<string, BoardChange['change']>;
+      changes: Map<string, CompareChange['change']>;
       /** 印の行が高さの上限に入らず、印を付けずに描いた理由。 */
       plain?: string;
     }
@@ -106,40 +106,6 @@ function compute(before: AWSBoard, after: AWSBoard): Result {
     figures: { before: figure(before, 'before'), after: figure(after, 'after') },
   };
 }
-
-const notesHTML = (notes: string[]) =>
-  notes.length ? `<ul>${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : '';
-const rowHTML = (
-  heading: string,
-  before: string,
-  after: string,
-  notes: string[],
-  className: string,
-) =>
-  // 狭い幅では行を格子に並べ替えるため、表としての役割を明示して残す。
-  `<tr role="row" class="${className}"><th role="rowheader" scope="row">${heading}</th><td role="cell">${esc(before)}</td><td role="cell">${esc(after)}</td><td role="cell" class="compare-notes">${notesHTML(notes)}</td></tr>`;
-const itemHTML = (item: CompareItem) =>
-  rowHTML(
-    `<span class="compare-status ${item.status}">${compareStatusLabels[item.status]}</span> ${esc(item.label)}`,
-    item.before,
-    item.after,
-    item.notes,
-    `compare-item ${item.status}`,
-  ).replace('<tr ', `<tr data-item="${esc(item.id)}" `);
-/** 図の中に 1 か所の位置があるのは部品と線だけ。枠と SG は表だけで示す。 */
-const locatable = (change: BoardChange) => change.type === 'part' || change.type === 'line';
-const changeHTML = (change: BoardChange, index: number, selected?: number) => {
-  const text = `${compareMarkLabels[change.change]} ${changeTypeLabels[change.type]}：${change.label}`;
-  return rowHTML(
-    locatable(change)
-      ? button(text, `compare-change:${index}`, `aria-pressed="${selected === index}"`)
-      : esc(text),
-    change.before === undefined ? absentBefore : 'ある',
-    change.after === undefined ? absentAfter : 'ある',
-    change.details,
-    'compare-change',
-  );
-};
 
 /**
  * 2 つの図を見比べる画面。判定はすべて compare と同じ処理の結果を使い、ここでは決めない。
@@ -207,7 +173,7 @@ export function mountComparison(
         .map(option)
         .join('');
     const chosen = scenarios.find((s) => s.item.id === scenario);
-    return `<p>${esc(comparisonSummary(comparison))}</p><table class="compare-table" role="table"><caption>判定と変えたところ</caption><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">項目</th><th role="columnheader" scope="col">修正前</th><th role="columnheader" scope="col">修正後</th><th role="columnheader" scope="col">内訳</th></tr></thead><tbody role="rowgroup">${comparison.items.map(itemHTML).join('')}</tbody><tbody role="rowgroup" class="compare-changes"><tr role="row"><th role="rowheader" colspan="4" scope="rowgroup">${comparison.changes.length ? `変えたところ ${comparison.changes.length} 件。部品と線は、押すと左右の図がその場所へ動きます。` : '図の違いはありません'}</th></tr>${comparison.changes.map((c, i) => changeHTML(c, i, selected)).join('')}</tbody></table><p class="compare-scope">${esc(comparison.scope)}</p><section class="compare-figures-area" aria-label="左右の図"><div class="compare-controls"><label>止まったら<select id="compare-scenario" data-focus="compare-scenario"><option value="">選ばない（通常の図）</option><optgroup label="AZ・リージョン">${options('zone')}</optgroup><optgroup label="部品">${options('part')}</optgroup></select></label><div class="compare-switch" role="group" aria-label="表示する図">${sides.map((side) => button(sideLabels[side], `compare-show:${side}`, `aria-pressed="${shown === side}"`)).join('')}</div></div><p class="compare-outcome" role="status">${chosen ? `<strong>${compareStatusLabels[chosen.item.status]}</strong> ${esc(chosen.item.label)}：修正前 ${esc(chosen.item.before)} → 修正後 ${esc(chosen.item.after)}${chosen.item.notes.length ? `（${esc(chosen.item.notes.join('、'))}）` : ''}` : ''}</p><p class="compare-legend">枠の外側の線：実線＝${compareMarkLabels.add}、破線＝${compareMarkLabels.remove}、点線＝${compareMarkLabels.modify}。赤い枠＝違反、▲＝止まると全体停止、△＝止まると一部停止。</p><div class="compare-figures">${sides.map((side) => figureHTML(side, current)).join('')}</div></section>`;
+    return `<p>${esc(comparisonSummary(comparison))}</p>${tableHTML(comparison, selected, '部品と線は、押すと左右の図がその場所へ動きます。')}<p class="compare-scope">${esc(comparison.scope)}</p><section class="compare-figures-area" aria-label="左右の図"><div class="compare-controls"><label>止まったら<select id="compare-scenario" data-focus="compare-scenario"><option value="">選ばない（通常の図）</option><optgroup label="AZ・リージョン">${options('zone')}</optgroup><optgroup label="部品">${options('part')}</optgroup></select></label><div class="compare-switch" role="group" aria-label="表示する図">${sides.map((side) => button(sideLabels[side], `compare-show:${side}`, `aria-pressed="${shown === side}"`)).join('')}</div></div><p class="compare-outcome" role="status">${chosen ? `<strong>${compareStatusLabels[chosen.item.status]}</strong> ${esc(chosen.item.label)}：修正前 ${esc(chosen.item.before)} → 修正後 ${esc(chosen.item.after)}${chosen.item.notes.length ? `（${esc(chosen.item.notes.join('、'))}）` : ''}` : ''}</p><p class="compare-legend">枠の外側の線：実線＝${compareMarkLabels.add}、破線＝${compareMarkLabels.remove}、点線＝${compareMarkLabels.modify}。赤い枠＝違反、▲＝止まると全体停止、△＝止まると一部停止。</p><div class="compare-figures">${sides.map((side) => figureHTML(side, current)).join('')}</div></section>`;
   }
   function render(focus?: string): void {
     root.hidden = !open;

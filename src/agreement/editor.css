@@ -245,3 +245,76 @@
     padding-inline: clamp(0px, calc((100vw - 1280px) / 4), 24px);
   }
 }
+
+/* 「章を比べる」を、章の選択の隣に置く。 */
+header:has(#compare-chapters) h1 {
+  margin-right: auto;
+}
+@media (max-width: 700px) {
+  /* 行を増やすと図の枠が低くなるので、見出しの行に置く。 */
+  header:has(#compare-chapters) {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+  header:has(#compare-chapters) h1 {
+    flex: 1;
+  }
+  header:has(#compare-chapters) .chapter-label {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+/* 章の選択より高いボタンで行が伸び、下の欄の大きさが変わるのを防ぐ。 */
+#compare-chapters {
+  margin-block: -6px;
+}
+#flow-editor.comparing > :not(#agreement-comparison) {
+  display: none !important;
+}
+.compare-perspectives {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+#agreement-comparison :is(.compare-file, .compare-controls) label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+#agreement-comparison .compare-file label[hidden] {
+  display: none;
+}
+#agreement-comparison button[aria-pressed='true'] {
+  border: 2px solid var(--accent);
+  font-weight: 700;
+}
+#agreement-comparison .compare-file select {
+  max-width: 100%;
+}
+#agreement-comparison .compare-scroll {
+  background: var(--paper);
+}
+/* 部品の上の「仮」に掛からないよう、線を外へ太くせず、部品との間を塗って目立たせる。 */
+.mark-frame.compare-selected .change-box {
+  fill: var(--accent);
+  stroke-width: 3;
+}
+.mark-frame.failed .change-box {
+  fill: var(--danger);
+  stroke: var(--danger);
+  stroke-width: 3;
+}
+.edge.compare-selected path {
+  stroke: var(--accent);
+  stroke-width: 5;
+}
+.edge.compare-selected .badge-leader {
+  stroke-width: 1;
+}
+@media print {
+  #compare-chapters {
+    display: none;
+  }
+}

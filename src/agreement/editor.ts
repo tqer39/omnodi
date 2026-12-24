@@ -14,6 +14,7 @@ import { agreementPerspectives } from '../core/model.js';
 import type { Agreement, AgreementPerspective } from '../core/model.js';
 import type { EditorOptions } from '../core/agreement-editor.js';
 import { perspectiveLabels, factLabels, factText } from '../core/agreement-view.js';
+import { mountAgreementComparison, type NamedDesign } from './compare-view.js';
 import { mountAgreement } from './view.js';
 import type { AgreementViewState } from './view.js';
 import { downloadFile, sharedHTML, standaloneSVG, usedAgreementIcons } from './share.js';
@@ -45,11 +46,12 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
   root.addEventListener('input', () => {
     inputTouched = true;
   });
-  root.innerHTML = `<header class="editor-heading"><div><h1>白紙から流れを書く</h1><p>役割で書く。書いた順に、図で確かめる。</p></div><div class="editor-actions"><button type="button" id="undo" disabled>変更を取り消す</button><details class="file-menu"><summary>メニュー</summary><div class="file-menu-content"><label class="open-draft">保存した設計を開く<input type="file" id="open" accept=".json,.infra,application/json"></label><button type="button" id="save">ファイルに保存</button><button type="button" id="edit-dsl">DSL を編集</button><fieldset><legend>ダウンロード・印刷</legend><label><input id="hide-free" type="checkbox" checked>共有 HTML に「自由に動かす」を出さない</label><div id="source-sharing" hidden><label><input id="include-private-source" type="checkbox"><span>非公開のコードとの対応も含める</span></label><div id="source-sharing-summary" role="status" tabindex="0" aria-label="書き出しに含まれるコードの情報"></div><p>印刷も同じ指定に従います。「ファイルに保存」と DSL は再編集用で、常にすべての対応を含みます。</p></div><button type="button" id="export-html">HTML をダウンロード</button><button type="button" id="export-svg">この観点・章の SVG をダウンロード</button><button type="button" id="print">印刷</button></fieldset></div></details></div></header>
+  root.innerHTML = `<header class="editor-heading"><div><h1>白紙から流れを書く</h1><p>役割で書く。書いた順に、図で確かめる。</p></div><div class="editor-actions"><button type="button" id="undo" disabled>変更を取り消す</button><details class="file-menu"><summary>メニュー</summary><div class="file-menu-content"><label class="open-draft">保存した設計を開く<input type="file" id="open" accept=".json,.infra,application/json"></label><button type="button" id="compare-files">別の設計と比べる</button><button type="button" id="save">ファイルに保存</button><button type="button" id="edit-dsl">DSL を編集</button><fieldset><legend>ダウンロード・印刷</legend><label><input id="hide-free" type="checkbox" checked>共有 HTML に「自由に動かす」を出さない</label><div id="source-sharing" hidden><label><input id="include-private-source" type="checkbox"><span>非公開のコードとの対応も含める</span></label><div id="source-sharing-summary" role="status" tabindex="0" aria-label="書き出しに含まれるコードの情報"></div><p>印刷も同じ指定に従います。「ファイルに保存」と DSL は再編集用で、常にすべての対応を含みます。</p></div><button type="button" id="export-html">HTML をダウンロード</button><button type="button" id="export-svg">この観点・章の SVG をダウンロード</button><button type="button" id="print">印刷</button></fieldset></div></details></div></header>
     <section id="dsl-panel" hidden><label>DSL の編集<textarea id="dsl-source" rows="12" spellcheck="false"></textarea></label><button id="apply-dsl" type="button">DSL を反映</button><button id="close-dsl" type="button">閉じる</button></section>
     <section class="writing" aria-label="流れの入力"><form id="flow-form"><label>誰が<input name="source" list="roles" required maxlength="120" placeholder="利用者"></label><label>誰に<input name="target" list="roles" required maxlength="120" placeholder="受付 API"></label><label class="action-field">何をする<input name="action" required maxlength="240" placeholder="申し込みを送る"></label><label>観点<select name="perspective">${agreementPerspectives.map((p) => `<option value="${p}">${perspectiveLabels[p]}</option>`).join('')}</select></label><label>通信の意図<select name="intent"><option value="allow">届ける設計</option><option value="block">止める設計</option></select></label><label>流れの状態<select name="status"><option value="tentative">仮</option><option value="confirmed">確定</option></select></label><button type="submit">流れを追加</button></form><datalist id="roles"></datalist><p class="writing-help">同じ名前は同じ部品です。例：受付 API から記録と通知へ分岐できます。観点ごとに必要な流れを追加してください。区画だけを仮置きし、通信・認証・権限の値は補いません。</p><p id="editor-status" role="status" aria-live="polite"></p><p id="editor-error" role="alert"></p></section>
     <section class="draft-summary" aria-label="設計の残件"><p id="remaining"></p><details><summary>書いた流れと部品を見直す</summary><ol id="written-steps"></ol><h2>部品の区画</h2><p>確定するのは区画名だけです。CIDR・権限などの未定は残ります。</p><div id="component-facts"></div></details></section>
-    <div id="agreement-root"></div>`;
+    <div id="agreement-root"></div>
+    <div id="agreement-comparison" hidden></div>`;
   const el = <T extends HTMLElement = HTMLElement>(selector: string) =>
     root.querySelector<T>(selector)!;
   el('.writing').insertAdjacentHTML(
@@ -272,6 +274,7 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
     if (agreement.flows.length)
       dispose = mountAgreement(preview, agreement, '書いた流れを確かめる', viewState, {
         printPrivateSource: includePrivate,
+        compareChapters: () => compare('openChapters'),
       });
     else {
       preview.innerHTML =
@@ -498,9 +501,7 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       if (file.size > agreementDraftMaxBytes)
         throw new Error('設計ファイルは 2 MB 以下にしてください。');
       const text = await file.text();
-      const next = file.name.toLowerCase().endsWith('.infra')
-        ? { agreement: fromDSL(text), options }
-        : readAgreementSession(text);
+      const next = readDesign(file.name, text);
       if (started !== revision)
         throw new Error('読み込み中に設計が変わりました。もう一度ファイルを選んでください。');
       change(next.agreement, true, undefined, null, next.options);
@@ -511,6 +512,75 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       input.value = '';
     }
   });
+  function readDesign(name: string, text: string) {
+    return name.toLowerCase().endsWith('.infra')
+      ? { agreement: fromDSL(text), options }
+      : readAgreementSession(text);
+  }
+  const comparison = mountAgreementComparison(el('#agreement-comparison'), {
+    read: readDesign,
+    close: () => leaveComparison(),
+    edit: (after, chapterId, perspective) => {
+      const chapterIndex = after.agreement.flows
+        .flatMap((f) => f.chapters)
+        .findIndex((c) => c.id === chapterId);
+      const known = dispose?.getState();
+      // 見ていた章と観点のままなら、読んでいた手順の位置も残す。
+      const state: AgreementViewState =
+        after.agreement === agreement &&
+        known?.chapterIndex === chapterIndex &&
+        known.perspective === perspective
+          ? known
+          : {
+              detailed: false,
+              build: false,
+              free: false,
+              ...known,
+              chapterIndex,
+              perspective,
+              preferredPerspective: perspective,
+              position: 0,
+              camera: { x: 0, y: 0, scale: 1 },
+              choices: {},
+              choicesByContext: {},
+            };
+      if (after.agreement === agreement) {
+        leaveComparison(state);
+        return;
+      }
+      leaveComparison();
+      try {
+        change(after.agreement, true, undefined, state, after.options);
+        message(
+          `修正後の設計「${after.name}」を開きました。「変更を取り消す」で、編集していた設計に戻せます。`,
+        );
+      } catch (cause) {
+        error(cause);
+      }
+    },
+  });
+  function compare(how: 'openChapters' | 'openFiles'): void {
+    try {
+      requireAppliedDSL();
+    } catch (cause) {
+      error(cause);
+      return;
+    }
+    // 隠れている間に再生が進まないよう、描き直して止める。
+    render(false);
+    const design: NamedDesign = { agreement, options, name: '編集中の設計' };
+    const state = dispose?.getState();
+    el<HTMLDetailsElement>('.file-menu').open = false;
+    root.classList.add('comparing');
+    comparison[how](design, state?.chapterIndex ?? 0, state?.perspective ?? 'process');
+  }
+  /** 隠れている間は大きさを測れないので、戻ったときに図を描き直す。 */
+  function leaveComparison(state?: AgreementViewState): void {
+    root.classList.remove('comparing');
+    render(false, undefined, state);
+    (root.querySelector<HTMLElement>('#compare-chapters') ?? el('.file-menu > summary')).focus();
+  }
+  el('#compare-files').addEventListener('click', () => compare('openFiles'));
   function renderFactKeys(selectedKey?: string): void {
     const owner = el<HTMLSelectElement>('#fact-form [name=owner]').value;
     const item = [

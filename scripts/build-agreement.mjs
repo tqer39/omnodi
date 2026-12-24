@@ -24,14 +24,14 @@ export async function agreementHTML(agreement, title) {
 
 export async function editorHTML() {
   return bundleHTML(
-    `import { mountAgreementEditor } from './src/agreement/editor.ts'; import './src/agreement/icons.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; const root = document.querySelector('#agreement-root'); root.id = 'flow-editor'; mountAgreementEditor(root);`,
+    `import { mountAgreementEditor } from './src/agreement/editor.ts'; import './src/agreement/icons.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; import './src/compare/style.css'; const root = document.querySelector('#agreement-root'); root.id = 'flow-editor'; mountAgreementEditor(root);`,
     'Omnodi — 白紙から流れを書く',
   );
 }
 
 export async function awsBoardHTML() {
   return bundleHTML(
-    `import { mountAWSBoard } from './src/aws-board/view.ts'; import './src/aws-board/style.css'; const root = document.querySelector('#agreement-root'); root.id = 'aws-board'; mountAWSBoard(root);`,
+    `import { mountAWSBoard } from './src/aws-board/view.ts'; import './src/aws-board/style.css'; import './src/compare/style.css'; const root = document.querySelector('#agreement-root'); root.id = 'aws-board'; mountAWSBoard(root);`,
     'Omnodi — AWS 構成図',
   );
 }
@@ -42,7 +42,7 @@ export async function entryHTML() {
   const legacy = template.replace('__OMNODI_MODEL__', 'null');
   const aws = (await awsBoardHTML()).html;
   return bundleHTML(
-    `import { mountEntry } from './src/entry/view.ts'; import './src/agreement/icons.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; import './src/entry/style.css'; mountEntry(document.querySelector('#agreement-root'), ${JSON.stringify({ legacy, aws })});`,
+    `import { mountEntry } from './src/entry/view.ts'; import './src/agreement/icons.ts'; import './src/agreement/style.css'; import './src/agreement/editor.css'; import './src/compare/style.css'; import './src/entry/style.css'; mountEntry(document.querySelector('#agreement-root'), ${JSON.stringify({ legacy, aws })});`,
     'Omnodi — 用途を選ぶ',
     true,
   );

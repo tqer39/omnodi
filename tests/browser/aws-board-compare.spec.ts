@@ -16,7 +16,8 @@ import {
   type AWSBoard,
 } from '../../src/core/aws-board.js';
 import { layoutAWSBoard } from '../../src/core/aws-board-layout.js';
-import { compareAWSBoards, compareStatusLabels } from '../../src/core/aws-board-compare.js';
+import { compareAWSBoards } from '../../src/core/aws-board-compare.js';
+import { compareStatusLabels } from '../../src/core/comparison.js';
 const offline = new URL('../../artifacts/aws-board/editor.html', import.meta.url).href;
 const source = (name: string) =>
   readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
@@ -436,6 +437,13 @@ test('入れ替えた図・修正前・書きかけを、案内からも「取�
   await restore(page);
   await expect(page.locator('#board-guide')).not.toContainText('つなぐ先を選びます');
   await expectDraft(page, name);
+  // 配置中に戻しても、置く操作は持ち越さない。
+  await editFiles(page, 'before.json', before, after);
+  await page.locator('[data-action="pick:s3"]').click();
+  await expect(page.locator('#board-guide')).toContainText('置く場所を選びます');
+  await restore(page);
+  await expect(page.locator('#board-guide')).not.toContainText('置く場所を選びます');
+  await expectDraft(page, name);
   // 戻したことを取り消すと、図と修正前がそろって入れ替えた後に戻る。
   await undo(page);
   await expect(added).toBeVisible();
@@ -494,6 +502,8 @@ test('今の図と比べる相手だけを選び直したときも、元の修�
   await expect(page.locator('.compare-file').first()).toContainText('other.json');
   await page.getByRole('button', { name: '修正後を編集' }).click();
   await expect(baselineBar(page)).toContainText('other.json');
+  await expect(baselineBar(page)).toContainText('修正前だけを、選んだファイルに入れ替えました');
+  await expect(baselineBar(page)).not.toContainText('編集中だった図と修正前を');
   await expect(page.locator('#board-name')).toHaveValue('書きかけの名前');
   await undo(page);
   await expectDraft(page, name);

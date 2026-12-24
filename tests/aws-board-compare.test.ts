@@ -21,12 +21,8 @@ import {
   type BoardAZ,
 } from '../src/core/aws-board.js';
 import { boardRemainingAZs } from '../src/core/aws-board-failure.js';
-import {
-  compareAWSBoards,
-  compareScenarios,
-  comparisonExitCode,
-  comparisonLines,
-} from '../src/core/aws-board-compare.js';
+import { compareAWSBoards, compareScenarios } from '../src/core/aws-board-compare.js';
+import { comparisonExitCode, comparisonLines } from '../src/core/comparison.js';
 import { inspectAWSBoard, inspectionExitCode } from '../src/core/inspection.js';
 import { generateAWSRequirements, initialAnswers } from '../src/core/aws-requirements.js';
 
@@ -338,7 +334,7 @@ test('CLI compare: 例の出力と終了コード 0・2・3・1', () => {
     assert.equal(cli(...args).status, 1, args.join(' '));
   const agreement = cli(two, 'examples/agreement-order.infra');
   assert.equal(agreement.status, 1);
-  assert.match(agreement.stderr, /比べられるのは AWS 構成図だけです/);
+  assert.match(agreement.stderr, /AWS 構成図と合意用の設計は比べられません/);
 });
 test('比較: 部品を動かさず枠を変えて水準の例外が外れたときも、取り消したとは言わない', () => {
   const board = configureBoard(generateAWSRequirements(initialAnswers()), 3, 2);

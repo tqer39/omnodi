@@ -59,7 +59,8 @@ import {
 } from '../core/inspection.js';
 import { boardStopTable, stopTableHTML } from '../core/stop-table.js';
 import { mountComparison } from './compare-view.js';
-import { button, drawBoard, esc } from './draw.js';
+import { drawBoard } from './draw.js';
+import { button, esc } from '../html.js';
 
 const securityKinds = ['waf', 'kms', 'secrets', 'vault', 'lockedvault'];
 const securityLabels: Record<string, string> = {
@@ -123,7 +124,7 @@ export function mountAWSBoard(root: HTMLElement): void {
   // 修正前は保存形式に足さず、画面を開いている間だけ持つ。
   let baseline: { board: AWSBoard; name: string } | undefined;
   /** 直前の「修正後を編集」で入れ替える前の図と編集内容。画面で戻せることを案内する間だけ持つ。 */
-  let replaced: { board: AWSBoard; session: Session } | undefined;
+  let replaced: { board: AWSBoard; session: Session; boardChanged: boolean } | undefined;
   /** 図の履歴には残らない編集内容。図を丸ごと入れ替えるときは、図と組にして履歴へ入れる。 */
   function snapshot() {
     return {
@@ -166,7 +167,7 @@ export function mountAWSBoard(root: HTMLElement): void {
         () => {
           baseline = before;
           // 失うものがない入れ替えでは、前の入れ替えの案内を消さない。
-          if (!nothing) replaced = previous;
+          if (!nothing) replaced = { ...previous, boardChanged: after !== previous.board };
           if (after !== previous.board) resetInteraction();
         },
         previous.session,
@@ -262,7 +263,7 @@ export function mountAWSBoard(root: HTMLElement): void {
     root.querySelector<HTMLElement>('.board-entry')!.hidden = comparison.open;
     el('board-baseline').hidden = !(baseline || replaced) || requirementsOpen || comparison.open;
     el('board-baseline').innerHTML =
-      `${replaced ? `<p role="status">編集中だった図と修正前を、比べたファイルに入れ替えました。書きかけの名前と例外の理由も含めて、元に戻せます。</p>${button('入れ替える前に戻す', 'restore-replaced')}${button('この案内を閉じる', 'dismiss-replaced')}` : ''}${
+      `${replaced ? `<p role="status">${replaced.boardChanged ? '編集中だった図と修正前を、比べたファイルに入れ替えました。書きかけの名前と例外の理由も含めて、元に戻せます。' : '修正前だけを、選んだファイルに入れ替えました。編集中の図はそのままです。元の修正前に戻せます。'}</p>${button('入れ替える前に戻す', 'restore-replaced')}${button('この案内を閉じる', 'dismiss-replaced')}` : ''}${
         baseline
           ? `<p>修正前：<strong>${esc(baseline.name)}</strong>。ここからの編集が修正後になります。修正前はこの画面の中だけにあり、再読み込みすると消えます。</p>${button('修正前と比べる', 'compare-baseline')}${button('修正前を外す', 'clear-baseline')}`
           : ''

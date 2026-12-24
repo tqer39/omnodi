@@ -190,7 +190,7 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
 }
 
 /** 1 台あれば動く組は冗長化の欄から読むので、読まなかったものの書き方を変える。 */
-const agreementUnread = (redundant: boolean) => [
+export const agreementUnread = (redundant: boolean) => [
   redundant ? '冗長化の欄の値（「1 台あれば動く」を除く）' : '冗長化の欄の値',
   'IAM の中身',
   '実際の設定',
