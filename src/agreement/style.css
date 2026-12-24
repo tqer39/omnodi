@@ -662,8 +662,10 @@ nav button {
   border-bottom: 4px solid var(--accent);
 }
 .preview-key {
-  border: 3px solid var(--preview);
+  /* 図を押し下げないよう、高さを取らない outline で囲む。 */
+  outline: 3px solid var(--preview);
   border-radius: 4px;
+  margin-left: 3px;
   padding: 0 6px;
   width: 27em;
   max-width: 100%;
