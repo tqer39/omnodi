@@ -175,7 +175,7 @@ export function agreementTextWidth(text: string): number {
   return [...graphemes.segment(text)].reduce((sum, { segment }) => sum + graphemeWidth(segment), 0);
 }
 /**
- * 「詳細」の値の折り返し。空白・「：」・「／」・「、」の後と「（」の前だけで改行し、
+ * 「詳細」の値の折り返し。空白・「：」・「／」の後と「（」の前だけで改行し、
  * 英字の識別子（dynamodb:PutItem など）や「（仮）」を途中で切らない。
  */
 export function agreementWords(text: string): string[] {
@@ -191,9 +191,9 @@ export function agreementWords(text: string): string[] {
       words.push(' ');
       continue;
     }
-    if (/^[（「(]$/.test(segment) && word) flush();
+    if (segment === '（' && word) flush();
     word += segment;
-    if (/^[：／、。，]$/.test(segment)) flush();
+    if (/^[：／]$/.test(segment)) flush();
   }
   flush();
   return words;
@@ -581,7 +581,7 @@ const parameterColumns = (nodeWidth: number) => Math.max(2, Math.floor((nodeWidt
 export function agreementParameterRows(
   component: AgreementComponent,
   nodeWidth: number,
-): { full: string; lines: string[]; tentative: boolean; shortened: boolean }[] {
+): { full: string; lines: string[]; tentative: boolean; shortened: boolean; undecided: boolean }[] {
   const columns = parameterColumns(nodeWidth);
   const facts = agreementParameterFacts(component);
   const rows = facts.slice(0, agreementParameterLimit).map((f) => {
@@ -590,7 +590,13 @@ export function agreementParameterRows(
     const lines = shortened
       ? shortAgreementWords(full, columns, 4, f.state === 'tentative')
       : agreementWordLines(full, columns);
-    return { full, lines, tentative: f.state === 'tentative', shortened };
+    return {
+      full,
+      lines,
+      tentative: f.state === 'tentative',
+      shortened,
+      undecided: f.state === 'undecided',
+    };
   });
   const rest = facts.slice(agreementParameterLimit);
   if (rest.length)
@@ -599,6 +605,7 @@ export function agreementParameterRows(
       lines: [`ほか${rest.length}件`],
       tentative: tentative(rest),
       shortened: true,
+      undecided: rest.every((f) => f.state === 'undecided'),
     });
   return rows;
 }

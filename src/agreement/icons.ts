@@ -62,4 +62,4 @@ export const agreementIcons: Record<AgreementIconType, string> = {
 };
 registerAgreementIcons(agreementIcons);
 // 書き出しを待たせないよう先に読み込む。失敗しても書き出しのときに読み直す。
-agreementIconsReady().catch(() => undefined);
+agreementIconsReady(Object.keys(agreementIcons) as AgreementIconType[]).catch(() => undefined);

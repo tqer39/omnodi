@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -431,4 +431,149 @@ test('画面でアイコンを読み込めなくても、使わない図は書�
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+// 単体テストはビルドの前に走るため、書き出したテンプレートを使う検査はビルド後のこちらで行う。
+test('CLI は --detail parameters で詳細を初期表示にし、既存の指定は parameterView を持たない', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-parameters-cli-'));
+  try {
+    const data = (detail: string) => {
+      const output = join(folder, `${detail}.html`);
+      exportFile('html', output, detail, 'process');
+      return JSON.parse(
+        readFileSync(output, 'utf8').match(
+          /<script type="application\/json" id="agreement-data">([\s\S]*?)<\/script>/,
+        )![1],
+      );
+    };
+    const parameters = data('parameters');
+    expect(parameters.initial.parameterView).toBe(true);
+    expect(parameters.initial.detailed).toBe(true);
+    expect('parameterView' in data('full').initial).toBe(false);
+    const wrong = spawnSync(
+      process.execPath,
+      [
+        'dist/cli.js',
+        'html',
+        input,
+        '--style',
+        'agreement',
+        '--detail',
+        'detail',
+        '--out',
+        join(folder, 'wrong.html'),
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(wrong.status).toBe(1);
+    expect(wrong.stderr).toMatch(/simple\/full\/parameters/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('詳細の未定の設定値は、表示中の処理の両端の部品だけに出し、部品の大きさは変えない', async ({
+  page,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-parameters-undecided-'));
+  try {
+    const source = join(folder, 'undecided.infra');
+    writeFileSync(
+      source,
+      readFileSync(input, 'utf8').replace(
+        'fact encryption state=confirmed value="保存時に暗号化"',
+        'fact encryption state=confirmed value="保存時に暗号化"\n      fact memory state=undecided',
+      ),
+    );
+    const html = join(folder, 'undecided.html');
+    execFileSync(process.execPath, [
+      'dist/cli.js',
+      'html',
+      source,
+      '--style',
+      'agreement',
+      '--detail',
+      'parameters',
+      '--perspective',
+      'process',
+      '--out',
+      html,
+    ]);
+    await page.goto(pathToFileURL(html).href);
+    const store = page.locator('.node[data-component=store]');
+    const frame = () =>
+      store
+        .locator('rect')
+        .evaluate((r) => ['x', 'y', 'width', 'height'].map((k) => r.getAttribute(k)));
+    const overview = await frame();
+    // 全体像では出さない。
+    await expect(store.locator('.node-parameter', { hasText: 'メモリ：未定' })).toHaveCount(0);
+    // 予約データへ書き込む手順（4 番目）では、受け手の部品に出す。
+    for (let i = 0; i < 4; i++) await page.locator('#next').click();
+    await expect(page.locator('.edge.active')).toHaveAttribute('data-target', 'store');
+    await expect(store.locator('.node-parameter', { hasText: 'メモリ：未定' })).toHaveCount(1);
+    expect(await frame()).toEqual(overview);
+    // 関係のない手順では、また出さない。
+    await page.locator('#next').click();
+    await expect(page.locator('.edge.active')).not.toHaveAttribute('data-target', 'store');
+    await expect(store.locator('.node-parameter', { hasText: 'メモリ：未定' })).toHaveCount(0);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('画面の書き出しは、使わないアイコンを読み込めなくても止めない', async ({ page }) => {
+  // Vite は 4KB を超える SVG だけを URL で渡す。図で使わず 4KB を超える KMS の読み込みを失敗させる。
+  await page.route('**/src/assets/aws-kms.svg*', (route) =>
+    route.request().url().includes('?import')
+      ? route.continue()
+      : route.fulfill({ status: 503, body: '' }),
+  );
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-parameters-unused-'));
+  try {
+    await page.goto(`${base}/flow-editor.html`);
+    await page.locator('#open').setInputFiles(input);
+    await page.locator('#detail [data-value=parameters]').click();
+    await page.locator('.file-menu').evaluate((menu) => {
+      (menu as HTMLDetailsElement).open = true;
+    });
+    const download = page.waitForEvent('download');
+    await page.locator('#export-svg').click();
+    const file = join(folder, 'parameters.svg');
+    await (await download).saveAs(file);
+    const svg = readFileSync(file, 'utf8');
+    expect(svg).toContain('<image ');
+    expect(svgReferences(svg)).toEqual([]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('画面の書き出しは、アイコンを待つ間に観点を変えても、押した時点の観点で書き出す', async ({
+  page,
+}) => {
+  // 画像の本体の読み込みを遅らせ、書き出しがアイコンを待つ間に観点を切り替える。
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/src/assets/aws-*.svg*', async (route) => {
+    if (route.request().url().includes('?import')) return route.continue();
+    await gate;
+    return route.continue();
+  });
+  await page.goto(`${base}/flow-editor.html`);
+  await page.locator('#open').setInputFiles(input);
+  await page.locator('#perspectives [data-value=process]').click();
+  await page.locator('#detail [data-value=parameters]').click();
+  await page.locator('.file-menu').evaluate((menu) => {
+    (menu as HTMLDetailsElement).open = true;
+  });
+  const download = page.waitForEvent('download');
+  await page.locator('#export-svg').click();
+  await page.locator('#perspectives [data-value=network]').click();
+  await expect(page.locator('#perspectives [data-value=network]')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  release();
+  expect((await download).suggestedFilename()).toMatch(/^omnodi-process-/);
 });

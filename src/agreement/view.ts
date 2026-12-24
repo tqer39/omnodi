@@ -924,7 +924,11 @@ export function mountAgreement(
           const block = agreementParameterBlock(c, labelLines.length, n.fontSize, n.width);
           const top = n.y + (n.height - block.height) / 2 + 10;
           const center = n.x + n.width / 2;
-          const rows = agreementParameterRows(c, n.width);
+          // 未定の設定値は、表示中の処理の両端の部品だけに出す。高さは配置で確保したまま変えない。
+          // 全文は図の下の「未定の情報」に残る。
+          const rows = agreementParameterRows(c, n.width).filter(
+            (r) => !r.undecided || nodeCurrent,
+          );
           const sub = agreementParameterSubtitle(c, n.width);
           if (visible(c.id))
             omittedSubtitles.push(

@@ -275,51 +275,6 @@ test('詳細は同じ部品と区画のまま部品を高く広くし、間隔�
       }
 });
 
-test('CLI は --detail parameters で詳細を初期表示にし、既存の指定は parameterView を持たない', () => {
-  const folder = mkdtempSync(join(tmpdir(), 'omnodi-parameters-'));
-  try {
-    const run = (detail: string) =>
-      spawnSync(
-        process.execPath,
-        [
-          '--import',
-          'tsx',
-          'src/cli.ts',
-          'html',
-          'examples/agreement-parameters.infra',
-          '--style',
-          'agreement',
-          '--detail',
-          detail,
-          '--out',
-          join(folder, `${detail}.html`),
-        ],
-        { encoding: 'utf8' },
-      );
-    const data = (detail: string) =>
-      JSON.parse(
-        read(join(folder, `${detail}.html`)).match(
-          /<script type="application\/json" id="agreement-data">([\s\S]*?)<\/script>/,
-        )![1],
-      );
-    // テンプレートがない環境ではビルドを案内するので、その場合は書き出しを確かめない。
-    const result = run('parameters');
-    if (result.status !== 0) {
-      assert.match(result.stderr, /mise run build/);
-      return;
-    }
-    assert.equal(data('parameters').initial.parameterView, true);
-    assert.equal(data('parameters').initial.detailed, true);
-    assert.equal(run('full').status, 0);
-    assert.equal('parameterView' in data('full').initial, false);
-    const wrong = run('detail');
-    assert.equal(wrong.status, 1);
-    assert.match(wrong.stderr, /simple\/full\/parameters/);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
-
 test('公式スキルの詳細の例は検証に通り、AWS 以外の部品にはアイコンを付けない', () => {
   const reference = read('skills/omnodi/references/parameters.md');
   const [example] = [...reference.matchAll(/```text\r?\n([\s\S]*?)```/g)].map((m) => m[1]);
@@ -382,6 +337,9 @@ test('詳細の折り返しは空白・「：」・「／」の後と「（」�
   ]);
   assert.ok(Math.abs(agreementLongestWord('IAM の権限：dynamodb:PutItem') - (15 + 0.6)) < 1e-9);
   assert.deepEqual(agreementWordLines('タイムアウト：10 秒', 20), ['タイムアウト：10 秒']);
+  // 「(」や「、」では切らない。入る語はまとめて次の行へ送る。
+  assert.deepEqual(agreementWordLines('foo abcdefghij(klmn)', 16), ['foo', 'abcdefghij(klmn)']);
+  assert.deepEqual(agreementWordLines('値あ、値い「値う」', 20), ['値あ、値い「値う」']);
   // 語の間に残す空白も幅に数え、幅を超える行を作らない。
   assert.deepEqual(agreementWordLines('ab cd', 4), ['ab', 'cd']);
   assert.deepEqual(agreementWordLines('ab cd', 5), ['ab cd']);

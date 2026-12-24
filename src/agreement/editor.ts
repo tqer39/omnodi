@@ -164,18 +164,16 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
   el('#export-html').addEventListener('click', async () => {
     try {
       requireAppliedDSL();
-      // アイコンを使う図だけが読み込みを待つ。使わない図は読み込みに失敗しても書き出せる。
-      if (usedAgreementIcons(share().agreement).length) await agreementIconsReady();
       if (!agreement.flows.length) throw new Error('流れを書いてから書き出してください。');
-      downloadFile(
-        sharedHTML({
-          agreement: share().agreement,
-          title: '合意用の設計',
-          allowFree: !el<HTMLInputElement>('#hide-free').checked,
-        }),
-        'omnodi-agreement.html',
-        'text/html;charset=utf-8',
-      );
+      // 押した時点の設計と指定で書き出す。アイコンの読み込みを待つ間に編集されても変えない。
+      const data = {
+        agreement: share().agreement,
+        title: '合意用の設計',
+        allowFree: !el<HTMLInputElement>('#hide-free').checked,
+      };
+      // 使うアイコンだけを待つ。使わない図とアイコンは、読み込みに失敗しても書き出しを止めない。
+      await agreementIconsReady(usedAgreementIcons(data.agreement));
+      downloadFile(sharedHTML(data), 'omnodi-agreement.html', 'text/html;charset=utf-8');
       message('共有用 HTML をダウンロードしました。');
     } catch (cause) {
       error(cause);
@@ -192,10 +190,11 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
     let release: ReturnType<typeof mountAgreement> | undefined;
     try {
       requireAppliedDSL();
-      // アイコンを使う図だけが読み込みを待つ。使わない図は読み込みに失敗しても書き出せる。
-      if (usedAgreementIcons(share().agreement).length) await agreementIconsReady();
-      const state = dispose!.getState();
-      release = mountAgreement(holder, share().agreement, '合意用の設計', {
+      // 押した時点の設計と表示中の観点・章で書き出す。アイコンを待つ間の操作で変えない。
+      const state = dispose.getState();
+      const shared = share().agreement;
+      await agreementIconsReady(usedAgreementIcons(shared));
+      release = mountAgreement(holder, shared, '合意用の設計', {
         ...state,
         position: 0,
         build: false,

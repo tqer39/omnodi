@@ -8,32 +8,30 @@ let icons: Partial<Record<AgreementIconType, string>> = {};
 export function registerAgreementIcons(map: Partial<Record<AgreementIconType, string>>): void {
   icons = map;
 }
-let pending: Promise<void> | undefined;
+const loading = new Map<AgreementIconType, Promise<void>>();
+async function inline(type: AgreementIconType, url: string): Promise<void> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`アイコンを読み込めません（${response.status}）：${url}`);
+  const text = await response.text();
+  icons = { ...icons, [type]: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}` };
+}
 /**
  * Vite の開発サーバーはアイコンを URL で渡すため、読み込んで data URL に置き換える。
- * 書き出しの前に待ち、HTML と SVG に外部の参照を残さない。失敗は覚えず、次に呼んだときに読み直す。
+ * 書き出しの前に、その図で使う種類だけを待つ。使わないアイコンの失敗で書き出しを止めない。
+ * 失敗は覚えず、次に呼んだときに読み直す。
  */
-export function agreementIconsReady(): Promise<void> {
-  const entries = Object.entries(icons);
-  if (entries.every(([, url]) => url.startsWith('data:'))) return Promise.resolve();
-  pending ??= Promise.all(
-    entries.map(async ([type, url]) => {
-      if (url.startsWith('data:')) return [type, url] as const;
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`アイコンを読み込めません（${response.status}）：${url}`);
-      const text = await response.text();
-      return [type, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`] as const;
+export function agreementIconsReady(types: readonly AgreementIconType[]): Promise<void> {
+  return Promise.all(
+    types.map((type) => {
+      const url = icons[type];
+      if (!url || url.startsWith('data:')) return undefined;
+      let task = loading.get(type);
+      if (!task) {
+        task = inline(type, url).finally(() => loading.delete(type));
+        loading.set(type, task);
+      }
+      return task;
     }),
-  ).then(
-    (inlined) => {
-      registerAgreementIcons(Object.fromEntries(inlined));
-      pending = undefined;
-    },
-    (cause: unknown) => {
-      pending = undefined;
-      throw cause;
-    },
-  );
-  return pending;
+  ).then(() => undefined);
 }
 export const agreementIcon = (type: AgreementIconType): string | undefined => icons[type];
