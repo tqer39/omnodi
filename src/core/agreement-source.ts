@@ -1,5 +1,6 @@
 import type {
   Agreement,
+  AgreementComponent,
   AgreementSource,
   AgreementStep,
   AgreementTrace,
@@ -16,6 +17,7 @@ import {
   traceStates,
   traceItemStates,
 } from './agreement-names.js';
+import { codeLikeTerms } from './code-terms.js';
 import type { FixHint } from './diagnostic-fix.js';
 
 type Row = Record<string, unknown>;
@@ -385,16 +387,35 @@ export function agreementSourceLink(
   return `${repository}/blob/${source.commit}/${file}#L${item.lines[0]}-L${item.lines[1]}`;
 }
 
-/** 取り除く対応があるか。公開だけの図と、含めると明示した場合は取り除かない。 */
-function removesPrivateSource(agreement: Agreement, includePrivate: boolean): boolean {
-  return (
-    !includePrivate &&
-    hasAgreementSource(agreement) &&
-    !(
-      (agreement.sources ?? []).every(isPublic) &&
-      agreementSteps(agreement).every((step) => !step.trace || isPublicTrace(agreement, step.trace))
-    )
-  );
+const hasCode = (component: AgreementComponent): boolean => !!component.code?.length;
+/** 書き出しで残すか除くかを決める情報があるか。空の code は、コードの外の相手を表すだけ。 */
+export const hasAgreementCodeInfo = (agreement: Agreement): boolean =>
+  hasAgreementSource(agreement) || agreement.components.some(hasCode);
+
+export interface AgreementShareOptions {
+  /** 公開と書いていない対応と code も、すべて含める。 */
+  includePrivate?: boolean;
+  /** 公開と書いていない code も含める。trace と source の扱いは変えない。 */
+  includeCode?: boolean;
+  /** 公開と書いたものも含め、コードの情報をすべて除く。 */
+  excludeAll?: boolean;
+}
+type Share = boolean | AgreementShareOptions;
+const shareOptions = (share: Share): AgreementShareOptions =>
+  typeof share === 'boolean' ? { includePrivate: share } : share;
+
+/** 残してよい情報の判定。どのリポジトリのものか書いていなければ、残さない側に倒す。 */
+function shareRules(agreement: Agreement, share: Share) {
+  const { includePrivate = false, includeCode = false, excludeAll = false } = shareOptions(share);
+  const sources = new Map((agreement.sources ?? []).map((source) => [source.id, source]));
+  return {
+    source: (source: AgreementSource) => !excludeAll && (includePrivate || isPublic(source)),
+    trace: (trace: AgreementTrace) =>
+      !excludeAll && (includePrivate || isPublicTrace(agreement, trace)),
+    code: ({ source }: AgreementComponent) =>
+      !excludeAll &&
+      (includePrivate || includeCode || (source !== undefined && isPublic(sources.get(source)))),
+  };
 }
 
 // location.file には手元のパスが入り得る。診断用の位置は共有先で使わない。
@@ -427,22 +448,28 @@ export function withoutSourcePaths(diagram: Diagram): Diagram {
   ) as Diagram;
 }
 
-/** 非公開と未指定の対応を、渡すデータそのものから取り除く。元の設計は変更しない。 */
-export function shareableAgreement(agreement: Agreement, includePrivate = false): Agreement {
-  // 対応のない図は従来の書き出しと同じデータを渡す。
-  if (!hasAgreementSource(agreement)) return agreement;
-  if (!removesPrivateSource(agreement, includePrivate)) return withoutLocation(agreement);
-  const sources = (agreement.sources ?? []).filter(isPublic);
+/** 公開と書いていない対応と code を、渡すデータそのものから取り除く。元の設計は変更しない。 */
+export function shareableAgreement(agreement: Agreement, share: Share = false): Agreement {
+  // コードの情報のない図は従来の書き出しと同じデータを渡す。
+  if (!hasAgreementCodeInfo(agreement)) return agreement;
+  const keeps = shareRules(agreement, share);
+  const sources = (agreement.sources ?? []).filter(keeps.source);
+  const kept = new Set(sources.map((source) => source.id));
   const shared: Agreement = {
     ...agreement,
-    // 部品の code も参照先を持つため、どちらのリポジトリのものか分からなければ残さない。
-    components: agreement.components.map(({ code: _code, ...component }) => component),
+    components: agreement.components.map((component) => {
+      if (component.code === undefined) return component;
+      const { code, source, ...rest } = component;
+      if (code.length && !keeps.code(component)) return rest;
+      // 除いた source の名前も残さない。
+      return { ...rest, code, ...(source !== undefined && kept.has(source) ? { source } : {}) };
+    }),
     flows: agreement.flows.map((flow) => ({
       ...flow,
       chapters: flow.chapters.map((chapter) => ({
         ...chapter,
         steps: chapter.steps.map((step) => {
-          if (!step.trace || isPublicTrace(agreement, step.trace)) return step;
+          if (!step.trace || keeps.trace(step.trace)) return step;
           const { trace: _trace, ...rest } = step;
           return rest;
         }),
@@ -487,8 +514,20 @@ export function agreementSourceSummary(agreement: Agreement): string[] {
         ...items.flatMap((item) => [item.description, item.response, item.reason]),
       ]),
     ),
-    ...row('部品の参照先', unique(agreement.components.flatMap((c) => c.code ?? []))),
+    ...row('部品の参照先（code）', unique(agreement.components.flatMap((c) => c.code ?? []))),
   ];
+}
+
+/** 読み手に見える文。公開と明示した情報の欄と、画面に出ない ID は対象にしない。 */
+function sharedTexts(shared: Agreement, title: string, skipped: string[]): string[] {
+  const texts: string[] = [title];
+  const keys = ['sources', 'code', 'id', 'branch', 'source', 'target', ...skipped];
+  JSON.stringify(shared, (key, value: unknown) => {
+    if (keys.includes(key)) return undefined;
+    if (typeof value === 'string') texts.push(value);
+    return value;
+  });
+  return texts;
 }
 
 /** 手順の文に手で書いた名前は自動で消せないため、残る値を書き出す前に知らせる。 */
@@ -498,9 +537,12 @@ function remainingSourceTerms(original: Agreement, shared: Agreement, title: str
     step.trace && !steps.get(step.id)?.trace ? [step.trace] : [],
   );
   const items = removed.flatMap((trace) => trace.items);
+  const keptSources = new Set((shared.sources ?? []).map((source) => source.id));
+  const keptCode = new Set(shared.components.flatMap((c) => c.code ?? []));
   const terms = [
+    ...original.components.flatMap((c) => c.code ?? []).filter((code) => !keptCode.has(code)),
     ...(original.sources ?? [])
-      .filter((source) => !isPublic(source))
+      .filter((source) => !keptSources.has(source.id))
       .flatMap((source) => [
         source.commit,
         source.repository
@@ -514,13 +556,7 @@ function remainingSourceTerms(original: Agreement, shared: Agreement, title: str
     ),
     ...items.flatMap((item) => [item.file, item.function ?? item.id, item.response]),
   ];
-  const texts: string[] = [title];
-  JSON.stringify(shared, (key, value: unknown) => {
-    // 公開と明示した対応と、画面に出ない ID は対象にしない。
-    if (['sources', 'trace', 'id', 'branch', 'source', 'target'].includes(key)) return undefined;
-    if (typeof value === 'string') texts.push(value);
-    return value;
-  });
+  const texts = sharedTexts(shared, title, ['trace']);
   // 短い語は普通の文にも現れるため、知らせる対象を 4 文字以上に絞る。
   return [...new Set(terms)].filter(
     (term): term is string =>
@@ -531,23 +567,35 @@ function remainingSourceTerms(original: Agreement, shared: Agreement, title: str
 /** 共有先へ渡すデータと、その前に示す説明を同じ判定から作る。 */
 export function prepareAgreementShare(
   agreement: Agreement,
-  includePrivate = false,
+  share: Share = false,
   title = '',
 ): { agreement: Agreement; notice: string[] } {
-  if (!hasAgreementSource(agreement)) return { agreement, notice: [] };
-  const shared = shareableAgreement(agreement, includePrivate);
-  const removes = removesPrivateSource(agreement, includePrivate);
-  const count = (value: Agreement) =>
+  const shared = shareableAgreement(agreement, share);
+  const steps = (value: Agreement) =>
     agreementSteps(value).filter((step) => step.trace !== undefined).length;
-  const removed = count(agreement) - count(shared);
+  const removedSteps = steps(agreement) - steps(shared);
+  const removedSources = (agreement.sources?.length ?? 0) - (shared.sources?.length ?? 0);
+  const removedCode = agreement.components.filter(
+    (component, index) => hasCode(component) && !hasCode(shared.components[index]!),
+  );
+  const { excludeAll } = shareOptions(share);
   const included = agreementSourceSummary(shared);
-  const remaining = !removes ? [] : remainingSourceTerms(agreement, shared, title);
+  const remaining = remainingSourceTerms(agreement, shared, title);
+  const known = [...remaining, ...shared.components.flatMap((c) => c.code ?? [])];
+  const written = [
+    ...new Set(sharedTexts(shared, title, ['file', 'function']).flatMap(codeLikeTerms)),
+  ].filter((term) => !known.includes(term));
   return {
     agreement: shared,
     notice: [
-      ...(removes
+      ...(removedSteps || removedSources
         ? [
-            `非公開または公開範囲の指定がないコードとの対応を取り除きます（${removed} 手順、部品の参照先を含む）。`,
+            `${excludeAll ? 'コード' : '非公開または公開範囲の指定がないコード'}との対応を取り除きます（${removedSteps} 手順）。`,
+          ]
+        : []),
+      ...(removedCode.length
+        ? [
+            `部品の参照先（code）を取り除きます（${removedCode.length} 部品：${removedCode.map((c) => c.label).join('、')}）。${excludeAll ? '' : '残るのは、visibility=public の source を部品の source に書いた code だけです。'}`,
           ]
         : []),
       ...(remaining.length
@@ -555,9 +603,16 @@ export function prepareAgreementShare(
             `注意：取り除いた対応と同じ語が、図の題名・部品・手順の文に残ります。共有してよいか確かめてください：${remaining.join('、')}`,
           ]
         : []),
+      ...(written.length
+        ? [
+            `注意：Terraform のアドレスかファイル名に見える語が、図の文に残ります。図の文は取り除かないので、共有してよいか確かめてください：${written.join('、')}`,
+          ]
+        : []),
       ...(included.length
         ? ['書き出しに含まれるコードの情報：', ...included.map((line) => `- ${line}`)]
-        : ['書き出しにコードの情報は含まれません。']),
+        : hasAgreementCodeInfo(agreement)
+          ? ['書き出しにコードの情報の欄は含まれません。']
+          : []),
     ],
   };
 }

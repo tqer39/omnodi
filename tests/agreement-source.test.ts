@@ -62,9 +62,9 @@ test('digest は任意で、往復しても残り、非公開の対応と一緒�
 });
 
 test('書かれていない図には source と trace を補わず、共有でも同じデータを使う', () => {
-  for (const file of ['order', 'branch', 'audience']) {
+  for (const file of ['redundant', 'branch', 'audience']) {
     const agreement = sample(readFileSync(`examples/agreement-${file}.infra`, 'utf8')).agreement!;
-    assert(!('sources' in agreement));
+    assert(!('sources' in agreement) && agreement.components.every((c) => !c.code?.length));
     assert(steps(agreement).every((step) => !('trace' in step)));
     assert.equal(shareableAgreement(agreement), agreement);
     assert.deepEqual(prepareAgreementShare(agreement), { agreement, notice: [] });
@@ -346,7 +346,7 @@ test('公開だけの図や、非公開を含めると明示した書き出し�
     assert.deepEqual(agreement, before);
   }
   // 対応のない図は、これまでどおり同じデータを渡す。
-  const plain = sample(readFileSync('examples/agreement-order.infra', 'utf8')).agreement!;
+  const plain = sample(readFileSync('examples/agreement-branch.infra', 'utf8')).agreement!;
   assert.equal(prepareAgreementShare(plain, true).agreement, plain);
 });
 
@@ -440,6 +440,123 @@ test('静止画の一覧も確認・推測・コードなしと固定コミッ�
   assert.deepEqual(agreementSourceLegend(agreement, agreement.flows[0].chapters[1].steps), []);
 });
 
+const address = 'module.shop.aws_ecs_service.web';
+const other = 'aws_dynamodb_table.members';
+/** 会員サイトと会員記録に code を書いた図。 */
+const coded = (web: string, text = source) =>
+  sample(
+    text
+      .replace('role="受付と確認"', `role="受付と確認" code=["${address}"]${web}`)
+      .replace('role="会員の保存先"', `role="会員の保存先" code=["${other}"]`),
+  ).agreement!;
+const codeOf = (agreement: Agreement) => agreement.components.flatMap((c) => c.code ?? []);
+
+test('部品の code は、公開の source に結び付けた部品だけに残し、除いたことを知らせる', () => {
+  const plain = readFileSync('examples/agreement-order.infra', 'utf8');
+  // source がない図でも除き、知らせる。
+  const order = prepareAgreementShare(sample(plain).agreement!);
+  assert(!JSON.stringify(order.agreement).includes('module.orders'));
+  assert.match(order.notice.join('\n'), /部品の参照先（code）を取り除きます（1 部品：注文 API）/);
+  assert(!order.notice.join('\n').includes('module.orders'));
+
+  // source と trace がすべて公開でも、code がどこを指すかは書いていない。
+  const unbound = prepareAgreementShare(coded(''));
+  assert.deepEqual(codeOf(unbound.agreement), []);
+  assert(!JSON.stringify(unbound).includes(address));
+  assert(JSON.stringify(unbound.agreement).includes('startLogin'));
+  assert.match(unbound.notice.join('\n'), /（2 部品：会員サイト、会員記録）/);
+
+  const bound = prepareAgreementShare(coded(' source=site'));
+  assert.deepEqual(codeOf(bound.agreement), [address]);
+  assert(!JSON.stringify(bound.agreement).includes(other));
+  assert.match(bound.notice.join('\n'), /（1 部品：会員記録）[\s\S]*部品の参照先（code）（1 件）/);
+  assert.deepEqual(agreementDiagnostics(bound.agreement), []);
+
+  for (const visibility of ['', ' visibility=private']) {
+    const agreement = coded(' source=site', source.replace(' visibility=public', visibility));
+    const { agreement: shared } = prepareAgreementShare(agreement);
+    assert(!/"code"|"source":"site"|aws_/.test(JSON.stringify(shared)));
+    assert.deepEqual(agreementDiagnostics(shared), []);
+  }
+  // 空の code は、コードの外の相手という意味だけなので残す。
+  const outside = sample(plain.replace(/code=\[[^\]]*\]/, 'code=[]')).agreement!;
+  assert.deepEqual(prepareAgreementShare(outside), { agreement: outside, notice: [] });
+});
+
+test('code だけを残す指定は trace を増やさず、すべて除く指定は公開の対応も残さない', () => {
+  const hidden = coded('', source.replace(' visibility=public', ''));
+  const code = prepareAgreementShare(hidden, { includeCode: true });
+  assert.deepEqual(codeOf(code.agreement), [address, other]);
+  assert(!/startLogin|git\.example\.com/.test(JSON.stringify(code.agreement)));
+  assert(code.notice.join('\n').includes(address));
+  const bound = shareableAgreement(
+    coded(' source=site', source.replace(' visibility=public', '')),
+    {
+      includeCode: true,
+    },
+  );
+  assert.deepEqual(agreementDiagnostics(bound), []);
+  assert(!JSON.stringify(bound).includes('"source":"site"'));
+
+  assert.deepEqual(codeOf(prepareAgreementShare(hidden, true).agreement), [address, other]);
+
+  const none = prepareAgreementShare(coded(' source=site'), { excludeAll: true });
+  const text = JSON.stringify(none.agreement);
+  for (const value of [address, other, ...secrets.filter((s) => s !== 'private/module.tf')])
+    assert(!text.includes(value), value);
+  assert.match(none.notice.join('\n'), /取り除きます（5 手順）[\s\S]*（2 部品/);
+  assert.deepEqual(agreementDiagnostics(none.agreement), []);
+});
+
+test('図の文に書いた Terraform のアドレスとファイル名は、除けないので知らせる', () => {
+  const plain = readFileSync('examples/agreement-branch.infra', 'utf8');
+  const { agreement, title } = sample(plain);
+  agreement!.components[0].label = '受付 aws_instance.worker["a"]';
+  agreement!.components[1].facts.push({
+    key: 'note',
+    state: 'confirmed',
+    value: 'envs/prod/main.tf を見る',
+  });
+  const { notice } = prepareAgreementShare(agreement!, false, `${title} module.shop`);
+  assert.equal(notice.length, 1);
+  for (const term of ['aws_instance.worker["a"]', 'envs/prod/main.tf', 'module.shop'])
+    assert(notice[0].includes(term), term);
+  // 公開と書いた trace の説明の中も見る。
+  const traced = sample(
+    source.replace(
+      'description="確認用の値を作り',
+      'description="aws_lambda_function.login が値を作り',
+    ),
+  ).agreement!;
+  assert.match(
+    prepareAgreementShare(traced).notice.join('\n'),
+    /注意：.*aws_lambda_function\.login/,
+  );
+  // 図の種別、ホスト名、権限の名前は、アドレスとして扱わない。
+  for (const text of [
+    'aws.lambda',
+    'api.example.com',
+    'dynamodb:PutItem',
+    'Node.js 24',
+    '10.0.0.0/16',
+  ]) {
+    agreement!.components[0].label = text;
+    agreement!.components[1].facts = [];
+    assert.deepEqual(prepareAgreementShare(agreement!).notice, [], text);
+  }
+});
+
+test('部品の source は、宣言した source を code と一緒に書いたときだけ使える', () => {
+  const at = 'role="受付と確認"';
+  assert.deepEqual(codes(source.replace(at, `${at} source=site`)), ['agreement.component.source']);
+  assert.deepEqual(codes(source.replace(at, `${at} code=["aws_vpc.main"] source=other`)), [
+    'agreement.component.source',
+  ]);
+  const diagram = sample(source.replace(at, `${at} code=["aws_vpc.main"] source=site`));
+  assert.equal(diagram.agreement!.components[1].source, 'site');
+  assert.deepEqual(semantic(sample(serializeDSL(diagram))), semantic(diagram));
+});
+
 // 書き出しが成功する場合は共有用テンプレートのビルドが要るため、ブラウザー検査で確かめる。
 test('CLI は誤った共有の指定を拒否し、出力を書き換えない', () => {
   const folder = mkdtempSync(join(tmpdir(), 'omnodi-source-'));
@@ -459,9 +576,19 @@ test('CLI は誤った共有の指定を拒否し、出力を書き換えない'
       ['html', '--style', 'agreement', '--detail', 'source'],
       ['pdf', '--include-private-source', 'true'],
       ['svg', '--include-private-source', 'true'],
+      ['png', '--include-code', 'true'],
+      ['dsl', '--exclude-code-info', 'true'],
+      ['html', '--style', 'agreement', '--exclude-code-info', 'yes'],
+      ['html', '--style', 'agreement', '--exclude-code-info', 'true', '--include-code', 'true'],
+      // 合意用の図だけのファイルは、合意用の見た目でないと中身が出ない。
+      ['html'],
+      ['svg'],
+      ['png'],
+      ['pdf'],
     ]) {
       const result = run(...args);
       assert.equal(result.status, 1, args.join(' '));
+      if (args.length === 1) assert.match(result.stderr, /--style agreement を指定/);
       assert.equal(readFileSync(output, 'utf8'), '元の出力');
     }
   } finally {

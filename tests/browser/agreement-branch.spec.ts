@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -257,7 +257,8 @@ test('分岐の CLI は JSON 往復・既定出力・合意用 SVG でデータ�
     const svg = join(folder, 'agreement.svg');
     writeFileSync(input, source);
     writeFileSync(json, JSON.stringify(parseDSL(source).diagram));
-    const cli = (...args: string[]) => execFileSync(process.execPath, ['dist/cli.js', ...args]);
+    const cli = (...args: string[]) =>
+      execFileSync(process.execPath, ['dist/cli.js', ...args], { stdio: 'pipe' });
     cli('dsl', json, '--out', restored);
     cli('validate', restored);
     expect(readFileSync(restored, 'utf8')).toContain('terminal=true');
@@ -269,10 +270,11 @@ test('分岐の CLI は JSON 往復・既定出力・合意用 SVG でデータ�
     expect(staticMap).toContain('仮の情報あり');
     await page.goto(pathToFileURL(svg).href);
     await expect(page.locator('svg')).toBeVisible();
+    // 見た目の指定を忘れたときに、中身のない図を書き出せたことにしない。
     for (const format of ['html', 'svg']) {
       const output = join(folder, `legacy.${format}`);
-      cli(format, input, '--out', output);
-      expect(readFileSync(output, 'utf8').length).toBeGreaterThan(0);
+      expect(() => cli(format, input, '--out', output)).toThrow(/--style agreement/);
+      expect(existsSync(output)).toBe(false);
     }
   } finally {
     rmSync(folder, { recursive: true, force: true });

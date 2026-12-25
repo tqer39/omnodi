@@ -115,11 +115,26 @@ test('SKILL.md は短く、手順は 0 から 7 まで順に並び、書いた�
   // schema は指定なしでも JSON。ほかは、日本語の文を読み解かせないよう必ず付ける。
   for (const line of commands.filter((l) => !l.startsWith('schema')))
     assert.match(line, / --format json$/);
-  // 付け忘れると、終了コード 0 のまま中身のない図になる。
+  // 付け忘れると、書き出せずに終わる。
   assert.match(
     commands.find((l) => l.startsWith('html'))!,
     /--style agreement/,
   );
+});
+
+test('渡す前の検索は、取り込んだすべてのアドレスを部品の名前まで拾う', () => {
+  const skill = readFileSync(`${root}/SKILL.md`, 'utf8');
+  const pattern = /grep -ohE '([^']+)' \/path\/to\/work\/model\.json/.exec(skill);
+  assert.ok(pattern);
+  const found = (address: string) => address.match(new RegExp(pattern[1], 'g')) ?? [];
+  for (const [address, terms] of [
+    ['aws_instance.worker[0]', ['aws_instance.worker']],
+    ['module.shop["a"].aws_s3_bucket.logs', ['module.shop', 'aws_s3_bucket.logs']],
+    ['data.google_compute_network.main', ['google_compute_network.main']],
+  ] as const)
+    assert.deepEqual(found(JSON.stringify(address)), terms);
+  // 図の種別と読み取りの状態を、アドレスとして拾わない。
+  assert.deepEqual(found('"type": "aws.ec2", "instance_type": "t3.micro"'), []);
 });
 
 test('CRLF の checkout でもスキルのメタデータと実行可能な DSL 例を読める', () => {

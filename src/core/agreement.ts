@@ -264,6 +264,26 @@ export function agreementDiagnostics(
             : [{ attribute: 'code' }]),
         ],
       );
+    if (component.source !== undefined && component.code === undefined)
+      report(
+        component,
+        'component.source',
+        '部品の source は、code が指すリポジトリを示すため、code と一緒に指定してください。',
+        [
+          {
+            attribute: 'source',
+            action: 'edit',
+            text: 'コードとの対応がなければ source を消す。あるなら code を足す。',
+          },
+        ],
+      );
+    else if (component.source !== undefined && !sourceIds.has(component.source))
+      report(
+        component,
+        'component.source',
+        '部品の source には、agreement 直下で宣言した source の ID を指定してください。',
+        [{ attribute: 'source', names: [...sourceIds].map(String) }],
+      );
     facts(component);
     if (
       component.product !== undefined &&

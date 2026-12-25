@@ -7,7 +7,7 @@
 
 Terraform の取り込みは、利用者が用意したローカル資料に対し、SKILL.md の手順 1 のコマンドで行う。CLI 自体は Terraform を実行しない。
 
-`--json` は利用者が事前に生成した `terraform show -json` の JSON。省略時は対応する HCL の静的解析を使う。入力を匿名化するか、出力モデル・DSL の source、属性、診断を含めて匿名化し直してから HTML を作る。
+`--json` は利用者が事前に生成した `terraform show -json` の JSON。省略時は対応する HCL の静的解析を使う。取り込んだ構成図を共有するときは、`--exclude-code-info true` を付けて書き出す。CIDR やアカウント ID などの設定値は残るので、見せてよいかを利用者に確かめる。
 診断は `items` の `code` に出る。1 件でもあれば、読み切れていない構成を「ない」と断定しない。
 
 | `code`               | 意味                                                                                      |

@@ -126,6 +126,8 @@ export interface AgreementComponent {
   icon?: string;
   /** 照合の入力として保持し、コードの読み取りや変更は行わない。 */
   code?: string[];
+  /** code が指すリポジトリの source。公開と書いた source だけが、code を共有先に残す根拠になる。 */
+  source?: string;
   facts: AgreementFact[];
   location?: SourceLocation;
 }

@@ -511,6 +511,13 @@ export const agreementStatements = /* @__PURE__ */ (() =>
           description: 'Terraform のアドレスなど。[] はコードの外の相手',
           example: '["aws_ecs_service.api"]',
         },
+        source: {
+          type: 'string',
+          description:
+            'code が指すリポジトリの source。visibility=public の source を書いたときだけ、code が書き出しに残る',
+          reference: 'source',
+          requires: ['code'],
+        },
       },
       rules: ['{ } の中には fact を書ける。fact がなければ { } を省く'],
     },
