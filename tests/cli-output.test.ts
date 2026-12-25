@@ -546,18 +546,26 @@ test('書き出しの知らせの種類は、文を読まずに code と details
   assert.deepEqual(codes(left), ['share.removed', 'share.text-removed', 'share.none']);
   assert.ok((left[1].details!.terms as string[]).includes(code));
 
+  // png と pdf の実際の書き出しは Chromium が要るため、ブラウザーのテストで行う。
+  for (const format of ['html', 'svg', 'png', 'pdf']) {
+    const { summary } = read(
+      formatReport(
+        format,
+        exportReport(format, 'a.infra', `a.${format}`, [{ code: 'share.none', text: '例' }]),
+      ),
+    );
+    assert.deepEqual(summary.counts, { notice: 1 });
+  }
+
   await inFolder(async (folder) => {
     const input = join(folder, 'a.infra');
     writeFileSync(input, 'diagram "例" { aws.ec2 api "root.aws_instance.worker" }');
-    for (const format of ['svg', 'png', 'pdf']) {
-      const base = [format, input, '--out', join(folder, `a.${format}`)];
-      const { output } = await both(base);
-      assert.deepEqual(output.summary.counts, { notice: 1 });
-      assert.deepEqual(codes(output.items), ['share.text-code']);
-      assert.deepEqual(output.items[0].details, { terms: ['aws_instance.worker'] });
-      const redacted = await both([...base, '--exclude-code-info', 'true']);
-      assert.deepEqual(codes(redacted.output.items), ['share.removed']);
-    }
+    const base = ['svg', input, '--out', join(folder, 'a.svg')];
+    const found = await both(base);
+    assert.deepEqual(codes(found.output.items), ['share.text-code']);
+    assert.deepEqual(found.output.items[0].details, { terms: ['aws_instance.worker'] });
+    const redacted = await both([...base, '--exclude-code-info', 'true']);
+    assert.deepEqual(codes(redacted.output.items), ['share.removed']);
     const mixed = readFileSync('examples/agreement-order.infra', 'utf8').replace(
       /\{/,
       '{\n  aws.ec2 api "受付"',
