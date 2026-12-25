@@ -64,6 +64,8 @@ export const factLabels: Record<string, string> = {
   runtime: 'ランタイム',
   iamPermission: 'IAM の権限',
 };
+/** 認証の図の配置に使う、本人の確認かシステムの権限か。 */
+export const authenticationKinds = ['identity', 'system'];
 export const simpleFactLabels: Record<string, string> = {
   flowStatus: '流れの確かさ',
   zone: '置く場所の区分',
@@ -118,7 +120,7 @@ export function factText(fact?: AgreementFact): string {
   if (
     (fact.key === 'zone' && (typeof fact.value !== 'string' || !fact.value.trim())) ||
     (fact.key === 'trustLevel' && !trustLabel(fact.value)) ||
-    (fact.key === 'authenticationKind' && !['identity', 'system'].includes(String(fact.value)))
+    (fact.key === 'authenticationKind' && !authenticationKinds.includes(String(fact.value)))
   )
     return `未定（配置に使えない値：${value}）${fact.state === 'tentative' ? '（仮）' : ''}`;
   const display =
@@ -595,7 +597,7 @@ export function agreementParticipants(
     .map((id) => agreement.components.find((c) => c.id === id)!);
 }
 
-const trust = ['external', 'public', 'internal', 'confidential'];
+export const trust = ['external', 'public', 'internal', 'confidential'];
 const trustLabels = ['外部', '公開', '内部', '機密'];
 export function trustLabel(value: unknown): string | undefined {
   return typeof value === 'string' ? trustLabels[trust.indexOf(value)] : undefined;

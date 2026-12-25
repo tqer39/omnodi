@@ -3,9 +3,10 @@ import { handleRepositoryRequest } from './assistant/server.js';
 import { exportStaticFile } from './export-static.js';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { parseDSL } from './core/parser.js';
+import { parseDSL, type ParseLimits } from './core/parser.js';
 import { serializeDSL } from './core/serialize.js';
 import type { Diagram } from './core/model.js';
+import { catalogNotices, diagramKinds, dslCatalog, type DiagramKind } from './dsl-catalog.js';
 import { validateDiagram } from './core/validate.js';
 import {
   importTerraformRepository,
@@ -60,19 +61,21 @@ import {
   jsonCommands,
   reconcileReport,
   sourceCheckReport,
+  schemaLines,
+  schemaReport,
   validateReport,
   type OutputReport,
   type ReconcileInput,
 } from './cli-output.js';
 
-const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID] [--attack true|false]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  reconcile <agreement.infra> --code <model.json> [--code ...] [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false] [--attack true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n    --attack true は、入口から機密データに届くまでに乗っ取る台数の点検を足します。html・svg では --perspective security のときに印と表を出します。図の線だけで 1 台以下なら「問題あり」、止めると書かれていない所や分からない所があれば「判断できない」です。既定は false です。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  reconcile: 合意用の図の部品を、code に書いた Terraform のアドレスで、import --out の JSON と照合します。手順（通信・認証・権限）は照合しません。終了コードは 0=差がない、2=差がある（判断できない項目があっても 2）、3=差は見つからないが判断できない項目がある（または照合した部品がない）、1=入力の誤り。\n  --format json: 結果を JSON 1 つで標準出力に出します。誤り（終了コード 1）も JSON です。終了コードは変わりません。対応するのは validate、inspect、compare、reconcile、trace-check、import、dsl、html、svg、png、pdf です。形は docs/cli-json.md と schemas/cli-output.schema.json にあります。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
+const help = `Omnodi\n\n  schema [agreement|architecture|aws-board]\n    .infra に書ける宣言・属性・決まった値・部品の種別・アイコンと、そのまま通る例を JSON で出します。--format text は短い一覧です。\n  validate <file.infra>\n    --format json では、誤りと注意に直し方（fixes）が付きます。\n  inspect <aws-board.json|file.infra> [--chapter ID] [--attack true|false]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  reconcile <agreement.infra> --code <model.json> [--code ...] [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false] [--attack true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n    --attack true は、入口から機密データに届くまでに乗っ取る台数の点検を足します。html・svg では --perspective security のときに印と表を出します。図の線だけで 1 台以下なら「問題あり」、止めると書かれていない所や分からない所があれば「判断できない」です。既定は false です。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  reconcile: 合意用の図の部品を、code に書いた Terraform のアドレスで、import --out の JSON と照合します。手順（通信・認証・権限）は照合しません。終了コードは 0=差がない、2=差がある（判断できない項目があっても 2）、3=差は見つからないが判断できない項目がある（または照合した部品がない）、1=入力の誤り。\n  --format json: 結果を JSON 1 つで標準出力に出します。誤り（終了コード 1）も JSON です。終了コードは変わりません。対応するのは schema（既定が JSON）、validate、inspect、compare、reconcile、trace-check、import、dsl、html、svg、png、pdf です。形は docs/cli-json.md と schemas/cli-output.schema.json にあります。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
-export async function loadDiagram(path: string): Promise<Diagram> {
+export async function loadDiagram(path: string, places?: ParseLimits['places']): Promise<Diagram> {
   const source = await readFile(path, 'utf8');
   if (path.endsWith('.json')) {
     return validateDiagram(JSON.parse(source) as unknown);
   }
-  const result = parseDSL(source);
+  const result = parseDSL(source, { places });
   if (!result.diagram || result.diagnostics.some((d) => d.severity === 'error'))
     throw new DSLInputError(path, result.diagnostics);
   return result.diagram;
@@ -244,6 +247,8 @@ function takeFormat(args: string[]): { args: string[]; json: boolean; error?: Fo
     } else rest.push(args[i]);
   if (values.length > 1 || values.some((v) => v !== 'json' && v !== 'text'))
     error = new FormatError('--format には json か text を 1 つ指定してください。');
+  // schema は LLM が読む一覧なので、指定がなければ JSON にする。
+  if (!values.length && rest[0] === 'schema') values.push('json');
   // 指定が重なっても、json があれば、受け取る側が読めるよう誤りも JSON で返す。
   return { args: rest, json: values.includes('json'), ...(error ? { error } : {}) };
 }
@@ -266,6 +271,17 @@ async function main(args: string[], json: boolean) {
   };
   if (!command || command === '--help' || command === 'help') {
     console.log(help);
+    return;
+  }
+  if (command === 'schema') {
+    if (
+      rest.length ||
+      (input !== undefined && !(diagramKinds as readonly string[]).includes(input))
+    )
+      throw new Error(`schema に指定できるのは ${diagramKinds.join('・')} のどれか 1 つです。`);
+    const diagrams = dslCatalog(input === undefined ? diagramKinds : [input as DiagramKind]);
+    if (json) return print(schemaReport(diagrams));
+    console.log(schemaLines(diagrams).join('\n'));
     return;
   }
   if (!input || input.startsWith('--'))
@@ -419,7 +435,8 @@ async function main(args: string[], json: boolean) {
     console.log(message);
     return;
   }
-  const diagram = await loadDiagram(input);
+  const places: NonNullable<ParseLimits['places']> = new Map();
+  const diagram = await loadDiagram(input, places);
   if (
     options['--style'] !== undefined ||
     ['--perspective', '--chapter', '--detail', '--allow-free', '--single-points'].some(
@@ -452,7 +469,9 @@ async function main(args: string[], json: boolean) {
   }
   if (command === 'validate') {
     const message = `DSL は有効です: ${diagram.resources.length} 要素、${diagram.connections.length} 接続。`;
-    if (json) return print(validateReport(input, diagram, message));
+    if (json) {
+      return print(validateReport(input, diagram, message, catalogNotices(diagram, places)));
+    }
     console.log(message);
     return;
   }
@@ -562,9 +581,17 @@ const { args, json, error: formatError } = takeFormat(process.argv.slice(2));
     return;
   }
   if (
-    (['html', 'svg', 'png', 'pdf', 'trace-check', 'inspect', 'compare', 'reconcile'].includes(
-      args[0] ?? '',
-    ) ||
+    ([
+      'html',
+      'svg',
+      'png',
+      'pdf',
+      'trace-check',
+      'inspect',
+      'compare',
+      'reconcile',
+      'schema',
+    ].includes(args[0] ?? '') ||
       process.argv.includes('--style')) &&
     error instanceof Error
   )

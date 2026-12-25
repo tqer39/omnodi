@@ -30,7 +30,9 @@ import {
   notInspectedLine,
   type InspectionReport,
 } from './core/inspection.js';
-import type { Diagnostic, Diagram } from './core/model.js';
+import type { DiagnosticFix } from './core/diagnostic-fix.js';
+import type { Diagnostic, Diagram, SourceLocation } from './core/model.js';
+import type { CatalogDiagram, catalogNotices } from './dsl-catalog.js';
 import {
   sourceCheckLine,
   sourceCheckScope,
@@ -50,7 +52,8 @@ type ExitCode = keyof typeof results;
 
 /** コマンドごとの、項目の状態。counts には 0 件の状態も出す。 */
 const statuses = {
-  validate: [],
+  validate: ['warning'],
+  schema: [],
   inspect: ['fail', 'unknown', 'pass'],
   compare: ['worse', 'unknown', 'better', 'excepted', 'same', 'only'],
   reconcile: ['unlisted', 'missing', 'differ', 'unknown', 'same', 'present', 'outside'],
@@ -67,6 +70,8 @@ export const jsonCommands = Object.keys(statuses) as JSONCommand[];
 export const isJSONCommand = (command: string | undefined): command is JSONCommand =>
   command !== undefined && Object.hasOwn(statuses, command);
 
+type OutputLocation = NonNullable<OutputItem['location']>;
+type OutputFix = Omit<DiagnosticFix, 'location'> & { location?: OutputLocation };
 export interface OutputItem {
   id: string;
   /** 項目の種類。同じ状態の名前でも、種類ごとに読み分ける。 */
@@ -81,6 +86,8 @@ export interface OutputItem {
   /** summary.counts に数えるか。 */
   counted: boolean;
   code?: string;
+  /** 機械が読める直し方。DSL の誤りと、validate の注意に付く。 */
+  fixes?: OutputFix[];
   location?: {
     /** input は渡されたファイル、repository は読み取ったリポジトリの中のファイル。 */
     base: 'input' | 'repository';
@@ -144,14 +151,61 @@ export function formatReport(command: string | null, report: OutputReport): stri
     outputs: outputs.map((o) => ({ ...o, file: shownPath(o.file) })),
     details,
   };
+  const text = JSON.stringify(document, null, 2);
+  // 一覧は長いので、短い配列と項目を 1 行にまとめる。文字列の中に改行は残らない。
+  const shown =
+    command === 'schema'
+      ? text.replace(/[[{]\n[^[\]{}]*[\]}]/g, (part) => part.replace(/\n\s*/g, ' '))
+      : text;
   // JSON.stringify が残す制御文字と行区切りも、端末やログにそのまま出さない。
-  return JSON.stringify(document, null, 2).replace(
+  return shown.replace(
     /[\u007f-\u009f\u2028\u2029]/g,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
   );
 }
 
-export function validateReport(input: string, diagram: Diagram, message: string): OutputReport {
+const inputLocation = (file: string, { line, column }: SourceLocation): OutputLocation => ({
+  base: 'input',
+  file: shownPath(file),
+  line,
+  column,
+});
+const outputFixes = (file: string, fixes: DiagnosticFix[]): OutputFix[] =>
+  fixes.map(({ location, text, ...fix }) => ({
+    ...fix,
+    ...(location ? { location: inputLocation(file, location) } : {}),
+    text,
+  }));
+
+export function schemaReport(diagrams: CatalogDiagram[]): OutputReport {
+  return {
+    exitCode: 0,
+    resultLabel: '書き方の一覧',
+    scope: { inputs: [], lines: ['今の CLI が読める書き方です。'], unread: [] },
+    summary: {
+      lines: schemaLines(diagrams),
+      totals: { diagrams: diagrams.length },
+    },
+    items: [],
+    details: { diagrams },
+  };
+}
+export const schemaLines = (diagrams: CatalogDiagram[]): string[] =>
+  diagrams.flatMap(({ id, description, checkedBy, statements, types, icons }) => [
+    `${id}：${description}（確かめるコマンド：${checkedBy}）`,
+    ...statements.map(({ syntax, attributes }) => {
+      const required = attributes.filter((a) => a.required).map((a) => a.name);
+      return `  ${syntax}${required.length ? `　必須：${required.join('・')}` : ''}`;
+    }),
+    `  ${[...(types ? [`種別 ${types.names.length} 個`] : []), ...(icons ? [`アイコン ${icons.names.length} 個`] : [])].join('、')}`,
+  ]);
+
+export function validateReport(
+  input: string,
+  diagram: Diagram,
+  message: string,
+  notices: ReturnType<typeof catalogNotices>,
+): OutputReport {
   return {
     exitCode: 0,
     resultLabel: 'DSL は有効',
@@ -164,7 +218,20 @@ export function validateReport(input: string, diagram: Diagram, message: string)
       lines: [message],
       totals: { resources: diagram.resources.length, connections: diagram.connections.length },
     },
-    items: [],
+    items: notices.map(({ code, message, owner, location, fixes = [] }) => ({
+      id: `diagnostic:${code}:${owner}`,
+      kind: 'diagnostic',
+      status: 'warning',
+      statusLabel: '注意',
+      label: code,
+      message,
+      reasons: [message],
+      components: [owner],
+      counted: true,
+      code,
+      fixes: outputFixes(input, fixes),
+      ...(location ? { location: inputLocation(input, location) } : {}),
+    })),
   };
 }
 
@@ -496,12 +563,8 @@ export function errorReport(error: unknown, args: string[]): OutputReport {
     ? dsl.diagnostics.map((d, i) => ({
         ...item(d.code, d.message, i),
         message: `${shownPath(dsl.file)}:${d.line}:${d.column} [${d.code}] ${d.message}`,
-        location: {
-          base: 'input' as const,
-          file: shownPath(dsl.file),
-          line: d.line,
-          column: d.column,
-        },
+        fixes: outputFixes(dsl.file, d.fixes ?? []),
+        location: inputLocation(dsl.file, d),
       }))
     : [describeError(error, args)].map(({ code, message, file }, i) => ({
         ...item(code, message, i),

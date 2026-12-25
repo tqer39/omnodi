@@ -9,10 +9,25 @@ import type {
   Diagram,
 } from './model.js';
 
+import {
+  agreementStatements,
+  sourceVisibilities,
+  traceItemKinds,
+  traceStates,
+  traceItemStates,
+} from './attribute-schema.js';
+import type { FixHint } from './diagnostic-fix.js';
+
 type Row = Record<string, unknown>;
 /** 呼び出し元の検証器を受け取り、位置・未知の属性の扱いを agreement 全体とそろえる。 */
 export interface SourceValidator {
-  report: (owner: unknown, code: string, message: string) => void;
+  report: (
+    owner: unknown,
+    code: string,
+    message: string,
+    hints?: FixHint[],
+    target?: unknown,
+  ) => void;
   shape: (owner: unknown, keys: string[]) => owner is Row;
   register: (owner: Row) => void;
 }
@@ -48,7 +63,10 @@ export function isSourcePath(value: unknown): value is string {
   );
 }
 
-const traceStates = ['confirmed', 'tentative', 'unavailable'];
+/** call・check・result のどれかに書ける属性。書けない組み合わせは項目ごとに確かめる。 */
+export const traceItemNames = (): string[] => [
+  ...new Set(traceItemKinds.flatMap((kind) => Object.keys(agreementStatements[kind].attributes))),
+];
 const strength: Record<AgreementTraceState, number> = {
   confirmed: 2,
   tentative: 1,
@@ -64,7 +82,7 @@ export function agreementSourceIds(sources: unknown, validator: SourceValidator)
     return ids;
   }
   for (const source of sources) {
-    if (!shape(source, ['id', 'repository', 'commit', 'visibility'])) continue;
+    if (!shape(source, ['id', ...Object.keys(agreementStatements.source.attributes)])) continue;
     register(source);
     if (name(source.id)) ids.add(source.id);
     if (!isSourceRepository(source.repository))
@@ -72,22 +90,24 @@ export function agreementSourceIds(sources: unknown, validator: SourceValidator)
         source,
         'source.repository',
         'repository は認証情報・? 以降・# 以降を含まない https のリポジトリ URL にしてください。',
+        [{ attribute: 'repository' }],
       );
     if (typeof source.commit !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(source.commit))
       report(
         source,
         'source.commit',
         'commit は省略していない小文字の 16 進数（40 桁または 64 桁）を二重引用符で指定してください。ブランチ名や短いコミットは使えません。',
+        [{ attribute: 'commit' }],
       );
     if (
       source.visibility !== undefined &&
-      source.visibility !== 'public' &&
-      source.visibility !== 'private'
+      !(sourceVisibilities as readonly unknown[]).includes(source.visibility)
     )
       report(
         source,
         'source.visibility',
         'visibility は public または private にしてください。分からなければ省略します。省略時は非公開として扱います。',
+        [{ attribute: 'visibility' }],
       );
   }
   return ids;
@@ -101,21 +121,27 @@ export function validateAgreementTrace(
 ): void {
   const trace = step.trace;
   if (trace === undefined) return;
-  if (!shape(trace, ['source', 'state', 'endpoint', 'reason', 'items'])) return;
-  const fail = (owner: Row, code: string, message: string): void => {
+  if (!shape(trace, [...Object.keys(agreementStatements.trace.attributes), 'items'])) return;
+  const fail = (owner: Row, code: string, message: string, hints: FixHint[]): void => {
     const kind = typeof owner.kind === 'string' ? owner.kind : undefined;
     const label = name(owner.id) ? ` ${owner.id.slice(0, 128)}` : '';
     report(
       { location: owner.location ?? trace.location, id: step.id },
       code,
       kind ? `${kind}${label}：${message}` : message,
+      hints,
+      { id: owner.id ?? step.id, location: owner.location },
     );
   };
-  if (typeof trace.state !== 'string' || !traceStates.includes(trace.state)) {
+  if (
+    typeof trace.state !== 'string' ||
+    !(traceStates as readonly string[]).includes(trace.state)
+  ) {
     fail(
       trace,
       'trace.state',
       'trace の state は confirmed（コードで確認）・tentative（推測）・unavailable（コードなし）から選んでください。',
+      [{ attribute: 'state' }],
     );
     return;
   }
@@ -125,6 +151,7 @@ export function validateAgreementTrace(
       trace,
       'trace.source',
       'trace の source には、agreement 直下で宣言した source の ID を指定してください。',
+      [{ attribute: 'source', names: [...sourceIds].map(String) }],
     );
   const reason = (owner: Row): void => {
     const required = owner.state === 'tentative' || owner.state === 'unavailable';
@@ -135,51 +162,43 @@ export function validateAgreementTrace(
         required
           ? '推測とコードなしには、そう判断した理由を reason に書いてください。'
           : 'reason は state=tentative または state=unavailable と一緒に指定してください。',
+        [required ? { attribute: 'reason' } : { attribute: 'reason', action: 'remove' }],
       );
   };
   reason(trace);
   if (trace.endpoint !== undefined && !text(trace.endpoint))
-    fail(trace, 'trace.endpoint', 'endpoint は空でない文字列で指定してください。');
+    fail(trace, 'trace.endpoint', 'endpoint は空でない文字列で指定してください。', [
+      { attribute: 'endpoint' },
+    ]);
   if (!Array.isArray(trace.items)) {
-    fail(trace, 'shape', 'trace の対応は items 配列で指定してください。');
+    fail(trace, 'shape', 'trace の対応は items 配列で指定してください。', []);
     return;
   }
   const ids = new Set<unknown>();
   let evidence = 0;
   let stated = 0;
   for (const item of trace.items) {
-    if (
-      !shape(item, [
-        'kind',
-        'id',
-        'function',
-        'file',
-        'lines',
-        'digest',
-        'description',
-        'outcome',
-        'response',
-        'state',
-        'reason',
-      ])
-    )
-      continue;
+    if (!shape(item, ['kind', 'id', ...traceItemNames()])) continue;
     if (item.kind !== 'call' && item.kind !== 'check' && item.kind !== 'result') {
       fail(
         { location: item.location },
         'trace.item',
         'trace には call・check・result を指定してください。',
+        [],
       );
       continue;
     }
     const located = item.kind !== 'result';
     if (!text(item.description))
-      fail(item, 'trace.item', 'description に何をする処理かを書いてください。');
+      fail(item, 'trace.item', 'description に何をする処理かを書いてください。', [
+        { attribute: 'description' },
+      ]);
     if (located && unavailable) {
       fail(
         item,
         'trace.unavailable',
         'コードなしの手順には、関数・ファイル・行を書けません。理由だけを残してください。',
+        [{ text: 'この行を消し、trace の reason に理由を残す。' }],
       );
       continue;
     }
@@ -190,15 +209,24 @@ export function validateAgreementTrace(
           item,
           'trace.id',
           '名前は英字または _ で始め、同じ trace 内で重複させないでください。同じ関数を 2 度呼ぶ場合や記号を含む関数名は、別の名前と function を指定します。',
+          [
+            {
+              target: 'id',
+              text: '同じ trace の中で重ならない名前に変え、本来の関数名を function に書く。',
+            },
+          ],
         );
       else ids.add(item.id);
       if (item.function !== undefined && !text(item.function))
-        fail(item, 'trace.item', 'function は空でない関数名にしてください。');
+        fail(item, 'trace.item', 'function は空でない関数名にしてください。', [
+          { attribute: 'function' },
+        ]);
       if (!isSourcePath(item.file))
         fail(
           item,
           'trace.file',
           'file はリポジトリのルートからの相対パスにしてください。絶対パス・..・\\ は使えません。',
+          [{ attribute: 'file' }],
         );
       const lines = item.lines;
       if (
@@ -211,6 +239,7 @@ export function validateAgreementTrace(
           item,
           'trace.lines',
           'lines は [開始行, 終了行] の 1 以上の整数で、開始行を終了行以下にしてください。',
+          [{ attribute: 'lines' }],
         );
       if (
         item.digest !== undefined &&
@@ -220,17 +249,40 @@ export function validateAgreementTrace(
           item,
           'trace.digest',
           'digest は trace-check が表示した sha256: で始まる値を、二重引用符で指定してください。',
+          [
+            {
+              attribute: 'digest',
+              action: 'remove',
+              text: 'digest を消し、trace-check が表示した値を、行を読んで確かめてから書く。',
+            },
+          ],
         );
     } else if (
       ['id', 'function', 'file', 'lines', 'digest', 'response'].some(
         (key) => item[key] !== undefined,
       )
     )
-      fail(item, 'trace.item', 'result には description と outcome だけを対応として書けます。');
+      fail(
+        item,
+        'trace.item',
+        'result には description と outcome だけを対応として書けます。',
+        ['function', 'file', 'lines', 'digest', 'response']
+          .filter((key) => item[key] !== undefined)
+          .map((attribute) => ({ attribute, action: 'remove' })),
+      );
     if (item.kind === 'call' && (item.outcome !== undefined || item.response !== undefined))
-      fail(item, 'trace.item', 'outcome と response は check に書いてください。');
+      fail(
+        item,
+        'trace.item',
+        'outcome と response は check に書いてください。',
+        ['outcome', 'response']
+          .filter((key) => item[key] !== undefined)
+          .map((attribute) => ({ attribute, action: 'remove' })),
+      );
     if (item.response !== undefined && !text(item.response))
-      fail(item, 'trace.item', 'response は空でない文字列で指定してください。');
+      fail(item, 'trace.item', 'response は空でない文字列で指定してください。', [
+        { attribute: 'response' },
+      ]);
     if (
       item.outcome !== undefined &&
       (!text(step.decision) ||
@@ -241,14 +293,23 @@ export function validateAgreementTrace(
         item,
         'trace.outcome',
         'outcome は、同じ step の decision にある outcomes のいずれかと同じ文字にしてください。',
+        [
+          text(step.decision) && Array.isArray(step.outcomes)
+            ? { attribute: 'outcome', names: step.outcomes.filter(text) }
+            : { attribute: 'outcome', action: 'remove' },
+        ],
       );
     if (item.state !== undefined) {
       stated++;
-      if (item.state !== 'confirmed' && item.state !== 'tentative')
-        fail(item, 'trace.state', '個別の state は confirmed または tentative にしてください。');
+      if (!(traceItemStates as readonly unknown[]).includes(item.state))
+        fail(item, 'trace.state', '個別の state は confirmed または tentative にしてください。', [
+          { attribute: 'state' },
+        ]);
     }
     if (unavailable && item.state !== undefined)
-      fail(item, 'trace.unavailable', 'コードなしの手順では、個別の state を省略してください。');
+      fail(item, 'trace.unavailable', 'コードなしの手順では、個別の state を省略してください。', [
+        { attribute: 'state', action: 'remove' },
+      ]);
     else reason(item);
   }
   if (trace.state === 'confirmed' && !evidence)
@@ -256,12 +317,19 @@ export function validateAgreementTrace(
       trace,
       'trace.evidence',
       'コードで確認した手順には、読んだ箇所を call または check で 1 つ以上書いてください。',
+      [
+        {
+          text: 'コードを読んだなら call か check を { } の中に足す。読んでいなければ state=tentative にして reason を書く。',
+          example: 'call 名前 file="src/example.ts" lines=[10, 24] description="何をする処理か"',
+        },
+      ],
     );
   if (stated && stated !== trace.items.length)
     fail(
       trace,
       'trace.mixed',
       '確認と推測を分けて書く場合は、call・check・result のすべてに state を指定してください。',
+      [{ text: 'この trace のすべての行に state を書くか、すべての行から state を消す。' }],
     );
 }
 

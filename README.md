@@ -183,6 +183,7 @@ node dist/cli.js dsl artifacts/terraform-model.json --out artifacts/terraform.in
 
 `mise run cli -- ...` も利用できます。
 点検・比較・照合・検証などの結果は、`--format json` で [JSON として受け取れます](docs/cli-json.md)。スキルや CI から使うときの形です。
+`node dist/cli.js schema` は、`.infra` に書ける宣言・属性・値・アイコンの一覧を JSON で出します。`validate --format json` の誤りには、機械が読める直し方が付きます。
 `preview` が表示する `/` は用途を選ぶ入口です。指定した入力の図は「実際の構成を見る」、
 または `/viewer.html` から開きます。
 HTML は JavaScript・CSS・アイコンを同梱した単一ファイルで、直接開いてオフラインで操作できます。

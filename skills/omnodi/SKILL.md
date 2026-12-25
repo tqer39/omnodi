@@ -19,11 +19,12 @@ Omnodi 自体の開発指示ではなく、図を作るためのスキルであ�
 
 ## 作成・修正・検証
 
-1. [合意用 DSL の例](references/agreement.md) を読み、要望に合わせて `.infra` を書く。「やさしく」の文は製品名・内部名をそのまま出さず、誰が何をして何が起きるかを書く。新しい図では `simpleDescription` に非エンジニア向け、`description` にエンジニア向けの文を両方必ず書く。`simpleDescription` を省略した既存ファイルの `description` は変えない。架空の修正前後の例は参照先にある。既存ファイルの修正では ID・参照・依頼外の内容を保持する。追加・削除した部品を章の `components` とステップにも反映する。
+1. `.infra` を書くか直す前に、`node dist/cli.js schema agreement` で書き方の一覧を取る（CLI の場所は 2 で確認する）。従来の構成図は `schema architecture`、AWS 構成図は `schema aws-board` を使う。宣言・属性・決まった値・アイコンは、この一覧にあるものだけを使い、覚えや推測で書かない。一覧の `example` はそのまま検査を通る。`schema` を知らない旧 CLI は終了コード 1 になるので、そのときは参照先の例と DSL 仕様に従う。
+   [合意用 DSL の例](references/agreement.md) を読み、要望に合わせて `.infra` を書く。「やさしく」の文は製品名・内部名をそのまま出さず、誰が何をして何が起きるかを書く。新しい図では `simpleDescription` に非エンジニア向け、`description` にエンジニア向けの文を両方必ず書く。`simpleDescription` を省略した既存ファイルの `description` は変えない。架空の修正前後の例は参照先にある。既存ファイルの修正では ID・参照・依頼外の内容を保持する。追加・削除した部品を章の `components` とステップにも反映する。
    ポート・タイムアウト・IAM の権限などの設定値や AWS のアイコンまで合意する図は [詳細の例](references/parameters.md) を読む。設定値は `fact`、アイコンは製品を決めた部品の `icon` に書き（どの詳しさでも出る）、資料にない値は作らない。
    再生途中で結果を選ぶ図は [分岐とシーケンスの例](references/branch.md) を読む。共通手順を複製せず、判定の `decision` と `outcomes`、各経路の `branch` と `outcome`、最後の応答の `terminal=true` を指定する。
 2. CLI の場所を確認する。ソース checkout があれば、そのルートで既存のセットアップ後に `mise run build` を実行し、以下の `node dist/cli.js` を使う。コピーしたスキルの配置先は CLI の配置先ではない。実行環境がなければ [README の導入法](https://github.com/tqer39/omnodi#クイックスタートdocker) を案内し、未実行の検証を成功としない。npm 公開はされていない。
-3. 新しい図では、全手順の `simpleDescription` と `description` が非空で、それぞれの読み手に合う内容かを先に確認する。既存の図では `simpleDescription` だけ省略できる。CLI の `validate` は `description` の省略・空文字をエラーにするが、互換性のため `simpleDescription` の省略はエラーにしない。両文の読み手に合う内容かは作成時に確認する。出力先の親ディレクトリを作り、`node dist/cli.js validate /path/to/design.infra` を実行する。成功は終了コード 0、エラーは 1。診断の行・列・コードを読んで原因を直し、再実行する。構文・参照の検証であり、通信成立・クラウドの実現可能性・安全性の証明ではない。解決に要件の判断が必要なら確認する。
+3. 新しい図では、全手順の `simpleDescription` と `description` が非空で、それぞれの読み手に合う内容かを先に確認する。既存の図では `simpleDescription` だけ省略できる。CLI の `validate` は `description` の省略・空文字をエラーにするが、互換性のため `simpleDescription` の省略はエラーにしない。両文の読み手に合う内容かは作成時に確認する。出力先の親ディレクトリを作り、`node dist/cli.js validate /path/to/design.infra --format json` を実行する。成功は終了コード 0、エラーは 1。[直し方](#validate-の直し方に従う) のとおりに直し、終了コードが 0 になるまで再実行する。構文・参照の検証であり、通信成立・クラウドの実現可能性・安全性の証明ではない。解決に要件の判断が必要なら確認する。
 4. 合意用 HTML を書き出す。
 
    ```sh
@@ -58,7 +59,7 @@ node dist/cli.js inspect /path/to/design.infra --format json
 
 - 終了コードは付けないときと同じで、誤り（終了コード 1）も標準出力の JSON に入る。標準エラーには出ない。
 - 初めに `result` を見る。`ok`=0、`found`=2（問題・悪化・差・未再確認がある）、`undetermined`=3（判断できない）、`error`=1。
-- 次に `items` を見る。`status` は英語の固定の値、`components` は部品の ID、`location` はファイルと行、`reasons` は理由の文。`validate` の誤りは `code` と `location` の行・列から直し、`result` が `ok` になるまで再実行する。
+- 次に `items` を見る。`status` は英語の固定の値、`components` は部品の ID、`location` はファイルと行、`reasons` は理由の文。`validate` の誤りは次の「validate の直し方に従う」のとおりに直す。
 - `unknown` を `pass` や `same` と同じに扱わない。`ok` でも、`scope.unread` にあるものは確かめていないと伝える。`import` は読み切れていなくても `ok` なので、`items` の `code`（`TF_PLAN_INCOMPLETE`・`TF_EMPTY`・`TF_SOURCE`・`TF_STATIC`）を必ず見る。
 - `reconcile` で `summary.totals.reconciled` が 0 なら、`unlisted` や `missing` が並んでいても、差があるとは言わない。差があっても、図とコードのどちらが正しいかは判断していない。コードが正しいと決めて図を直さず、利用者に確かめる。
 - `trace-check` の `details.digest` は、`location` の行を読み、図の説明と合うと確かめたときだけ図に追記する。読まずに追記しない。
@@ -67,6 +68,24 @@ node dist/cli.js inspect /path/to/design.infra --format json
 - 知らない欄は無視する。`--format` を知らない旧 CLI は終了コード 1 で、JSON を出さない。そのときは付けずに実行する。
 
 欄の一覧は利用中の checkout の `docs/cli-json.md`（[公開版](https://github.com/tqer39/omnodi/blob/main/docs/cli-json.md)）を参照する。
+
+## validate の直し方に従う
+
+`validate --format json` の `items` には、直し方の `fixes` が付く。`fixes[].location` が直す場所で、`location` は誤りを見つけた宣言の場所である。
+
+| `action`  | すること                                                                                                                    |
+| --------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `replace` | `from` を `to` に書き換える。`to` がなければ、`candidates`（綴りの近い順）か `values`（使える値）から、設計に合うものを選ぶ |
+| `add`     | `to` を足す。`to` がなければ、`attribute` を `valueType`・`values`・`example` に合う形で足す                                |
+| `remove`  | `attribute` か `from` を消す。書いてあった情報を残す方法が `text` にあれば、そちらを使う                                    |
+| `edit`    | 機械では決められない。`text` を読み、設計に合わせて直す                                                                     |
+
+- 1 か所ずつ推測で直さず、出た `fixes` をまとめて直してから再実行する。後ろの行から直すと、行と列がずれない。同じ場所の同じ直し方は 1 度だけ使う。
+- `to` は綴りだけから決めた候補である。ID の参照では、近い名前の別の部品ではないかを確かめる。部品の宣言が抜けているなら、参照を変えずに宣言を足す。
+- `intent`・`state`・`perspective`・`visibility` は設計の意味を持つ。`to` がなければ `values` の先頭を選ばず、手順の動作と説明から読む。読めなければ利用者に確かめる。止める手順を `allow` にしない。
+- 検証を通すために、分からない値を作ったり、手順や部品を消したりしない。値が分からない `fact` は `state=undecided` にする。
+- 終了コード 0 でも `items` に注意（`status` が `warning`）が出ることがある。`type.similar` は綴りの誤りかもしれない種別、`icon.unlisted` は同梱していないアイコンである。独自の種別として書いたなら、そのままでよい。
+- 書き方が分からないときは、`schema` の一覧にある `syntax`・`rule`・`requires` を見る。`fixes` がない旧 CLI では、`code` と `location` の行・列から直す。
 
 ## CLI の使い分けと制限
 

@@ -1,0 +1,14 @@
+diagram "架空の部室の鍵の貸し出し" {
+  agreement {
+    component member "部員" role="鍵を借りる人"
+    component desk "受付" rol="鍵を渡す窓口" port="8443"
+    component ledger "貸し出し記録" role="記録の保存先"
+    flow lend "鍵を借りる" {
+      chapter borrow "貸し出し" components=[member, desk, leger] {
+        step ask member -> desk perspective=proces action="鍵を頼む" description="部員が受付へ貸し出しの依頼を HTTPS で送る。依頼が不正なときの応答は未定。" simpleDescription="部員が受付に鍵を借りたいと伝えます。" intent=allow
+        step write desk -> ledger perspective=network action="記録へ書く" description="受付が貸し出し記録へ接続して書き込む。通信方式と失敗時の応答は未定。" simpleDescription="受付が、誰に鍵を貸したかを記録します。" intent=allow
+        step deny member -> ledger perspective=security action="直接の書き換えを止める" description="部員から貸し出し記録への直接の接続を止める。遮断の方式は未定。" simpleDescription="部員が記録を直接書き換えられないようにします。" intent=deny
+      }
+    }
+  }
+}

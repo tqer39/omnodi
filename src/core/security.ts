@@ -1,3 +1,4 @@
+import { RuleError, withRuleOwner } from './diagnostic-fix.js';
 import type { Diagram, Resource } from './model.js';
 
 export interface SecurityRule {
@@ -46,24 +47,45 @@ export function parseSecurityRule(text: string): SecurityRule {
     ...(group ? { group } : {}),
   };
 }
-export function securityRules(resource: Resource): { direction: string; rule: SecurityRule }[] {
+export function securityRules(
+  resource: Resource,
+): { direction: string; rule: SecurityRule; text: string }[] {
   return ['ingress', 'egress'].flatMap((direction) => {
     const rules = resource.attributes[direction];
     if (rules === undefined) return [];
     if (resource.type !== 'sg' || !Array.isArray(rules))
-      throw new Error('ingress/egressはsgの文字列配列です。');
-    return rules.map((text) => ({
-      direction: direction === 'ingress' ? '受信' : '送信',
-      rule: parseSecurityRule(text),
-    }));
+      throw new RuleError('ingress/egressはsgの文字列配列です。', {
+        attribute: direction,
+        ...(resource.type === 'sg' ? {} : { action: 'remove' }),
+      });
+    return rules.map((text) => {
+      try {
+        return {
+          direction: direction === 'ingress' ? '受信' : '送信',
+          rule: parseSecurityRule(text),
+          text,
+        };
+      } catch (error) {
+        throw new RuleError((error as Error).message, { attribute: direction, item: text });
+      }
+    });
   });
 }
 export function validateSecurity(diagram: Diagram): void {
   const resources = new Map(diagram.resources.map((resource) => [resource.id, resource]));
   for (const resource of diagram.resources)
-    for (const { rule } of securityRules(resource))
-      if (rule.group && resources.get(rule.group)?.type !== 'sg')
-        throw new Error(
-          `${resource.id}: SGルールの参照先 ${rule.group} は存在するsgを指定してください。`,
-        );
+    withRuleOwner('resource', resource.id, () => {
+      for (const { direction, rule, text } of securityRules(resource))
+        if (rule.group && resources.get(rule.group)?.type !== 'sg')
+          throw new RuleError(
+            `${resource.id}: SGルールの参照先 ${rule.group} は存在するsgを指定してください。`,
+            {
+              attribute: direction === '受信' ? 'ingress' : 'egress',
+              item: text,
+              name: rule.group,
+              prefix: `${rule.protocol} ${rule.port} sg:`,
+              names: diagram.resources.filter((r) => r.type === 'sg').map((r) => r.id),
+            },
+          );
+    });
 }

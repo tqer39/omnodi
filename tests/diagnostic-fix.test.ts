@@ -1,0 +1,249 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { closestName, similarNames, type DiagnosticFix } from '../src/core/diagnostic-fix.js';
+import type { Diagnostic } from '../src/core/model.js';
+import { parseDSL } from '../src/core/parser.js';
+
+const diagnose = (source: string): Diagnostic[] => parseDSL(source).diagnostics;
+/** エージェントと同じく、fixes の欄だけを読んで直す。文は読まない。 */
+function apply(source: string, fix: DiagnosticFix): string {
+  const lines = source.split('\n');
+  const { line, column } = fix.location!;
+  const at = lines.slice(0, line - 1).reduce((sum, l) => sum + l.length + 1, 0) + column - 1;
+  const rest = source.slice(at);
+  if (fix.action === 'replace') {
+    assert.ok(rest.startsWith(fix.from!), `${fix.from} が ${line}:${column} にない`);
+    return source.slice(0, at) + fix.to! + rest.slice(fix.from!.length);
+  }
+  if (fix.action === 'add' && fix.target === 'reference')
+    return `${source.slice(0, at + 1)}${fix.to}, ${rest.slice(1)}`;
+  if (fix.action === 'add' && fix.target === 'attribute') {
+    const end = /(?: \{)?(?:\n|$)/.exec(rest)!.index;
+    return `${source.slice(0, at)}${rest.slice(0, end)} ${fix.to}${rest.slice(end)}`;
+  }
+  if (fix.action === 'add') return `${source.slice(0, at)}${fix.to}${rest}`;
+  assert.equal(fix.action, 'remove');
+  return fix.target === 'attribute'
+    ? source.slice(0, at) + rest.replace(/^[^=\s]+=(?:"(?:[^"\\]|\\.)*"|\[[^\]]*\]|[^\s]+) ?/, '')
+    : source.slice(0, at) + rest.slice(fix.from!.length).replace(/^, /, '');
+}
+const mechanical = (fix: DiagnosticFix): boolean =>
+  fix.action === 'remove' || (fix.action !== 'edit' && fix.to !== undefined);
+function repair(source: string): string {
+  let current = source;
+  for (let i = 0; i < 20; i++) {
+    const found = diagnose(current);
+    if (!found.length) return current;
+    const fix = found.flatMap((d) => d.fixes ?? []).find(mechanical);
+    assert.ok(fix, `機械で直せない：${JSON.stringify(found, null, 1)}`);
+    current = apply(current, fix);
+  }
+  assert.fail(`直り切らない：${current}`);
+}
+
+const agreement = (step: string, more = '') => `diagram "例" {
+  agreement {
+    component user "利用者" role="利用者"
+    component api "API" role="窓口" ${more}
+    component store "記録" role="保存先"
+    flow order "流れ" {
+      chapter submit "章" components=[user, api] {
+        ${step}
+      }
+    }
+  }
+}`;
+const step =
+  'step send user -> api perspective=process action="送る" description="送ります。" intent=allow';
+
+test('綴りの誤りは、fixes を当てはめるだけで元の図に戻る', () => {
+  const good = agreement(step);
+  assert.deepEqual(diagnose(good), []);
+  for (const [from, to] of [
+    ['component store', 'componet store'],
+    ['flow order', 'folw order'],
+    ['chapter submit', 'chaptr submit'],
+    ['step send', 'setp send'],
+    ['agreement {', 'agrement {'],
+    ['role="窓口"', 'roel="窓口"'],
+    ['perspective=process', 'perspectiv=process'],
+    ['perspective=process', 'perspective=proces'],
+    ['intent=allow', 'intent=alow'],
+    ['components=[user, api]', 'components=[user, aip]'],
+    ['user -> api perspective', 'usr -> api perspective'],
+    ['user -> api perspective', 'user → api perspective'],
+    ['user -> api perspective', 'user -> "api" perspective'],
+    ['component user "利用者"', 'component user 利用者'],
+    ['component api "API"', 'component api API'],
+    ['intent=allow', 'intent＝allow'],
+  ]) {
+    const bad = good.replace(from!, to!);
+    assert.notEqual(bad, good);
+    if (to === 'component user 利用者') {
+      // 文字ごとの誤りになるので、文として囲む直し方だけを伝える。
+      assert.ok(diagnose(bad).every((d) => d.fixes!.length));
+      continue;
+    }
+    assert.equal(repair(bad), good, to);
+  }
+});
+
+test('図の値・参照・型・余分な属性の誤りも、fixes を当てはめるだけで通る', () => {
+  const wrap = (body: string) => `diagram "例" {\n${body}\n}`;
+  for (const source of [
+    wrap('subnet net\naws.ecs api subnets=[nett]'),
+    wrap('subnet net\naws.ecs api subnets=net'),
+    wrap('sg web_group\naws.ecs api securityGroups=[web_grup]'),
+    wrap('aws.ecs api\naws.rds store\napi -> stor'),
+    wrap('aws.ecs api\naws.rds store\napi -> store kind=trafic'),
+    wrap('aws.ecs api\naws.rds store\napi -> store kind=traffic port="443"'),
+    wrap('aws.ecs api\naws.rds store\napi -> store signals=[metric, logs]'),
+    wrap('aws.ecs api\naws.rds store\napi -> store delay=true'),
+    wrap('aws.ecs api\naws.rds store\napi -> store evidence=desgin'),
+    wrap('aws.ecs api\naws.rds store\napi -> store route=main step=2'),
+    wrap('aws.ecs api\nview look levl=resource'),
+    wrap('aws.ecs api\nview look level=resorce'),
+    wrap('aws.ecs api verson="1"'),
+    wrap('aws.ecs api version=1'),
+    wrap('aws.ecs api public="true"'),
+    wrap('aws.ecs api team="受付"'),
+    wrap('aws.ecs api shape=elipse'),
+    wrap('aws.ecs api launchType=FARGET'),
+    wrap('aws.ecs api columnsBy=az'),
+    wrap('aws.ecs api display=tabel columns=["a"] rows=["b"]'),
+    wrap('aws.ecs api items=["a"]'),
+    wrap('aws.ecs api display=list items=["a"] rows=["b"]'),
+    wrap('aws.ecs api description="a" description="b"'),
+    wrap('aws.ecs api ports=[a, a]'),
+    wrap('regoin tokyo { aws.ecs api }'),
+    wrap('custom.site tokyo {\naws.ecs api\n}'),
+    wrap('sg web_group\nsg db ingress=["tcp 5432 sg:web_grup"]'),
+    wrap('aws.ecs api\nnote memo anchor=apii'),
+    'diagram "例" version="1" { aws.ecs api }',
+    'diagram "例" { aws.ecs api',
+    'diagam "例" { aws.ecs api }',
+    agreement(step, 'product="Lambda" icon=lambda'),
+    agreement(step, 'icon=aws.lambda'),
+    agreement(step.replace('-> api', '-> store')),
+    agreement(`${step} { fact port state=undecided value=443 }`),
+  ]) {
+    assert.ok(diagnose(source).length, source);
+    repair(source);
+  }
+});
+
+test('候補と values は、その場所で実際に使える値だけを出す', () => {
+  const only = (source: string): DiagnosticFix => {
+    const fixes = diagnose(source).flatMap((d) => d.fixes!);
+    assert.equal(fixes.length, 1, JSON.stringify(fixes));
+    return fixes[0]!;
+  };
+  // すでに書いた属性と、種別の違う部品は勧めない。
+  const attribute = only('diagram "例" { aws.ecs api description="a" descripton="b" }');
+  assert.equal(attribute.candidates, undefined);
+  assert.equal(attribute.to, 'meta.descripton');
+  const subnet = only('diagram "例" { subnet app_a; aws.ecs app_b; aws.ecs api subnets=[app_c] }');
+  assert.deepEqual(subnet.candidates, ['app_a']);
+  assert.deepEqual(subnet.values, ['app_a']);
+  const note = only('diagram "例" { aws.ecs api; note apis; api -> apix }');
+  assert.deepEqual(note.candidates, ['api']);
+  // 番号だけが違う ID は、別の部品かもしれないので決めない。
+  const numbered = only('diagram "例" { aws.ecs web1; aws.rds db; web2 -> db }');
+  assert.deepEqual(numbered.candidates, ['web1']);
+  assert.equal(numbered.to, undefined);
+  // 章に入れ忘れた部品は、綴りの誤りではなく章に足す。
+  const forgotten = only(agreement(step.replace('-> api', '-> store')));
+  assert.equal(forgotten.action, 'add');
+  assert.equal(forgotten.owner, 'submit');
+  assert.equal(forgotten.to, 'store');
+  // 意味の違う値を、近い綴りとして勧めない。
+  const intent = only(agreement(step.replace('intent=allow', 'intent=deny')));
+  assert.equal(intent.to, undefined);
+  assert.equal(intent.candidates, undefined);
+  assert.deepEqual(intent.values, ['allow', 'block']);
+  // 分岐の結果は、指した判定の結果だけから選ぶ。
+  const branch = diagnose(
+    agreement(`${step} decision="よいか" outcomes=["成功です", "失敗です"]
+        ${step.replace('send', 'good')} branch=send outcome="成功です"
+        ${step.replace('send', 'bad')} branch=send outcome="失敗でず"`),
+  );
+  const outcome = branch.find((d) => d.code === 'agreement.branch')!.fixes![0]!;
+  assert.equal(outcome.to, '"失敗です"');
+  assert.deepEqual(outcome.values, ['成功です', '失敗です']);
+});
+
+test('必須の属性を書き間違えたときは、名前を直す直し方だけを出し、重ねて足させない', () => {
+  const fixes = diagnose(agreement(step).replace('role="窓口"', 'rol="窓口"')).flatMap(
+    (d) => d.fixes!,
+  );
+  assert.ok(fixes.length > 1);
+  for (const fix of fixes) assert.deepEqual([fix.action, fix.to], ['replace', 'role']);
+});
+
+test('秘密が入り得る値と、近い値のない値は、直し方に書き写さない', () => {
+  const secret = 'SENTINEL-token';
+  for (const source of [
+    agreement(step).replace(
+      '  agreement {',
+      `  agreement {\n    source site repository="https://user:${secret}@git.example.com/a/b" commit="${secret}"`,
+    ),
+    `diagram "例" { aws.ecs api launchType="${secret}" }`,
+    `diagram "例" { aws.ecs api config=["${secret}"] }`,
+    agreement(step.replace('intent=allow', `intent="${secret}"`)),
+  ]) {
+    const found = diagnose(source);
+    assert.ok(found.length);
+    assert.ok(!JSON.stringify(found.map((d) => d.fixes)).includes(secret), source);
+  }
+});
+
+test('直し方の位置は図のデータに残さず、誤りのない図の結果を変えない', () => {
+  const source = readFileSync('examples/agreement-order.infra', 'utf8');
+  const { diagram, diagnostics } = parseDSL(source);
+  assert.deepEqual(diagnostics, []);
+  assert.ok(!/"(?:fixes|places|raw)":/.test(JSON.stringify(diagram)));
+});
+
+/** 見本の語を 1 つずつ書き間違え、直し方が元の語を指すことを確かめる。 */
+test('見本のどの語を書き間違えても直し方が付き、1 つに決めた直し方は元に戻る', () => {
+  let decided = 0;
+  let broken = 0;
+  for (const file of ['agreement-order', 'agreement-branch', 'agreement-source', 'transit-vpn']) {
+    const source = readFileSync(`examples/${file}.infra`, 'utf8');
+    const names = [...source.matchAll(/(?<=[\s[=])[A-Za-z][A-Za-z0-9_.-]{4,}(?=[\s=,\]])/g)];
+    // 同じ語は、場所ごとに違う誤りになる。数が多い見本では間を空けて選ぶ。
+    const gap = Math.ceil(names.length / 150);
+    for (const { 0: name, index } of names.filter((_, i) => i % gap === 0)) {
+      const wrong = name[0]! + name[2] + name[1] + name.slice(3);
+      if (wrong === name) continue;
+      const bad = source.slice(0, index) + wrong + source.slice(index + name.length);
+      const found = diagnose(bad);
+      if (!found.length) continue;
+      broken++;
+      for (const d of found) {
+        assert.ok(d.fixes?.length, `${file}: ${name} -> ${wrong} [${d.code}]`);
+        for (const fix of d.fixes) assert.ok(fix.text && fix.location, d.code);
+      }
+      const fix = found.flatMap((d) => d.fixes!).find((f) => f.from === wrong && f.to === name);
+      if (fix) {
+        assert.deepEqual(diagnose(apply(bad, fix)), []);
+        decided++;
+      }
+    }
+  }
+  assert.ok(broken > 200, String(broken));
+  assert.ok(decided / broken > 0.6, `${decided} / ${broken}`);
+});
+
+test('近い綴りは、長さに見合う違いだけを、使える名前から近い順に返す', () => {
+  const icons = ['aws.lambda', 'aws.ecs', 'aws.eks', 'aws.api-gateway'];
+  assert.deepEqual(similarNames('aws.lamda', icons), ['aws.lambda']);
+  assert.deepEqual(similarNames('lambda', icons), ['aws.lambda']);
+  assert.deepEqual(similarNames('AWS.APIGateway', icons), ['aws.api-gateway']);
+  assert.deepEqual(similarNames('postgresql', icons), []);
+  assert.deepEqual(similarNames('', icons), []);
+  assert.deepEqual(similarNames('x'.repeat(10_000), icons), []);
+  assert.equal(closestName('aws.exs', icons), undefined);
+  assert.equal(closestName('aws.lamda', icons), 'aws.lambda');
+});

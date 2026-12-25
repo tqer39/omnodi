@@ -12,7 +12,7 @@ node dist/cli.js inspect examples/agreement-attack-open.infra --attack true --fo
 - 標準エラーには何も出しません。入力の誤り（終了コード 1）と、`import` の診断や `html` の知らせも、同じ JSON の中に入れます。
 - 形は [JSON Schema](../schemas/cli-output.schema.json) に書いてあります。
 
-対応するコマンドは `validate`、`inspect`（`--attack true` を含む）、`compare`、`reconcile`、`trace-check`、`import`、`dsl`、`html`、`svg`、`png`、`pdf` です。
+対応するコマンドは `schema`（指定がなくても JSON）、`validate`、`inspect`（`--attack true` を含む）、`compare`、`reconcile`、`trace-check`、`import`、`dsl`、`html`、`svg`、`png`、`pdf` です。
 終わらずに待ち受ける `preview` と、使い方を表示する `help` は対応しません。`--format json` を付けると、終了コード 1 の JSON を返します。
 
 `import --json plan.json` の `--json` は入力の Terraform の JSON を指す別の指定です。両方を書けます。
@@ -96,7 +96,8 @@ node dist/cli.js inspect examples/agreement-attack-open.infra --attack true --fo
 | `reasons`    | 理由や、違いの中身の文                                                                |
 | `components` | 関係する部品か区画の ID。分からなければ空                                             |
 | `counted`    | `summary.counts` に数えるか。`compare` の図の違いと、止まったら影響する流れは数えない |
-| `code`       | 診断のコード。`import` の診断と誤りにだけ付く                                         |
+| `code`       | 診断のコード。`import` と `validate` の診断と、誤りにだけ付く                         |
+| `fixes`      | 直し方。DSL の誤りと `validate` の注意に付く。下の「直し方」                          |
 | `location`   | ファイルと行。分かるときだけ付く                                                      |
 | `details`    | 文にする前の値。台数、経路、Terraform のアドレスなど                                  |
 
@@ -110,15 +111,15 @@ node dist/cli.js inspect examples/agreement-attack-open.infra --attack true --fo
 
 直す前と後の結果を `id` で対応付けられるのは、対象の ID やアドレスから作る項目だけです。
 
-| 項目                         | `id` の形                                                                        | 実行をまたいだ対応付け                             |
-| ---------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `check`・`violation`・`stop` | `single-point:submit` など、点検の種類と、章か部品の ID                          | 図の ID を変えなければ使える                       |
-| `change`                     | `change:part:api->api` など、対象の種類と前後の ID。追加と削除では片方が空       | 図の ID を変えなければ使える                       |
-| `change` の線                | `change:line:ecs1->rds1` など、送り手と受け手の部品の ID                         | 部品の ID を変えなければ使える。行の順は関係ない   |
-| `component`・`trace`         | `component:store`、`<手順の ID>/<call か check の名前>`                          | 図の ID を変えなければ使える                       |
-| `resource`                   | `resource:1:aws_security_group.app` など、何番目の `--code` かと、アドレス       | `--code` の順番とアドレスを変えなければ使える      |
-| `diagnostic`                 | `diagnostic:TF_SOURCE:module.network` など、コードと、分かればアドレスかファイル | 下の `#2` が付かなければ使える                     |
-| `notice`・`error`            | `notice:1` など、並び順の番号                                                    | 使えない。`code`・`location`・`message` で見比べる |
+| 項目                         | `id` の形                                                                                   | 実行をまたいだ対応付け                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `check`・`violation`・`stop` | `single-point:submit` など、点検の種類と、章か部品の ID                                     | 図の ID を変えなければ使える                       |
+| `change`                     | `change:part:api->api` など、対象の種類と前後の ID。追加と削除では片方が空                  | 図の ID を変えなければ使える                       |
+| `change` の線                | `change:line:ecs1->rds1` など、送り手と受け手の部品の ID                                    | 部品の ID を変えなければ使える。行の順は関係ない   |
+| `component`・`trace`         | `component:store`、`<手順の ID>/<call か check の名前>`                                     | 図の ID を変えなければ使える                       |
+| `resource`                   | `resource:1:aws_security_group.app` など、何番目の `--code` かと、アドレス                  | `--code` の順番とアドレスを変えなければ使える      |
+| `diagnostic`                 | `diagnostic:TF_SOURCE:module.network` など、コードと、分かればアドレス・ファイル・部品の ID | 下の `#2` が付かなければ使える                     |
+| `notice`・`error`            | `notice:1` など、並び順の番号                                                               | 使えない。`code`・`location`・`message` で見比べる |
 
 同じ `id` になる項目が 2 つ以上あるときは、2 つ目から `#2`、`#3` を付けます。並び順の番号なので、番号のない 1 つ目も含めて、実行をまたいで使わないでください。
 AWS 構成図の線は、同じ向きに 1 本だけ書けます。2 本以上あると入力の誤りになるので、線の `id` は重なりません。
@@ -129,7 +130,8 @@ AWS 構成図で後から足した区画の ID は連番です。区画を足し
 
 | コマンド              | `kind`               | `status`                                                                                                                                                             |
 | --------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `validate`            | なし                 | 有効なら `items` は空。誤りは下の「誤り」                                                                                                                            |
+| `schema`              | なし                 | `items` は空。一覧は `details.diagrams`                                                                                                                              |
+| `validate`            | `diagnostic`         | `warning`。図は有効だが、綴りの誤りかもしれないもの。なければ `items` は空。誤りは下の「誤り」                                                                       |
 | `inspect`             | `check`・`violation` | `fail` 問題あり、`unknown` 判断できない、`pass` 問題なし                                                                                                             |
 | `compare`             | `check`・`stop`      | `worse` 悪くなった、`unknown` 判断できない、`better` 良くなった、`excepted` 例外にした、`same` 変わらない、`only` 片方の図だけ                                       |
 | `compare`             | `change`             | `added` 追加、`removed` 削除、`modified` 変更。`details.type` は `part`・`line`・`step`・`frame`・`group`                                                            |
@@ -164,6 +166,98 @@ AWS 構成図で後から足した区画の ID は連番です。区画を足し
 
 指定なしの出力では理由を出さない `validate`・`import`・`dsl` の誤りも、JSON では理由を出します。どこを直すか分かるよう、理由の文には入力に書かれた ID や参照が入ることがあります。
 `import` が途中で失敗したときは、書き終えたファイルを `outputs` に出します。
+
+## 直し方
+
+DSL の誤りと `validate` の注意には、直し方の `fixes` が 1 つ以上付きます。文を読み解かずに `.infra` を直すための欄です。指定なしの出力には出ません。
+
+```json
+{
+  "code": "agreement.step",
+  "location": { "base": "input", "file": "design.infra", "line": 8, "column": 9 },
+  "fixes": [
+    {
+      "action": "replace",
+      "target": "value",
+      "owner": "send",
+      "attribute": "perspective",
+      "from": "proces",
+      "to": "process",
+      "candidates": ["process"],
+      "values": ["process", "network", "authentication", "security"],
+      "valueType": "string",
+      "location": { "base": "input", "file": "design.infra", "line": 8, "column": 46 },
+      "text": "perspective の proces を process に変える。"
+    }
+  ]
+}
+```
+
+項目の `location` は指定なしの出力と同じ場所で、宣言の先頭や図の題名を指すことがあります。直す場所は `fixes[].location` です。
+
+| `action`  | 意味                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------- |
+| `replace` | `from` を書き換える。`to` があれば `to` に、なければ `candidates` か `values` から選ぶ                        |
+| `add`     | 足す。`to` があればその文字を足す。`target` が `reference` なら、`location` の配列に `to` を足す              |
+| `remove`  | 消す。`target` が `attribute` なら `location` から始まる属性を値ごと、ほかは `from`（なければその記号）を消す |
+| `edit`    | 変える文字を機械では決められない。`text` を読む                                                               |
+
+| 欄           | 中身                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------- |
+| `target`     | 直す対象。`attribute`・`value`・`reference`・`type`・`keyword`・`id`・`declaration`・`syntax` |
+| `owner`      | 直す宣言の ID                                                                                 |
+| `attribute`  | 直す属性                                                                                      |
+| `from`・`to` | 書いてあるとおりの文字。引用符も含む。`to` は 1 つに決まるときだけ付く                        |
+| `candidates` | 綴りの近い順に 3 つまで。その場所で使える値だけが入る。引用符は含まない                       |
+| `values`     | 使える値か名前のすべて。50 個を超えるときは付けない                                           |
+| `valueType`  | 値の型。`string`・`number`・`boolean`・`string[]`・`number[]`・`any`                          |
+| `example`    | DSL に書くとおりの例                                                                          |
+| `text`       | 人に見せるための文                                                                            |
+
+- `to` は綴りから決めた候補で、設計として正しいかは確かめていません。ID の参照では、宣言が抜けているだけかもしれません。`web1` と `web2` のように番号だけが違う ID には `to` を付けません。
+- 1 つの間違いが 2 つの誤りになり、同じ `location` に同じ直し方が 2 度出ることがあります。1 度だけ使ってください。
+- 属性や値を直すと、その先の検証で別の誤りが出ることがあります。`ok` になるまで `validate` を繰り返してください。
+- リポジトリの URL など秘密が入り得る値と、近い値のない決まった値は、`from` に写しません。
+
+`validate` の注意は、図が有効でも出ます。終了コードは 0 のままです。
+
+| `code`          | 意味                                                                               |
+| --------------- | ---------------------------------------------------------------------------------- |
+| `type.similar`  | 一覧にない種別で、綴りの近い種別がある。独自の種別として書いたなら、そのままでよい |
+| `icon.unlisted` | 同梱していないアイコン。代わりの表示になる                                         |
+
+## 書き方の一覧（schema）
+
+`.infra` に書けるものを、図の種類ごとに出します。入力は要りません。LLM が書く前に読むための一覧なので、`--format` がなければ JSON です。
+
+```sh
+node dist/cli.js schema agreement
+node dist/cli.js schema
+node dist/cli.js schema --format text
+```
+
+| 図の種類       | 使いどころ                                                   | `checkedBy` |
+| -------------- | ------------------------------------------------------------ | ----------- |
+| `agreement`    | 合意用の図                                                   | `validate`  |
+| `architecture` | 従来の構成図。UML・業務フロー・因果関係も含む                | `validate`  |
+| `aws-board`    | AWS 構成図。構成図の書き方のうち、決まった枠と部品だけを使う | `inspect`   |
+
+種類を省くと、すべてを出します。`details.diagrams` の各要素の欄は次のとおりです。
+
+| 欄           | 中身                                                                                                                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checkedBy`  | この一覧に合うかを確かめるコマンド                                                                                                                                                          |
+| `example`    | そのまま検査を通る `.infra`                                                                                                                                                                 |
+| `statements` | 宣言。`syntax`（書き方）、`parent`（書ける場所）、`attributes`、`rules`                                                                                                                     |
+| `attributes` | `name`、`type`、`description`、`required`、`values`（決まった値）、`reference`（ID の指す先）、`requires`（一緒に書く属性）、`onlyTypes`（書ける種別）、`rule`（そのほかの条件）、`example` |
+| `types`      | 部品の種別。`boundary` は中に部品を入れられる、`icon` は同じ名前のアイコンがある、`zone` は AWS 構成図で置く場所                                                                            |
+| `icons`      | `icon` に書ける名前                                                                                                                                                                         |
+| `facts`      | 合意用の図の `fact` でよく使う情報名と、画面での名前                                                                                                                                        |
+| `rules`      | 図の全体の決まり                                                                                                                                                                            |
+
+`types`・`icons`・`facts` の `open` が `true` なら、一覧にない名前も書けます。そのうち種別とアイコンは、図では代わりの表示になります。`false` なら、一覧にない名前は `checkedBy` のコマンドで誤りになります。
+
+一覧は、CLI が `.infra` を読むときに使う表から作ります。
 
 ## 公開のログに出すとき
 

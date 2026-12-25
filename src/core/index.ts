@@ -16,3 +16,4 @@ export * from './presentation.js';
 export * from './static-svg.js';
 export * from './spatial.js';
 export * from './security.js';
+export type { DiagnosticFix } from './diagnostic-fix.js';

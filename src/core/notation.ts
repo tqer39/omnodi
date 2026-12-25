@@ -1,13 +1,8 @@
+import { defaultShapes, nodeShapes, polarities } from './attribute-schema.js';
+import { RuleError } from './diagnostic-fix.js';
 import { isBoundary, type Connection, type Resource } from './model.js';
 
-export const nodeShapes = ['rectangle', 'rounded', 'ellipse', 'diamond'] as const;
-const defaultShapes: Record<string, string> = {
-  'flow.decision': 'diamond',
-  'flow.start': 'ellipse',
-  'flow.end': 'ellipse',
-  'flow.activity': 'rounded',
-  'uml.usecase': 'ellipse',
-};
+export { nodeShapes };
 export function nodeShape(resource: Resource): string {
   return String(
     resource.attributes.shape ??
@@ -17,14 +12,19 @@ export function nodeShape(resource: Resource): string {
 export function validateNotationResource(resource: Resource): void {
   const { shape, stereotype } = resource.attributes;
   if (shape !== undefined && !(nodeShapes as readonly unknown[]).includes(shape))
-    throw new Error('shape は rectangle・rounded・ellipse・diamond です。');
+    throw new RuleError('shape は rectangle・rounded・ellipse・diamond です。', {
+      attribute: 'shape',
+    });
   if (
     shape !== undefined &&
     (resource.type === 'note' || resource.type === 'overlay' || isBoundary(resource))
   )
-    throw new Error('shape は通常のノードに指定してください。');
+    throw new RuleError('shape は通常のノードに指定してください。', {
+      attribute: 'shape',
+      action: 'remove',
+    });
   if (stereotype !== undefined && (typeof stereotype !== 'string' || !stereotype.trim()))
-    throw new Error('stereotype は空でない文字列です。');
+    throw new RuleError('stereotype は空でない文字列です。', { attribute: 'stereotype' });
 }
 export function validateNotationConnection(edge: Connection): void {
   const { polarity, delay, sourceMultiplicity, targetMultiplicity } = edge.attributes;
@@ -32,21 +32,29 @@ export function validateNotationConnection(edge: Connection): void {
     polarity !== undefined &&
     (edge.kind !== 'cause' ||
       typeof polarity !== 'string' ||
-      !['positive', 'negative'].includes(polarity))
+      !(polarities as readonly string[]).includes(polarity))
   )
-    throw new Error('polarity は kind=cause に positive・negative を指定してください。');
+    throw new RuleError(
+      'polarity は kind=cause に positive・negative を指定してください。',
+      edge.kind === 'cause' ? { attribute: 'polarity' } : { attribute: 'kind', to: 'cause' },
+    );
   if (delay !== undefined && (edge.kind !== 'cause' || typeof delay !== 'boolean'))
-    throw new Error('delay は kind=cause に boolean を指定してください。');
-  for (const value of [sourceMultiplicity, targetMultiplicity]) {
+    throw new RuleError(
+      'delay は kind=cause に boolean を指定してください。',
+      edge.kind === 'cause' ? { attribute: 'delay' } : { attribute: 'kind', to: 'cause' },
+    );
+  for (const [attribute, value] of Object.entries({ sourceMultiplicity, targetMultiplicity })) {
     if (
       value !== undefined &&
       (typeof value !== 'string' || !/^(?:\*|\d+(?:\.\.(?:\d+|\*))?)$/.test(value))
     )
-      throw new Error('多重度は 1・0..1・0..*・* などの文字列で指定してください。');
+      throw new RuleError('多重度は 1・0..1・0..*・* などの文字列で指定してください。', {
+        attribute,
+      });
     if (typeof value === 'string' && value.includes('..')) {
       const [lower, upper] = value.split('..');
       if (upper !== '*' && BigInt(lower!) > BigInt(upper!))
-        throw new Error('多重度の下限は上限以下にしてください。');
+        throw new RuleError('多重度の下限は上限以下にしてください。', { attribute });
     }
   }
 }

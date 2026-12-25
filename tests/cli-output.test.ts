@@ -33,6 +33,7 @@ interface Item {
   components: string[];
   counted: boolean;
   code?: string;
+  fixes?: { action: string; from?: string; to?: string; location?: Item['location'] }[];
   location?: { base: string; file: string; line?: number; column?: number; endLine?: number };
   details?: Record<string, unknown>;
 }
@@ -69,7 +70,7 @@ interface SchemaNode {
 }
 /** Schema は知らない欄を許すので、書き忘れた欄は別に調べる。 */
 function undocumented(value: unknown, at: SchemaNode, path = ''): string[] {
-  const rule: SchemaNode = at.$ref ? schema.$defs.item : at;
+  const rule: SchemaNode = at.$ref ? schema.$defs[at.$ref.split('/').at(-1)!] : at;
   if (Array.isArray(value)) return value.flatMap((v) => undocumented(v, rule.items ?? {}, path));
   const { properties } = rule;
   if (!value || typeof value !== 'object' || !properties) return [];
@@ -426,6 +427,82 @@ test('入力の誤りは、診断のコードと位置を持つ JSON で 1 を�
     assert.equal(missing.output.items[0].code, 'cli.file');
     assert.deepEqual(missing.output.items[0].location, { base: 'input', file: 'none.infra' });
   });
+});
+
+test('validate の誤りと注意は、位置と、機械が読める直し方を持つ', async () => {
+  await inFolder(async (folder) => {
+    const file = join(folder, 'design.infra');
+    const good = readFileSync('examples/agreement-order.infra', 'utf8');
+    writeFileSync(file, good.replace('perspective=process', 'perspective=proces'));
+    const { text, output } = await both(['validate', file]);
+    const line = good.split('\n').findIndex((l) => l.includes('perspective=process')) + 1;
+    assert.deepEqual(output.items[0].fixes, [
+      {
+        action: 'replace',
+        target: 'value',
+        owner: output.items[0].message.split('対象: ')[1],
+        attribute: 'perspective',
+        from: 'proces',
+        to: 'process',
+        candidates: ['process'],
+        values: ['process', 'network', 'authentication', 'security'],
+        valueType: 'string',
+        location: {
+          base: 'input',
+          file: 'design.infra',
+          line,
+          column: good.split('\n')[line - 1].indexOf('perspective=') + 'perspective='.length + 1,
+        },
+        text: 'perspective の proces を process に変える。',
+      },
+    ]);
+    // 指定なしの出力には、直し方を足さない。
+    assert.ok(!text.stderr.includes('に変える'));
+    assert.ok(!JSON.stringify(output).includes(folder));
+
+    writeFileSync(file, 'diagram "架空の図" {\n  aws.lamda run\n}\n');
+    const typo = await both(['validate', file]);
+    assert.equal(typo.output.result, 'ok');
+    assert.deepEqual(typo.output.summary.counts, { warning: 1 });
+    const [notice] = typo.output.items;
+    assert.equal(notice.code, 'type.similar');
+    assert.deepEqual(notice.components, ['run']);
+    assert.equal(notice.fixes![0].to, 'aws.lambda');
+    assert.equal(notice.location!.line, 2);
+    assert.equal(typo.text.stdout, 'DSL は有効です: 1 要素、0 接続。\n');
+    assert.equal(typo.text.stderr, '');
+  });
+});
+
+test('schema は、指定がなければ JSON で、図の種類ごとの書き方を出す', async () => {
+  const all = await run(['schema']);
+  assert.equal(all.status, 0);
+  assert.equal(all.stderr, '');
+  assert.equal(all.stdout, (await run(['schema', '--format', 'json'])).stdout);
+  const kinds = (output: Output) => (output.details.diagrams as { id: string }[]).map((d) => d.id);
+  assert.deepEqual(kinds(read(all.stdout)), ['agreement', 'architecture', 'aws-board']);
+  for (const kind of ['agreement', 'architecture', 'aws-board']) {
+    const { stdout } = await run(['schema', kind]);
+    assert.deepEqual(kinds(read(stdout)), [kind]);
+    assert.ok(!stdout.includes(resolve('.')));
+  }
+  const text = await run(['schema', 'agreement', '--format', 'text']);
+  assert.equal(text.status, 0);
+  assert.ok(text.stdout.split('\n').length < 20);
+  assert.match(text.stdout, /component ID/);
+  for (const bad of [
+    ['schema', 'agrement'],
+    ['schema', 'agreement', 'extra'],
+  ]) {
+    const result = await run(bad);
+    assert.equal(result.status, 1);
+    const output = read(result.stdout);
+    assert.equal(output.command, 'schema');
+    assert.match(output.items[0].message, /agreement・architecture・aws-board/);
+    const plain = await run([...bad, '--format', 'text']);
+    assert.equal(plain.status, 1);
+    assert.match(plain.stderr, /agreement・architecture・aws-board/);
+  }
 });
 
 test('書き出しの知らせは、見出しごとにまとめて Schema どおりに出す', () => {

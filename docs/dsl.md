@@ -534,6 +534,9 @@ diagram "修正後" {
 `attribute.unknown` は属性名の誤記を直すか、独自のテキスト情報を `meta.note="値"` として保存します。
 `reference.type` は Subnet や SG の参照先の種別を確認します。
 
+`validate --format json` では、誤りごとに [機械が読める直し方](cli-json.md#直し方)（`fixes`）が付きます。
+書ける宣言・属性・決まった値・種別・アイコンの一覧は [`schema`](cli-json.md#書き方の一覧schema) で取れます。
+
 ## 公開 API
 
 ```typescript
