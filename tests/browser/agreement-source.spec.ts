@@ -435,7 +435,7 @@ test('取り込んだ構成図は既定で残る情報を知らせ、除く指�
         execFileSync(process.execPath, ['dist/cli.js', ...args, '--format', 'json'], {
           encoding: 'utf8',
         }),
-      ) as { items: { message: string }[] };
+      ) as { summary: { counts: object }; items: { code: string; message: string }[] };
     const model = join(folder, 'model.json');
     const actual = join(folder, 'actual.infra');
     cli('import', 'examples/terraform', '--out', model, '--dsl', actual);
@@ -446,8 +446,12 @@ test('取り込んだ構成図は既定で残る情報を知らせ、除く指�
       for (const format of ['html', 'svg', 'png', 'pdf']) {
         const output = join(folder, `shared.${format}`);
         const kept = cli(format, input, '--out', output);
+        expect(kept.summary.counts).toEqual({ notice: 1 });
+        expect(kept.items[0].code).toBe('share.kept');
         expect(kept.items[0].message).toMatch(/11 要素に残ります.*--exclude-code-info true/);
         const shared = cli(format, input, '--exclude-code-info', 'true', '--out', output);
+        expect(shared.summary.counts).toEqual({ notice: 1 });
+        expect(shared.items[0].code).toBe('share.removed');
         expect(shared.items[0].message).toMatch(/11 要素から取り除きます/);
         if (format === 'png' || format === 'pdf') continue;
         const text = readFileSync(output, 'utf8');
@@ -455,6 +459,22 @@ test('取り込んだ構成図は既定で残る情報を知らせ、除く指�
           expect(text, `${format} ${address}`).not.toContain(address);
         expect(text).not.toContain('modules/network/main.tf');
       }
+    const written = join(folder, 'written.infra');
+    writeFileSync(written, 'diagram "例" { aws.ec2 api "root.aws_instance.worker" }');
+    for (const format of ['svg', 'png', 'pdf'])
+      expect(cli(format, written, '--out', join(folder, `written.${format}`)).items).toMatchObject([
+        { code: 'share.text-code', details: { terms: ['aws_instance.worker'] } },
+      ]);
+    writeFileSync(
+      written,
+      readFileSync('examples/agreement-order.infra', 'utf8').replace(
+        '{',
+        '{\n  aws.ec2 api "受付"',
+      ),
+    );
+    expect(cli('svg', written, '--out', join(folder, 'written.svg')).items).toMatchObject([
+      { code: 'share.agreement-hidden' },
+    ]);
     await page.goto(pathToFileURL(join(folder, 'shared.html')).href);
     await expect(page.getByText('aws.ec2 1').first()).toBeVisible();
     await expect(page.locator('body')).not.toContainText('aws_instance');

@@ -32,6 +32,7 @@ import {
 } from './core/inspection.js';
 import type { DiagnosticFix } from './core/diagnostic-fix.js';
 import type { Diagnostic, Diagram, SourceLocation } from './core/model.js';
+import type { ShareNotice } from './core/share-notice.js';
 import type { CatalogDiagram, catalogNotices } from './dsl-catalog.js';
 import {
   sourceCheckLine,
@@ -62,8 +63,8 @@ const statuses = {
   dsl: [],
   html: ['notice'],
   svg: ['notice'],
-  png: [],
-  pdf: [],
+  png: ['notice'],
+  pdf: ['notice'],
 } satisfies Record<string, string[]>;
 export type JSONCommand = keyof typeof statuses;
 export const jsonCommands = Object.keys(statuses) as JSONCommand[];
@@ -466,29 +467,26 @@ export function exportReport(
   format: string,
   input: string,
   output: string,
-  notices: string[] = [],
+  notices: ShareNotice[] = [],
 ): OutputReport {
-  // 「- 」で始まる行は、前の見出しの中身。
-  const grouped: string[][] = [];
-  for (const line of notices)
-    if (line.startsWith('- ') && grouped.length) grouped.at(-1)!.push(line.slice(2));
-    else grouped.push([line]);
   return {
     exitCode: 0,
     resultLabel: '書き出しを終えた',
     scope: { inputs: [input], lines: [], unread: [] },
     summary: { lines: [`${format.toUpperCase()} を保存しました: ${shownPath(output)}`] },
-    items: grouped.map(([notice, ...lines], i) => ({
+    items: notices.map(({ code, text, lines = [], terms }, i) => ({
       id: `notice:${i + 1}`,
       kind: 'notice',
       status: 'notice',
       statusLabel: '知らせ',
       label: '書き出しに含まれる情報',
       // message だけを読んでも、何が含まれるか分かるようにする。
-      message: lines.length ? `${notice}${lines.join('／')}` : notice,
-      reasons: lines.length ? lines : [notice],
+      message: lines.length ? `${text}${lines.join('／')}` : text,
+      reasons: lines.length ? lines : [text],
       components: [],
       counted: true,
+      code,
+      ...(terms ? { details: { terms } } : {}),
     })),
     outputs: [{ format, file: output }],
   };

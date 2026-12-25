@@ -19,6 +19,7 @@ import {
 } from './agreement-names.js';
 import { codeLikeTerms } from './code-terms.js';
 import type { FixHint } from './diagnostic-fix.js';
+import { shareNoticeLines, type ShareNotice } from './share-notice.js';
 
 type Row = Record<string, unknown>;
 /** 呼び出し元の検証器を受け取り、位置・未知の属性の扱いを agreement 全体とそろえる。 */
@@ -569,7 +570,7 @@ export function prepareAgreementShare(
   agreement: Agreement,
   share: Share = false,
   title = '',
-): { agreement: Agreement; notice: string[] } {
+): { agreement: Agreement; notices: ShareNotice[]; notice: string[] } {
   const shared = shareableAgreement(agreement, share);
   const steps = (value: Agreement) =>
     agreementSteps(value).filter((step) => step.trace !== undefined).length;
@@ -585,36 +586,47 @@ export function prepareAgreementShare(
   const written = [
     ...new Set(sharedTexts(shared, title, ['file', 'function']).flatMap(codeLikeTerms)),
   ].filter((term) => !known.includes(term));
-  return {
-    agreement: shared,
-    notice: [
-      ...(removedSteps || removedSources
-        ? [
+  const removed = (text: string): ShareNotice => ({ code: 'share.removed', text });
+  const notices: ShareNotice[] = [
+    ...(removedSteps || removedSources
+      ? [
+          removed(
             `${excludeAll ? 'コード' : '非公開または公開範囲の指定がないコード'}との対応を取り除きます（${removedSteps} 手順）。`,
-          ]
-        : []),
-      ...(removedCode.length
-        ? [
+          ),
+        ]
+      : []),
+    ...(removedCode.length
+      ? [
+          removed(
             `部品の参照先（code）を取り除きます（${removedCode.length} 部品：${removedCode.map((c) => c.label).join('、')}）。${excludeAll ? '' : '残るのは、visibility=public の source を部品の source に書いた code だけです。'}`,
-          ]
+          ),
+        ]
+      : []),
+    ...(remaining.length
+      ? [
+          {
+            code: 'share.text-removed' as const,
+            terms: remaining,
+            text: `注意：取り除いた対応と同じ語が、図の題名・部品・手順の文に残ります。共有してよいか確かめてください：${remaining.join('、')}`,
+          },
+        ]
+      : []),
+    ...(written.length
+      ? [
+          {
+            code: 'share.text-code' as const,
+            terms: written,
+            text: `注意：Terraform のアドレスかファイル名に見える語が、図の文に残ります。図の文は取り除かないので、共有してよいか確かめてください：${written.join('、')}`,
+          },
+        ]
+      : []),
+    ...(included.length
+      ? [{ code: 'share.kept' as const, text: '書き出しに含まれるコードの情報：', lines: included }]
+      : hasAgreementCodeInfo(agreement)
+        ? [{ code: 'share.none' as const, text: '書き出しにコードの情報の欄は含まれません。' }]
         : []),
-      ...(remaining.length
-        ? [
-            `注意：取り除いた対応と同じ語が、図の題名・部品・手順の文に残ります。共有してよいか確かめてください：${remaining.join('、')}`,
-          ]
-        : []),
-      ...(written.length
-        ? [
-            `注意：Terraform のアドレスかファイル名に見える語が、図の文に残ります。図の文は取り除かないので、共有してよいか確かめてください：${written.join('、')}`,
-          ]
-        : []),
-      ...(included.length
-        ? ['書き出しに含まれるコードの情報：', ...included.map((line) => `- ${line}`)]
-        : hasAgreementCodeInfo(agreement)
-          ? ['書き出しにコードの情報の欄は含まれません。']
-          : []),
-    ],
-  };
+  ];
+  return { agreement: shared, notices, notice: shareNoticeLines(notices) };
 }
 
 const quote = (value: Attribute): string => JSON.stringify(value);

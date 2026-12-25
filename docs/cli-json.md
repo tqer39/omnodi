@@ -96,12 +96,12 @@ node dist/cli.js inspect examples/agreement-attack-open.infra --attack true --fo
 | `reasons`    | 理由や、違いの中身の文                                                                |
 | `components` | 関係する部品か区画の ID。分からなければ空                                             |
 | `counted`    | `summary.counts` に数えるか。`compare` の図の違いと、止まったら影響する流れは数えない |
-| `code`       | 診断のコード。`import` と `validate` の診断と、誤りにだけ付く                         |
+| `code`       | 診断か知らせのコード。`import` と `validate` の診断、書き出しの知らせ、誤りに付く     |
 | `fixes`      | 直し方。DSL の誤りと `validate` の注意に付く。下の「直し方」                          |
 | `location`   | ファイルと行。分かるときだけ付く                                                      |
 | `details`    | 文にする前の値。台数、経路、Terraform のアドレスなど                                  |
 
-`code` は診断のコードだけに使います。Terraform のアドレスは `details.address`（1 つ）と `details.addresses`（図の部品の `code` に書かれた一覧）に入ります。
+`code` は診断と知らせのコードだけに使います。Terraform のアドレスは `details.address`（1 つ）と `details.addresses`（図の部品の `code` に書かれた一覧）に入ります。
 
 `location.base` が `input` なら `file` は渡されたファイル、`repository` なら読み取ったリポジトリの中の相対パスです。
 
@@ -128,19 +128,19 @@ AWS 構成図で後から足した区画の ID は連番です。区画を足し
 
 ## コマンドごとの種類と状態
 
-| コマンド                    | `kind`               | `status`                                                                                                                                                             |
-| --------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schema`                    | なし                 | `items` は空。一覧は `details.diagrams`                                                                                                                              |
-| `validate`                  | `diagnostic`         | `warning`。図は有効だが、綴りの誤りかもしれないもの。なければ `items` は空。誤りは下の「誤り」                                                                       |
-| `inspect`                   | `check`・`violation` | `fail` 問題あり、`unknown` 判断できない、`pass` 問題なし                                                                                                             |
-| `compare`                   | `check`・`stop`      | `worse` 悪くなった、`unknown` 判断できない、`better` 良くなった、`excepted` 例外にした、`same` 変わらない、`only` 片方の図だけ                                       |
-| `compare`                   | `change`             | `added` 追加、`removed` 削除、`modified` 変更。`details.type` は `part`・`line`・`step`・`frame`・`group`                                                            |
-| `reconcile`                 | `resource`           | `unlisted` コードにあって図にない                                                                                                                                    |
-| `reconcile`                 | `component`          | `missing` 図にあってコードにない、`differ` 中身が違う、`unknown` 判断できない、`same` 比べた値も同じ、`present` 両方にあるが中身は比べていない、`outside` コードの外 |
-| `trace-check`               | `trace`              | `matched` 一致、`unverified` 未再確認                                                                                                                                |
-| `import`                    | `diagnostic`         | `warning`。`code` は [`TF_PLAN_INCOMPLETE` など](terraform.md#読み切れたかどうかの診断)                                                                              |
-| `html`・`svg`・`png`・`pdf` | `notice`             | `notice`。書き出しに残るコードの情報と、取り除いたものの知らせ。`message` だけでも、含まれる値が分かる。なければ `items` は空                                        |
-| `dsl`                       | なし                 | `items` は空。書き出したファイルは `outputs`                                                                                                                         |
+| コマンド                    | `kind`               | `status`                                                                                                                                                                          |
+| --------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema`                    | なし                 | `items` は空。一覧は `details.diagrams`                                                                                                                                           |
+| `validate`                  | `diagnostic`         | `warning`。図は有効だが、綴りの誤りかもしれないもの。なければ `items` は空。誤りは下の「誤り」                                                                                    |
+| `inspect`                   | `check`・`violation` | `fail` 問題あり、`unknown` 判断できない、`pass` 問題なし                                                                                                                          |
+| `compare`                   | `check`・`stop`      | `worse` 悪くなった、`unknown` 判断できない、`better` 良くなった、`excepted` 例外にした、`same` 変わらない、`only` 片方の図だけ                                                    |
+| `compare`                   | `change`             | `added` 追加、`removed` 削除、`modified` 変更。`details.type` は `part`・`line`・`step`・`frame`・`group`                                                                         |
+| `reconcile`                 | `resource`           | `unlisted` コードにあって図にない                                                                                                                                                 |
+| `reconcile`                 | `component`          | `missing` 図にあってコードにない、`differ` 中身が違う、`unknown` 判断できない、`same` 比べた値も同じ、`present` 両方にあるが中身は比べていない、`outside` コードの外              |
+| `trace-check`               | `trace`              | `matched` 一致、`unverified` 未再確認                                                                                                                                             |
+| `import`                    | `diagnostic`         | `warning`。`code` は [`TF_PLAN_INCOMPLETE` など](terraform.md#読み切れたかどうかの診断)                                                                                           |
+| `html`・`svg`・`png`・`pdf` | `notice`             | `notice`。書き出しに残るコードの情報と、取り除いたものの知らせ。種類は `code` で見分ける。下の「書き出しの知らせ」。`message` だけでも、含まれる値が分かる。なければ `items` は空 |
+| `dsl`                       | なし                 | `items` は空。書き出したファイルは `outputs`                                                                                                                                      |
 
 `compare` の `stop`（部品が止まったら影響する流れ）は、`worse` でも終了コードに数えません。
 
@@ -150,6 +150,22 @@ AWS 構成図で後から足した区画の ID は連番です。区画を足し
 `reconcile` は、図とコードのどちらが正しいかを判断しません。`scope.unread` にもそう出します。差があっても、コードに合わせて図を直すとは決めず、正しい方を人に確かめてください。
 
 `trace-check` の `details.digest` は、図に `digest` の記録がないときだけ出る値です。`location` の行を読み、`call`・`check` の `description` と合うことを確かめたときだけ、図に追記してください。読まずに追記すると、確かめていない行が「一致」になります。
+
+## 書き出しの知らせ
+
+`html`・`svg`・`png`・`pdf` の `items` は、`code` で種類を見分けられます。終了コードは 0 のままです。`code` を足す前の CLI の結果には付かないので、Schema では必須にしていません。
+
+| `code`                   | 意味                                                         | することの目安                                                                         |
+| ------------------------ | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `share.removed`          | 書き出しから除いた                                           | 見せたいものまで除いていないかを見る                                                   |
+| `share.nothing-removed`  | `--exclude-code-info true` を付けたが、除くものがなかった    | なし                                                                                   |
+| `share.kept`             | コードの情報か、取り込み元の情報が書き出しに残る             | 渡す相手に見せてよいかを確かめる。見せられなければ `--exclude-code-info true` を付ける |
+| `share.none`             | コードの情報の欄は残らない。図の文に残る語は別の知らせになる | なし                                                                                   |
+| `share.text-removed`     | 除いた情報と同じ語が、図の文に残る                           | `details.terms` の語を見せてよいか確かめ、だめなら図の文を直す                         |
+| `share.text-code`        | Terraform のアドレスかファイル名に見える語が、図の文に残る   | `details.terms` の語を見せてよいか確かめ、だめなら図の文を直す                         |
+| `share.agreement-hidden` | ファイルにある合意用の図が、この書き出しでは表示されない     | 合意用の図を見せるなら `--style agreement` を付ける                                    |
+
+知らせがないことは、見せてよいことの保証ではありません。語の形で判定できるものだけを知らせます。判定する語は [DSL の説明](dsl.md) にあります。
 
 ## 誤り
 
@@ -195,12 +211,12 @@ DSL の誤りと `validate` の注意には、直し方の `fixes` が 1 つ以�
 
 項目の `location` は指定なしの出力と同じ場所で、宣言の先頭や図の題名を指すことがあります。直す場所は `fixes[].location` です。`column` は 1 から数え、UTF-16 の単位です。絵文字など 2 単位の文字の後ろでは、見た目の文字数より大きくなります（JavaScript の文字列の添字と同じ数え方です）。入力がモデルの JSON のときは位置が分からないので、注意と直し方に `location` を付けません。`owner` と `attribute` で探してください。
 
-| `action`  | 意味                                                                                                                                                                                                    |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `replace` | `from` を書き換える。`to` があれば `to` に、なければ `candidates` か `values` から選ぶ                                                                                                                  |
-| `add`     | 足す。`to` があればその文字を足す。`target` が `reference` なら、`location` の配列に `to` を足す                                                                                                        |
-| `remove`  | 消す。書いた意味が変わらないときと、`password`・`token` など秘密を表す名前の属性のときだけ出る。`target` が `attribute` なら `location` から始まる属性を値ごと、ほかは `from`（なければその記号）を消す |
-| `edit`    | 変える文字を機械では決められない。消すと情報や判断を失うときもこれになる。`text` を読む                                                                                                                 |
+| `action`  | 意味                                                                                                                                                                                                                    |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `replace` | `from` を書き換える。`to` があれば `to` に、なければ `candidates` か `values` から選ぶ                                                                                                                                  |
+| `add`     | 足す。`to` があればその文字を足す。`target` が `reference` なら、`location` の配列に `to` を足す                                                                                                                        |
+| `remove`  | 消す。書いた意味が変わらないときと、`password`・`webhook_url` など秘密を表すか含み得る名前の属性のときだけ出る。`target` が `attribute` なら `location` から始まる属性を値ごと、ほかは `from`（なければその記号）を消す |
+| `edit`    | 変える文字を機械では決められない。消すと情報や判断を失うときもこれになる。`text` を読む                                                                                                                                 |
 
 | 欄           | 中身                                                                                          |
 | ------------ | --------------------------------------------------------------------------------------------- |
@@ -221,7 +237,7 @@ DSL の誤りと `validate` の注意には、直し方の `fixes` が 1 つ以�
 - 1 つの間違いが 2 つの誤りになり、同じ `location` に同じ直し方が 2 度出ることがあります。1 度だけ使ってください。
 - 属性や値を直すと、その先の検証で別の誤りが出ることがあります。`ok` になるまで `validate` を繰り返してください。
 - 配列の属性に 1 つの値だけを書いたときは、`to` が `[logs]` のような配列になります。`candidates` は中の値だけです。
-- `password`・`secret`・`token`・`apiKey` など、秘密を表す名前の使えない属性には、`fact` などに残す案内も候補も出しません。値をどこにも移さず、属性ごと消してください。
+- `password`・`secret`・`token`・`apiKey`・`signature`・`pin` など秘密を表す名前と、`webhook_url`・`dsn`・`databaseUri` など資格情報を含み得る接続先の名前の、使えない属性には、綴りが違っていても、`fact` などに残す案内も候補も出しません。値をどこにも移さず、属性ごと消してください。
 - リポジトリの URL など秘密が入り得る値と、近い値のない決まった値は、`from` に写しません。
 
 `validate` の注意は、図が有効でも出ます。終了コードは 0 のままです。
