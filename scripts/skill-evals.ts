@@ -494,7 +494,7 @@ export function sharedData(html: string, template: string): { agreement: Agreeme
     return undefined;
   }
 }
-const builtTemplate = (): string => {
+export const builtTemplate = (): string => {
   const path = join(repository, 'dist/agreement-template.html');
   if (!existsSync(path)) throw new Error('mise run build で共有用のテンプレートを作ってください。');
   return readFileSync(path, 'utf8');
