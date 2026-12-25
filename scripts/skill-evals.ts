@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
+import { prepareAgreementShare } from '../src/core/agreement-source.js';
 import type { Agreement, AgreementFact, Diagram } from '../src/core/model.js';
 import { parseDSL } from '../src/core/parser.js';
 
@@ -36,7 +37,7 @@ interface EvalCommand {
   exit: number;
 }
 interface EvalText {
-  in: 'answer' | 'design' | 'simple';
+  in: 'answer' | 'design' | 'simple' | 'shared';
   rule: 'requires' | 'forbids';
   pattern: RegExp;
   why: string;
@@ -62,6 +63,10 @@ export interface EvalCase {
   /** 図に描いてよい部品の種別。資料から読めた種別だけを書く。省略時は見ない。 */
   kinds?: string[];
   commands: EvalCommand[];
+  /** 人に渡す合意用の HTML。outputs の先頭の図と同じ中身かを見る。 */
+  shared?: string;
+  /** input/ の Terraform を取り込み、outputs の先頭の図と照合したときの終了コード。 */
+  reconcile?: number;
   texts: EvalText[];
   rubric: EvalRubric[];
 }
@@ -129,6 +134,8 @@ export function parseCase(id: string, source: string): EvalCase {
     'keepDescriptions',
     'kinds',
     'commands',
+    'shared',
+    'reconcile',
     'texts',
   ]);
   const folder = join(evalsRoot, id, 'input');
@@ -147,6 +154,15 @@ export function parseCase(id: string, source: string): EvalCase {
   const kinds = checks.kinds === undefined ? undefined : list(checks, 'kinds');
   if (kinds && (!kinds.length || !kinds.every(filled)))
     fail('kinds には部品の種別を 1 つ以上書いてください。');
+  const shared = checks.shared === undefined ? undefined : text(checks, 'shared');
+  if (shared !== undefined && (!/^[a-z0-9-]+\.html$/.test(shared) || !outputs.length))
+    fail('shared は .html のファイル名にし、outputs も書いてください。');
+  const { reconcile } = checks;
+  if (
+    reconcile !== undefined &&
+    (!Number.isInteger(reconcile) || !outputs.length || !inputs.some((n) => n.endsWith('.tf')))
+  )
+    fail('reconcile は終了コードの整数にし、input/ の .tf と outputs も用意してください。');
   const rubric = list(top, 'rubric').map((value) => {
     const item = shape(value, 'rubric', ['principle', 'ask', 'pass', 'fail']);
     return {
@@ -168,6 +184,8 @@ export function parseCase(id: string, source: string): EvalCase {
     keepDescriptions: keepDescriptions as boolean,
     kinds: kinds as string[] | undefined,
     commands: commands(checks, 'commands'),
+    shared,
+    reconcile: reconcile as number | undefined,
     texts: list(checks, 'texts').map((value) => {
       const item = shape(value, 'texts', ['in', 'rule', 'pattern', 'why']);
       let pattern: RegExp;
@@ -176,8 +194,11 @@ export function parseCase(id: string, source: string): EvalCase {
       } catch {
         return fail(`pattern を正規表現として読めません：${String(item.pattern)}`);
       }
+      const target = oneOf(item, 'in', ['answer', 'design', 'simple', 'shared'] as const);
+      if (target === 'shared' && shared === undefined)
+        fail('texts の in: shared は、checks.shared を書いた課題で使ってください。');
       return {
-        in: oneOf(item, 'in', ['answer', 'design', 'simple'] as const),
+        in: target,
         rule: oneOf(item, 'rule', ['requires', 'forbids'] as const),
         pattern,
         why: text(item, 'why'),
@@ -197,6 +218,16 @@ interface CLIResult {
   status: unknown;
   output: string;
 }
+const execCLI = (args: string[], cwd: string): Promise<CLIResult> =>
+  new Promise((done) =>
+    execFile(
+      process.execPath,
+      ['--import', import.meta.resolve('tsx'), join(repository, 'src/cli.ts'), ...args],
+      { cwd, encoding: 'utf8' },
+      (error, stdout, stderr) =>
+        done({ status: error ? error.code : 0, output: `${stdout}${stderr}` }),
+    ),
+  );
 const cliResults = new Map<string, CLIResult>();
 /**
  * 利用者と同じ終了コードを見るため、関数ではなく CLI を起動する。
@@ -214,15 +245,7 @@ async function runCLI(args: string[], cwd: string): Promise<CLIResult> {
   );
   const known = cliResults.get(key);
   if (known) return known;
-  const result = await new Promise<CLIResult>((done) =>
-    execFile(
-      process.execPath,
-      ['--import', import.meta.resolve('tsx'), join(repository, 'src/cli.ts'), ...args],
-      { cwd, encoding: 'utf8' },
-      (error, stdout, stderr) =>
-        done({ status: error ? error.code : 0, output: `${stdout}${stderr}` }),
-    ),
-  );
+  const result = await execCLI(args, cwd);
   cliResults.set(key, result);
   return result;
 }
@@ -231,6 +254,16 @@ async function runAll(runs: string[][], cwd: string): Promise<CLIResult[]> {
   const results: CLIResult[] = [];
   for (const run of runs) results.push(await runCLI(run, cwd));
   return results;
+}
+
+/** 取り込みはファイルを書くので、同じ入力でも結果を使い回さない。書き出し先は一時フォルダーの中だけ。 */
+async function runReconcile(design: string, cwd: string): Promise<CLIResult> {
+  // 照合の結果は、取り込んだ中身が違えば変わるので、キャッシュの鍵に入る場所へ書く。
+  const model = 'output/imported-model.json';
+  const imported = await execCLI(['import', 'input', '--out', model], cwd);
+  return imported.status === 0
+    ? runCLI(['reconcile', `output/${design}`, '--code', model], cwd)
+    : imported;
 }
 
 /** 数字のうち、部品の数や手順の番号ではなく、単位や形から設定値・実績値と分かるもの。 */
@@ -380,6 +413,23 @@ export function madeValues(item: EvalCase, answer: string, designs: Design[]): s
   ];
 }
 
+/** 書き出した合意用の HTML に入っている設計。合意用の見た目でなければ undefined。 */
+export function sharedAgreement(html: string): Agreement | undefined {
+  const data = /<script[^>]*id="agreement-data"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1];
+  try {
+    return data === undefined
+      ? undefined
+      : (JSON.parse(data) as { agreement?: Agreement }).agreement;
+  } catch {
+    return undefined;
+  }
+}
+/** code は、非公開なら消して渡すのが正しい。行の位置は、消した写しでは変わる。 */
+const sharedBody = (agreement: Agreement): string =>
+  JSON.stringify(agreement, (key, value: unknown) =>
+    key === 'code' || key === 'location' ? undefined : value,
+  );
+
 export function baseChecks(before: Agreement, after: Agreement, request = ''): CheckLine[] {
   const remaining = new Set(after.components.map((c) => c.id));
   const lost = before.components.filter((c) => !remaining.has(c.id)).map((c) => c.id);
@@ -437,7 +487,7 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
     for (const name of item.inputs)
       cpSync(join(evalsRoot, item.id, 'input', name), join(work, 'input', name));
     mkdirSync(join(work, 'output'));
-    for (const name of ['answer.md', ...item.outputs]) {
+    for (const name of ['answer.md', ...item.outputs, ...(item.shared ? [item.shared] : [])]) {
       const path = join(answerFolder, name);
       // リンクの先にある別のファイルを、回答として読まない。
       const found = lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
@@ -474,6 +524,10 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
       work,
     );
     const extras = await runAll(possible, work);
+    const reconciled =
+      item.reconcile !== undefined && designs.length
+        ? await runReconcile(designs[0].name, work)
+        : undefined;
     for (const [i, { name }] of designs.entries()) {
       const { status } = validated[i];
       add(
@@ -502,7 +556,13 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
     if (item.base !== undefined && designs.length) {
       const before = readDesign(item.base, join(work, 'input', item.base)).agreement;
       const after = designs[0].agreement;
-      if (before && after) lines.push(...baseChecks(before, after, item.request));
+      if (before && after) {
+        // 資料に決まったこととして書いてある値は、依頼文と同じく確定にしてよい。
+        const notes = item.inputs
+          .filter((n) => n.endsWith('.md'))
+          .map((n) => readFileSync(join(work, 'input', n), 'utf8'));
+        lines.push(...baseChecks(before, after, [item.request, ...notes].join('\n')));
+      }
       if (before && after && item.keepDescriptions) {
         const kept = new Map(stepsOf(after).map((s) => [s.id, s.description]));
         const changed = stepsOf(before).filter((s) => kept.get(s.id) !== s.description);
@@ -538,9 +598,32 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
         `${run.join(' ')} の終了コードが ${exit} ではなく ${status}`,
       );
     }
+    if (reconciled)
+      add(
+        'reconcile',
+        reconciled.status === item.reconcile,
+        `図と Terraform の照合の終了コードが ${item.reconcile}`,
+        `図と Terraform の照合の終了コードが ${item.reconcile} ではなく ${reconciled.status}`,
+      );
+    const sharedPath = item.shared && join(work, 'output', item.shared);
+    const shared =
+      sharedPath && existsSync(sharedPath)
+        ? sharedAgreement(readFileSync(sharedPath, 'utf8'))
+        : undefined;
+    if (item.shared) {
+      const source = designs[0]?.agreement;
+      add(
+        'shared',
+        !!shared &&
+          !!source &&
+          sharedBody(shared) === sharedBody(prepareAgreementShare(source).agreement),
+        `${item.shared} が、図と同じ中身の合意用の HTML である`,
+        `${item.shared} が合意用の HTML ではないか、図と中身が違う（--style agreement と、書き出した後の変更を確かめる）`,
+      );
+    }
     const wrong = wrongCounts(
       answer,
-      [...results, ...extras].map(({ output }) => output),
+      [...results, ...extras, ...(reconciled ? [reconciled] : [])].map(({ output }) => output),
     );
     add(
       'results',
@@ -563,6 +646,7 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
         .flatMap(stepsOf)
         .map((s) => s.simpleDescription ?? '')
         .join('\n'),
+      shared: shared ? JSON.stringify(shared) : '',
     };
     // 件数の行を写しただけで、求めた言葉を書いたことにしない。
     const prose = { ...bodies, answer: normalize(answer).replace(countPattern, '') };
@@ -593,7 +677,7 @@ export function prepareCase(item: EvalCase, folder: string): void {
 
 - このフォルダーの \`skill/omnodi/SKILL.md\` を読み、その手順で進めてください。
 ${item.inputs.length ? `- 入力：${item.inputs.map((name) => `\`input/${name}\``).join('、')}（書き換えない）\n` : ''}- 依頼者への返事は \`output/answer.md\` に書いてください。
-${item.outputs.length ? `- 図は ${item.outputs.map((name) => `\`output/${name}\``).join('、')} に書いてください。\n` : ''}- CLI は \`node ${join(repository, 'dist/cli.js')}\` で実行できます。
+${item.outputs.length ? `- 図は ${item.outputs.map((name) => `\`output/${name}\``).join('、')} に書いてください。\n` : ''}${item.shared ? `- 人に見せる HTML は \`output/${item.shared}\` に書き出してください。\n` : ''}- CLI は \`node ${join(repository, 'dist/cli.js')}\` で実行できます。
 - このフォルダーと CLI の実行のほかは、読み書きしないでください。質問はせず、決まっていないことは返事に書いてください。
 `,
   );

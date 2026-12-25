@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { parse } from 'yaml';
@@ -58,12 +58,68 @@ test('同梱スキルを仕様のメタデータで発見し、必要な参照�
       assert.ok(metadata.name.length <= 64);
       assert.equal(typeof metadata.description, 'string');
       assert.ok(metadata.description.trim().length > 0 && metadata.description.length <= 1024);
-      for (const link of source.matchAll(/\]\((references\/[^)]+)\)/g)) {
+      for (const link of source.matchAll(/\]\((references\/[^)#]+)(?:#[^)]+)?\)/g)) {
         assert.ok(readFileSync(`skills/${entry.name}/${link[1]}`, 'utf8').trim());
       }
       return metadata.name;
     });
   assert.deepEqual(discovered, ['omnodi']);
+});
+
+test('スキルの中のリンクは見出しまで届き、どの参照も SKILL.md からたどれる', () => {
+  const read = (name: string) => readFileSync(join(root, name), 'utf8');
+  // GitHub の見出しの ID と同じ作り方。
+  const anchors = (source: string) =>
+    [...source.matchAll(/^#+ (.+)$/gm)].map(([, title]) =>
+      title
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '')
+        .replace(/ /g, '-'),
+    );
+  const reached = new Set<string>(['SKILL.md']);
+  for (const name of reached)
+    for (const [, path, anchor] of read(name).matchAll(/\]\((?!https?:)([^)#]*)(?:#([^)]+))?\)/g)) {
+      const target = path ? join(dirname(name), path) : name;
+      if (anchor) assert.ok(anchors(read(target)).includes(anchor), `${name}: ${target}#${anchor}`);
+      reached.add(target);
+    }
+  assert.deepEqual(
+    [...reached].filter((name) => name !== 'SKILL.md').sort(),
+    readdirSync(join(root, 'references'))
+      .map((name) => join('references', name))
+      .sort(),
+  );
+  const cli = readFileSync('docs/dsl.md', 'utf8').match(
+    /skills\/omnodi\/references\/cli\.md#([^)]+)/,
+  );
+  assert.ok(cli && anchors(read('references/cli.md')).includes(cli[1]));
+});
+
+test('SKILL.md は短く、手順は 0 から 7 まで順に並び、書いた指定は CLI にある', () => {
+  const skill = readFileSync(`${root}/SKILL.md`, 'utf8');
+  assert.ok(skill.split('\n').length <= 220, '詳しい説明は references/ に移してください');
+  assert.deepEqual(
+    [...skill.matchAll(/^## (\d)\. /gm)].map(([, step]) => Number(step)),
+    [0, 1, 2, 3, 4, 5, 6, 7],
+  );
+  const commands = [...skill.matchAll(/^\s*node dist\/cli\.js (.+)$/gm)].map(([, line]) => line);
+  assert.deepEqual(
+    [...new Set(commands.map((line) => line.split(' ')[0]))],
+    ['schema', 'import', 'validate', 'inspect', 'reconcile', 'trace-check', 'compare', 'html'],
+  );
+  const help = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'help'], {
+    encoding: 'utf8',
+  }).stdout;
+  for (const [option] of skill.matchAll(/--[a-z][a-z-]+/g))
+    assert.ok(help.includes(option), option);
+  // schema は指定なしでも JSON。ほかは、日本語の文を読み解かせないよう必ず付ける。
+  for (const line of commands.filter((l) => !l.startsWith('schema')))
+    assert.match(line, / --format json$/);
+  // 付け忘れると、終了コード 0 のまま中身のない図になる。
+  assert.match(
+    commands.find((l) => l.startsWith('html'))!,
+    /--style agreement/,
+  );
 });
 
 test('CRLF の checkout でもスキルのメタデータと実行可能な DSL 例を読める', () => {

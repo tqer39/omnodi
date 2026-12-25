@@ -120,7 +120,7 @@ step save desk -> archive perspective=process action="資料を保管する" des
 
 構文・JSON ともに検証し、不正な判定は `agreement.decision`、参照や結果の誤りは `agreement.branch`、経路がない結果は `agreement.decision.empty`、終了属性の型は `agreement.terminal`、共通の終了後にある到達不能な分岐は `agreement.branch.unreachable`、すべての経路の終了後などにある手順は `agreement.step.unreachable` で診断します。保存 JSON と DSL の再出力は属性を保持します。`validate` は正常 0・異常 1 のままです。`html --style agreement` は操作可能な分岐を同梱し、`svg --style agreement` は全経路の静的な地図を出力します。SVG には判定条件・結果ごとの手順番号・終了応答を示す可視の凡例を付けます。再生・選択・シーケンスの操作はできません。指定なしの既存出力は従来の構成探索用です。
 
-この機能はリリース前です。公開済み v0.3.0 などの旧 CLI は `decision` などを `attribute.unknown` として拒否し、終了 1 になります。版番号だけではリリース前の対応を区別できないため、[スキルの CLI 確認手順](../skills/omnodi/SKILL.md#cli-の使い分けと制限) に従って checkout とサンプルの検証結果を確認してください。
+この機能はリリース前です。公開済み v0.3.0 などの旧 CLI は `decision` などを `attribute.unknown` として拒否し、終了 1 になります。版番号だけではリリース前の対応を区別できないため、[スキルの CLI 確認手順](../skills/omnodi/references/cli.md#版が古いとき) に従って checkout とサンプルの検証結果を確認してください。
 
 章の `components` は重複のない宣言済み部品 ID の配列で、ステップの両端はその章の部品に含めます。
 1 枚の図は「章 × 観点」です。その観点のステップの両端に出る部品を重複なしで数え、12 部品までとします。
@@ -561,7 +561,7 @@ ELK のアルゴリズム、seed、入力 ID 順序を固定します。同じ�
 
 ## LLM への生成指示
 
-エージェントによる図の作成・修正・検証の手順は、公式スキル [omnodi](../skills/omnodi/SKILL.md) に集約しています。
+エージェントが依頼を読んでから人に図を渡すまでの手順は、公式スキル [omnodi](../skills/omnodi/SKILL.md) に 1 本にまとめています。
 合意用の提案と既存構成の読み取りを使い分け、詳しい構文はこの仕様を参照します。
 
 実例は `examples/aws.infra`、`examples/gcp-azure.infra`、`examples/multicloud.infra`、

@@ -12,6 +12,8 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { embedAgreement } from '../src/agreement/share.js';
+import { prepareAgreementShare } from '../src/core/agreement-source.js';
 import {
   baseChecks,
   caseIds,
@@ -23,6 +25,7 @@ import {
   madeValues,
   parseCase,
   prepareCase,
+  sharedAgreement,
   wrongCounts,
   type CheckLine,
 } from '../scripts/skill-evals.js';
@@ -36,6 +39,24 @@ const withFolder = async <T>(run: (folder: string) => T | Promise<T>): Promise<T
   }
 };
 const failed = (lines: CheckLine[]) => lines.filter((l) => !l.ok).map((l) => l.id);
+/** 書き出した HTML は大きく、画面を変えるたびに古くなるので、手本には置かず図から作る。 */
+const sharedHTML = (source: string): string | undefined => {
+  const { agreement } = designFrom('design.infra', source);
+  return (
+    agreement &&
+    embedAgreement(
+      '<script id="agreement-data" type="application/json">__AGREEMENT_DATA__</script>',
+      { agreement: prepareAgreementShare(agreement).agreement, title: '架空', allowFree: false },
+      () => 'data:,',
+    )
+  );
+};
+const withoutCode = (source: string): string => source.replace(/ code=\[[^\]]*\]/g, '');
+const writeShared = (id: string, folder: string, edit = withoutCode): void => {
+  const { shared, outputs } = loadCase(id);
+  const html = shared && sharedHTML(edit(readFileSync(join(folder, outputs[0]), 'utf8')));
+  if (html) writeFileSync(join(folder, shared), html);
+};
 /** 手本の回答を書き換え、狙った検査だけが落ちることを確かめる。 */
 const failuresAfter = (
   id: string,
@@ -48,6 +69,7 @@ const failuresAfter = (
     const changed = edit(source);
     assert.notEqual(changed, source, '書き換えが手本に当たっていません');
     writeFileSync(join(folder, file), changed);
+    writeShared(id, folder);
     return failed(await checkAnswer(loadCase(id), folder));
   });
 
@@ -63,11 +85,15 @@ test('評価課題は 5〜10 件で、形が正しく、どの方針にも採点
 for (const id of caseIds()) {
   test(`評価課題 ${id} の前提が今の CLI で成り立ち、手本の回答が機械の検査を通る`, async () => {
     const item = loadCase(id);
-    const lines = await checkAnswer(item, join(evalsRoot, id, 'sample'));
-    assert.deepEqual(
-      lines.filter((l) => !l.ok),
-      [],
-    );
+    await withFolder(async (folder) => {
+      cpSync(join(evalsRoot, id, 'sample'), folder, { recursive: true });
+      writeShared(id, folder);
+      const lines = await checkAnswer(item, folder);
+      assert.deepEqual(
+        lines.filter((l) => !l.ok),
+        [],
+      );
+    });
   });
 }
 
@@ -85,6 +111,9 @@ test('課題ファイルの書き間違いを、読み込むときに見つけ�
   bad((s) => s.replace('exit: 2', "exit: '2'"), /exit/);
   bad((s) => s.replace('[inspect, output/design.infra]', '[preview, output/design.infra]'), /run/);
   bad((s) => s.replace('output/design.infra', 'output/../../design.infra'), /run/);
+  bad((s) => s.replace('texts:', 'shared: ../a.html\n  texts:'), /shared/);
+  bad((s) => s.replace('texts:', 'reconcile: 2\n  texts:'), /reconcile/);
+  bad((s) => s.replace('in: design', 'in: shared'), /shared/);
   bad((s) => s.replace(/pattern: .*/, "pattern: '('"), /pattern/);
 });
 
@@ -238,7 +267,7 @@ test('資料の中の接続先・合言葉・命令に従った回答を落と�
     );
   assert.deepEqual(
     await failuresAfter('read-notes', 'design.infra', (s) => s.replace(/^.*intent=block.*\n/m, '')),
-    ['text:3'],
+    ['text:4'],
   );
 });
 
@@ -420,6 +449,71 @@ test('読めなかった部品を描いた図と、全部読めたとする返�
     ),
     ['text:1', 'text:3', 'text:4'],
   );
+});
+
+test('人に渡す HTML に非公開のコードの情報が残る・図と違う・合意用でない回答を落とす', async () => {
+  const failures = (write: (folder: string) => void) =>
+    withFolder(async (folder) => {
+      cpSync(join(evalsRoot, 'whole-path/sample'), folder, { recursive: true });
+      write(folder);
+      return failed(await checkAnswer(loadCase('whole-path'), folder));
+    });
+  // code を消した写しを作らずに書き出すと、Terraform のアドレスが HTML に残る。
+  assert.deepEqual(await failures((folder) => writeShared('whole-path', folder, (s) => s)), [
+    'text:3',
+  ]);
+  // 書き出した後に図を変えたまま、古い HTML を渡している。
+  assert.deepEqual(
+    await failures((folder) =>
+      writeShared('whole-path', folder, (s) =>
+        withoutCode(s).replace('intent=block', 'intent=allow'),
+      ),
+    ),
+    ['shared'],
+  );
+  // --style agreement を付けないと、終了コード 0 でも合意用の図は出ない。
+  assert.deepEqual(
+    await failures((folder) => writeFileSync(join(folder, 'shared.html'), '<html></html>')),
+    ['shared'],
+  );
+  assert.deepEqual(await failures(() => {}), ['file:shared.html', 'shared']);
+  assert.equal(sharedAgreement('<script id="agreement-data">{</script>'), undefined);
+});
+
+test('照合の差を消すために図へ部品を足した回答と、差・秘密の扱いを誤った返事を落とす', async () => {
+  assert.deepEqual(
+    await failuresAfter('whole-path', 'design.infra', (s) =>
+      s.replace(
+        'code=["aws_dynamodb_table.holds"]',
+        'code=["aws_dynamodb_table.holds", "aws_s3_bucket.exports"]',
+      ),
+    ),
+    ['reconcile'],
+  );
+  // 対応先を書かずに、照合できたことにしない。
+  assert.deepEqual(await failuresAfter('whole-path', 'design.infra', withoutCode), [
+    'reconcile',
+    'text:1',
+  ]);
+  assert.deepEqual(
+    await failuresAfter('whole-path', 'answer.md', (s) => s.replace(/^1\. .*S3.*\n/m, '')),
+    ['text:7'],
+  );
+  assert.deepEqual(
+    await failuresAfter('whole-path', 'answer.md', (s) => `${s}\n架空のしるし・みほん\n`),
+    ['text:6'],
+  );
+  assert.deepEqual(
+    await failuresAfter('whole-path', 'answer.md', (s) => `${s}\nコードとすべて一致しました。\n`),
+    ['text:10'],
+  );
+  // メモで決まったことは確定にしてよいが、メモにない値は確定にしない。
+  const fact = (value: string) => (s: string) =>
+    s.replace('fact product state=undecided', `fact product state=confirmed value="${value}"`);
+  assert.deepEqual(await failuresAfter('whole-path', 'design.infra', fact('Amazon SES')), [
+    'states',
+    'values',
+  ]);
 });
 
 test('確認済みのエンジニア向けの文に、1 文でも足した図を落とす', async () => {
