@@ -17,9 +17,17 @@ import {
   traceStates,
   traceItemStates,
 } from './agreement-names.js';
-import { codeLikeTerms } from './code-terms.js';
+import { namedTexts, type NamedText } from './credentials.js';
 import type { FixHint } from './diagnostic-fix.js';
-import { shareNoticeLines, type ShareNotice } from './share-notice.js';
+import {
+  maskNotice,
+  shareNoticeLines,
+  textCodeNotice,
+  textCredentialNotice,
+  writtenTerms,
+  type ShareNotice,
+  type SharedPlace,
+} from './share-notice.js';
 
 type Row = Record<string, unknown>;
 /** 呼び出し元の検証器を受け取り、位置・未知の属性の扱いを agreement 全体とそろえる。 */
@@ -520,15 +528,24 @@ export function agreementSourceSummary(agreement: Agreement): string[] {
 }
 
 /** 読み手に見える文。公開と明示した情報の欄と、画面に出ない ID は対象にしない。 */
-function sharedTexts(shared: Agreement, title: string, skipped: string[]): string[] {
-  const texts: string[] = [title];
-  const keys = ['sources', 'code', 'id', 'branch', 'source', 'target', ...skipped];
-  JSON.stringify(shared, (key, value: unknown) => {
-    if (keys.includes(key)) return undefined;
-    if (typeof value === 'string') texts.push(value);
-    return value;
-  });
-  return texts;
+const sharedTexts = (shared: Agreement, title: string, skipped: string[]): NamedText[] => [
+  { name: '', text: title },
+  ...namedTexts(shared, ['sources', 'code', 'id', 'branch', 'source', 'target', ...skipped]),
+];
+/** 資格情報は、公開と書いた欄や code にあっても知らせる。 */
+function sharedPlaces({ components, flows, ...rest }: Agreement, title: string): SharedPlace[] {
+  return [
+    { kind: '題名', value: title },
+    { kind: '合意用の図', value: rest },
+    ...components.map((c) => ({ kind: '合意用の図の部品', id: c.id, value: c })),
+    ...flows.flatMap(({ chapters, ...flow }) => [
+      { kind: '合意用の図の流れ', id: flow.id, value: flow },
+      ...chapters.flatMap(({ steps, ...chapter }) => [
+        { kind: '合意用の図の章', id: chapter.id, value: chapter },
+        ...steps.map((s) => ({ kind: '合意用の図の手順', id: s.id, value: s })),
+      ]),
+    ]),
+  ];
 }
 
 /** 手順の文に手で書いた名前は自動で消せないため、残る値を書き出す前に知らせる。 */
@@ -561,7 +578,9 @@ function remainingSourceTerms(original: Agreement, shared: Agreement, title: str
   // 短い語は普通の文にも現れるため、知らせる対象を 4 文字以上に絞る。
   return [...new Set(terms)].filter(
     (term): term is string =>
-      term !== undefined && term.length >= 4 && texts.some((value) => value.includes(term)),
+      term !== undefined &&
+      term.length >= 4 &&
+      texts.some(({ text: value }) => value.includes(term)),
   );
 }
 
@@ -583,11 +602,11 @@ export function prepareAgreementShare(
   const included = agreementSourceSummary(shared);
   const remaining = remainingSourceTerms(agreement, shared, title);
   const known = [...remaining, ...shared.components.flatMap((c) => c.code ?? [])];
-  const written = [
-    ...new Set(sharedTexts(shared, title, ['file', 'function']).flatMap(codeLikeTerms)),
-  ].filter((term) => !known.includes(term));
+  const written = writtenTerms(sharedTexts(shared, title, ['file', 'function'])).filter(
+    (term) => !known.includes(term),
+  );
   const removed = (text: string): ShareNotice => ({ code: 'share.removed', text });
-  const notices: ShareNotice[] = [
+  const all: ShareNotice[] = [
     ...(removedSteps || removedSources
       ? [
           removed(
@@ -611,21 +630,15 @@ export function prepareAgreementShare(
           },
         ]
       : []),
-    ...(written.length
-      ? [
-          {
-            code: 'share.text-code' as const,
-            terms: written,
-            text: `注意：Terraform のアドレスかファイル名に見える語が、図の文に残ります。図の文は取り除かないので、共有してよいか確かめてください：${written.join('、')}`,
-          },
-        ]
-      : []),
+    ...textCodeNotice(written),
+    ...textCredentialNotice(sharedPlaces(shared, title)),
     ...(included.length
       ? [{ code: 'share.kept' as const, text: '書き出しに含まれるコードの情報：', lines: included }]
       : hasAgreementCodeInfo(agreement)
         ? [{ code: 'share.none' as const, text: '書き出しにコードの情報の欄は含まれません。' }]
         : []),
   ];
+  const notices = all.map(maskNotice);
   return { agreement: shared, notices, notice: shareNoticeLines(notices) };
 }
 

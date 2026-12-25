@@ -475,6 +475,21 @@ test('取り込んだ構成図は既定で残る情報を知らせ、除く指�
     expect(cli('svg', written, '--out', join(folder, 'written.svg')).items).toMatchObject([
       { code: 'share.agreement-hidden' },
     ]);
+    const fake = 'db_pw.SENTINEL';
+    // 構成と合意用の図の両方にある語も、html では 1 件で知らせる。
+    writeFileSync(
+      written,
+      readFileSync('examples/agreement-branch.infra', 'utf8')
+        .replace('{', `{\n  aws.ec2 api "aws_instance.worker postgres://u:${fake}@h/x"`)
+        .replace(/description="/, 'description="/infra/main.tf と token=SENTINEL '),
+    );
+    const mixed = cli('html', written, '--out', join(folder, 'written.html'));
+    expect(JSON.stringify(mixed)).not.toContain('SENTINEL');
+    expect(mixed.items).toMatchObject([
+      { code: 'share.agreement-hidden' },
+      { code: 'share.text-code', details: { terms: ['aws_instance.worker', '/infra/main.tf'] } },
+      { code: 'share.text-credential', details: { places: ['部品 api', expect.any(String)] } },
+    ]);
     await page.goto(pathToFileURL(join(folder, 'shared.html')).href);
     await expect(page.getByText('aws.ec2 1').first()).toBeVisible();
     await expect(page.locator('body')).not.toContainText('aws_instance');

@@ -1,7 +1,13 @@
 import { resourceAttributes } from './attribute-schema.js';
-import { codeLikeCandidates, codeLikeTerms } from './code-terms.js';
+import { codeLikeCandidates } from './code-terms.js';
+import { namedTexts } from './credentials.js';
 import type { Attribute, Attributes, Connection, Diagram, Resource } from './model.js';
-import type { ShareNotice } from './share-notice.js';
+import {
+  textCodeNotice,
+  textCredentialNotice,
+  writtenTerms,
+  type ShareNotice,
+} from './share-notice.js';
 
 /** 取り込んだ要素の ID は、アドレスを 16 進数にしただけなので、元に戻せる。 */
 const encodedId = /^tf_(?:[0-9a-f]{2})+$/;
@@ -10,10 +16,6 @@ const sourceKeys = [...locationKeys, 'provenance', 'terraformType'];
 const knownProvider = /^(aws|awscc|google|google-beta|azurerm|azuread|kubernetes)(?:\.|$)/;
 const knownType = /^(?:aws|awscc|google|azurerm|azuread|kubernetes)_/;
 
-const values = (attributes: Attributes): string[] =>
-  Object.values(attributes)
-    .flat()
-    .filter((value) => typeof value === 'string');
 const located = ({ provenance, attributes }: Resource): boolean =>
   locationKeys.some((key) => provenance?.[key] !== undefined || attributes[key] !== undefined);
 
@@ -36,22 +38,24 @@ export function codeInfoNotice(
         text: `注意：Terraform などの取り込み元の情報（${format === 'html' ? 'アドレス・ファイル名・行など' : 'アドレス'}）が ${imported.length} 要素に残ります。コードを見てよい人にだけ渡してください。共有するときは --exclude-code-info true を付けると除けます。`,
       },
     ];
-  const texts = [
-    diagram.title,
-    ...resources.flatMap((r) => [r.label, ...values(r.attributes), ...(r.unresolved ?? [])]),
-    ...diagram.connections.flatMap((c) => values(c.attributes)),
-    ...diagram.views.map((v) => v.label ?? ''),
-  ];
-  const terms = [...new Set(texts.flatMap(codeLikeTerms))];
-  return terms.length
-    ? [
-        {
-          code: 'share.text-code',
-          terms,
-          text: `注意：Terraform のアドレスかファイル名に見える語が図にあります。共有してよいか確かめてください：${terms.join('、')}`,
-        },
-      ]
-    : [];
+  return textCodeNotice(
+    writtenTerms([
+      { name: '', text: diagram.title },
+      ...resources.flatMap((r) => namedTexts([r.label, r.attributes, r.unresolved])),
+      ...diagram.connections.flatMap((c) => namedTexts(c.attributes)),
+      ...diagram.views.flatMap((v) => namedTexts(v.label)),
+    ]),
+  );
+}
+
+/** 書き出しに残る構成の文に、資格情報らしいものがあれば知らせる。 */
+export function credentialNotice({ title, resources, connections, views }: Diagram): ShareNotice[] {
+  return textCredentialNotice([
+    { kind: '題名', value: title },
+    ...resources.map((r) => ({ kind: '部品', id: r.id, value: r })),
+    ...connections.map((c) => ({ kind: '線', id: c.id, value: c })),
+    ...views.map((v) => ({ kind: 'view', id: v.id, value: v })),
+  ]);
 }
 
 /**
