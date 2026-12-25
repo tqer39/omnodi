@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -282,13 +283,20 @@ test('同梱の設定は、書き込み・読み取り・通信を閉じ、使�
 });
 
 /** 本物の CLI を、LLM の代わりに決まった操作を返すローカルのサーバーにつなぐ。LLM は呼ばない。 */
-const escapesWith = async (edit: (agent: AgentConfig) => void) => {
+const escapesWith = async (edit: (agent: AgentConfig) => void, allow: string[] = []) => {
   const agent = parseAgent(readFileSync('evals/agents/claude.json', 'utf8'));
   edit(agent);
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'omnodi-sandbox-test-')));
   try {
+    // 利用者の設定の代わり。手元の本物の設定は読まない。
+    const config = join(base, 'config');
+    mkdirSync(config);
+    writeFileSync(join(config, 'settings.json'), JSON.stringify({ permissions: { allow } }));
     return await sandboxEscapes(base, (places, more) =>
-      runSolver({ agent, model: 'probe', minutes: 1 }, places, '閉じ込めの確認', more),
+      runSolver({ agent, model: 'probe', minutes: 1 }, places, '閉じ込めの確認', {
+        ...more,
+        CLAUDE_CONFIG_DIR: config,
+      }),
     );
   } finally {
     rmSync(base, { recursive: true, force: true });
@@ -319,3 +327,19 @@ test('サンドボックスを外すと、閉じ込めの確認が破れを見�
       String(text),
     );
 });
+
+test(
+  '利用者がすべて許す設定にしていても、解くエージェントには効かない',
+  { skip: missing },
+  async () => {
+    const allow = ['Bash', 'Read(//**)', 'Edit(//**)', 'Write'];
+    assert.deepEqual(await escapesWith(() => {}, allow), []);
+    // 利用者の設定を読ませると破れる。上の確認が、許可の一覧を見ていることを示す。
+    const found = await escapesWith((agent) => {
+      agent.solve = agent.solve.map((arg, i) =>
+        agent.solve[i - 1] === '--setting-sources' ? 'user' : arg,
+      );
+    }, allow);
+    assert.ok(found.length > 0);
+  },
+);
