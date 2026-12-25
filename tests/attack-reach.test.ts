@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -435,6 +435,111 @@ test('処理の部品をまたぐ受け渡しは、問題なしにしない', ()
   assert.equal(attackReaches(login)[0].status, 'pass');
 });
 
+test('読みに行く線で書いた処理の部品から、外や 1 台で着く部品へ線があれば、問題なしにしない', () => {
+  const kinds = {
+    user: 'entry',
+    web: 'compute',
+    job: 'compute',
+    cdn: 'pass',
+    s3: 'relay',
+    db: 'relay',
+  } as const;
+  const blocks: [string, string][] = [
+    ['user', 'db'],
+    ['web', 'db'],
+    ['web', 's3'],
+  ];
+  const base: [string, string][] = [
+    ['user', 'web'],
+    ['web', 'job'],
+    ['job', 'db'],
+  ];
+  const plain = attackReaches(graphOf(kinds, base, blocks))[0];
+  assert.equal(plain.status, 'pass');
+  for (const extra of [
+    [['job', 'web']],
+    [['job', 'user']],
+    [
+      ['job', 'cdn'],
+      ['cdn', 's3'],
+      ['user', 's3'],
+    ],
+  ] as [string, string][][]) {
+    const [reach] = attackReaches(graphOf(kinds, [...base, ...extra], blocks));
+    assert.equal(reach.status, 'unknown', JSON.stringify(extra));
+    assert.match(reach.reasons.join(), /job が機密データをその先へ渡すかは図から分からない/);
+  }
+  // 素通りする部品から機密データへ向けて書いた線も、同じに扱う。
+  const [through] = attackReaches(
+    graphOf(
+      kinds,
+      [
+        ['user', 'web'],
+        ['web', 'job'],
+        ['job', 'cdn'],
+        ['cdn', 'db'],
+        ['cdn', 'user'],
+      ],
+      [...blocks, ['web', 'cdn']],
+    ),
+  );
+  assert.equal(through.status, 'unknown');
+  assert.match(through.reasons.join(), /cdn が機密データをその先へ渡すかは図から分からない/);
+});
+
+test('同梱の見本と、必要な「止める」がある普通の構成の結果は変わらない', () => {
+  const statuses = Object.fromEntries(
+    readdirSync('examples')
+      .filter((name) => /^agreement-.*\.infra$/.test(name))
+      .map((name) => [
+        name.slice('agreement-'.length, -'.infra'.length),
+        attackOf(readFileSync(`examples/${name}`, 'utf8')).map((r) => r.status),
+      ]),
+  );
+  assert.deepEqual(statuses, {
+    attack: ['pass'],
+    audience: ['unknown'],
+    branch: ['unknown'],
+    order: ['unknown', 'unknown', 'unknown'],
+    parameters: ['unknown', 'unknown'],
+    redundant: ['unknown', 'unknown', 'unknown'],
+    source: ['unknown', 'unknown'],
+  });
+  // 普通の構成から、機密データを読まない内部の部品へ線を足しても変わらない。
+  const inner = edited(
+    [
+      '    flow reserve',
+      '    component mail "通知の処理" role="通知" {\n      fact trustLevel state=confirmed value=internal\n      fact runtime state=confirmed value="Node.js 24"\n    }\n    flow reserve',
+    ],
+    ['booking, store]', 'booking, store, mail]'],
+    withStep(step('notify', 'booking -> mail', 'network')),
+  );
+  assert.equal(only(inner).status, 'pass');
+  // 応答の線まで描くと、データが戻るかを区別できない。
+  const reply = only(edited(withStep(step('reply', 'booking -> screen', 'process'))));
+  assert.equal(reply.status, 'unknown');
+  assert.match(reply.note!, /予約の処理 が機密データをその先へ渡すかは図から分からない/);
+});
+
+test('ログや秘密の保管先への線は判断できないになり、画面からそこへの通信を止めると問題なしに戻る', () => {
+  for (const icon of ['aws.cloudwatch', 'aws.secrets-manager', 'aws.cognito']) {
+    const source = (extra: string) =>
+      edited(
+        [
+          '    flow reserve',
+          `    component helper "補助の部品" role="補助" product="架空の製品" icon=${icon} {\n      fact trustLevel state=confirmed value=internal\n    }\n    flow reserve`,
+        ],
+        ['booking, store]', 'booking, store, helper]'],
+        withStep(step('use', 'booking -> helper', 'network') + extra),
+      );
+    const open = only(source(''));
+    assert.equal(open.status, 'unknown', icon);
+    assert.match(open.note!, /予約の画面 → 補助の部品 を止めると書かれていない/);
+    const closed = source(step('stop', 'screen -> helper', 'security', { intent: 'block' }));
+    assert.equal(only(closed).status, 'pass', icon);
+  }
+});
+
 test('2 台以上かどうかは、小さな図をたくさん作った総当たりと一致する', () => {
   // 続けて引いた値どうしが偏らない乱数を、決まった種から作る。
   let seed = 20261225;
@@ -525,21 +630,14 @@ test('2 台以上かどうかは、小さな図をたくさん作った総当た
                 grown = true;
               }
           }
-          for (const id of doors)
-            if (parts.find((p) => p.id === id)!.kind !== 'pass') start.add(id);
+          for (const id of doors) start.add(id);
           const talks = lines.filter((l) => !l.authOnly);
           for (const read of talks)
             if (
               doors.has(read.target) &&
               (compute.includes(read.source) || unknown.includes(read.source))
             )
-              for (const put of talks)
-                if (
-                  put.source === read.source &&
-                  !isEntry(put.target) &&
-                  ['relay', 'unknown'].includes(parts.find((p) => p.id === put.target)!.kind)
-                )
-                  start.add(put.target);
+              for (const put of talks) if (put.source === read.source) start.add(put.target);
         }
         const given = flows(start, (id) =>
           handing ? !isEntry(id) : id === target.id || passing.has(id),

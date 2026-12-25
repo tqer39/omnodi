@@ -145,8 +145,8 @@ function spread(graph: AttackGraph, index: Index, mode: Mode): Map<string, Visit
 /**
  * 機密データの部品から、描いた線でデータが渡る先と、その渡し元。素通りする部品の先まで見る。
  * handed では処理の部品の先もたどる。処理の部品から機密データへ向かう線は、読み書きの向きが
- * 図から分からないため、その部品が中継の部品へ置くデータにも、機密データが入るとみなす。
- * 機密データへの線がある中継の部品も、同じ理由で機密データを持つとみなす。
+ * 図から分からないため、その部品から出る線では、応答も含めて機密データが渡るとみなす。
+ * 機密データへの線がある素通りや中継の部品も、同じ理由で機密データを持つとみなす。
  */
 function receivers(index: Index, target: string, mode: Mode): Map<string, string> {
   const from = new Map<string, string>();
@@ -167,9 +167,9 @@ function receivers(index: Index, target: string, mode: Mode): Map<string, string
   if (!mode.handed) return from;
   const next = queue.length;
   const doors = gateways(index, target, mode);
-  // 中継の部品から機密データへの線も、書いた向きだけでは、データを受けていないとは言えない。
+  // 素通りや中継の部品から機密データへの線も、書いた向きだけでは、データを受けていないとは言えない。
   for (const door of doors)
-    if (door !== target && !from.has(door) && index.parts.get(door)!.kind !== 'pass') {
+    if (door !== target && !from.has(door)) {
       from.set(door, target);
       queue.push(door);
     }
@@ -178,15 +178,14 @@ function receivers(index: Index, target: string, mode: Mode): Map<string, string
       const reader = index.parts.get(read.source)!;
       if (read.authOnly || !isTakeable(reader, mode) || reader.id === target) continue;
       for (const put of usable(index.out.get(reader.id), mode)) {
-        const kind = index.parts.get(put.target)!;
-        if (put.authOnly || kind.entry || !['relay', 'unknown'].includes(kind.kind)) continue;
-        if (put.target === target || from.has(put.target)) continue;
+        if (put.authOnly || put.target === target) continue;
+        if (from.has(put.target) && !readers.delete(put.target)) continue;
         if (!from.has(reader.id)) {
           from.set(reader.id, target);
           readers.add(reader.id);
         }
-        from.set(put.target, reader.id);
-        queue.push(put.target);
+        if (!from.has(put.target)) from.set(put.target, reader.id);
+        if (!index.parts.get(put.target)!.entry) queue.push(put.target);
       }
     }
   follow(next);
@@ -385,7 +384,9 @@ export function attackReaches(graph: AttackGraph, whole?: AttackGraph): AttackRe
             (s) =>
               s.via === 'reverse' &&
               s.id !== target &&
-              ['compute', 'unknown'].includes(index.parts.get(s.id)!.kind),
+              (['compute', 'unknown'].includes(index.parts.get(s.id)!.kind) ||
+                // 線の向きだけではデータが出ると言えない、素通りの部品。
+                (close === passedOn && index.parts.get(s.id)!.kind === 'pass')),
           )
           .map((s) => label(s.id));
         if (handing.length)
