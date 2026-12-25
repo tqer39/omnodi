@@ -1714,6 +1714,26 @@
     }
   ],
   "$defs": {
+    "reach": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": {
+          "enum": ["fail", "unknown", "pass"],
+          "description": "inspect --attack true と同じ状態。"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "示した経路で乗っ取る台数。unknown では、届くとみなした台数。"
+        },
+        "atLeast": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "pass のときの、乗っ取る台数の最小。図に届く経路がなければ出ない。"
+        }
+      }
+    },
     "item": {
       "type": "object",
       "required": [
@@ -1886,6 +1906,8 @@
           "type": "object",
           "dependentRequired": {
             "target": ["route", "missingBlocks", "tentative"],
+            "securityGroups": ["target", "ruleBlocks"],
+            "ruleBlocks": ["target", "securityGroups"],
             "count": ["target"],
             "route": ["target"],
             "missingBlocks": ["target"],
@@ -1973,11 +1995,58 @@
                   }
                 }
               },
-              "description": "inspect --attack true：止めると言い切れる手順がない組。"
+              "description": "inspect --attack true：止めると言い切れる手順か SG の規則がない組。"
             },
             "tentative": {
               "type": "boolean",
               "description": "inspect --attack true：仮の許可か、仮の信頼の段階に頼っているか。"
+            },
+            "securityGroups": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "label"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "label": { "type": "string" },
+                  "ingress": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "受信の規則。書かれていない SG では出ない。空の一覧は、規則が 1 つもないこと。"
+                  }
+                }
+              },
+              "description": "AWS 構成図の inspect --attack true：機密データに付いた SG と、読んだ受信の規則。どの SG にも ingress が書かれていなければ出ない。"
+            },
+            "ruleBlocks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["from", "to"],
+                "properties": {
+                  "from": { "type": "string", "description": "送り手の部品の ID。" },
+                  "to": { "type": "string", "description": "機密データの部品の ID。" }
+                }
+              },
+              "description": "AWS 構成図の inspect --attack true：SG の受信の規則から、直接の通信が止まるとみなした組。図に線があれば、線のほうを使う。"
+            },
+            "addedFootholds": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "compare --attack true：両方の図が fail のとき、修正後の図で増えた、1 台で届くとみなす足がかりの部品の ID。なければ出ない。"
+            },
+            "addedOpenings": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "AWS 構成図の compare --attack true：両方の図が fail のとき、修正後の図で増えた、線のない届き方の文。なければ出ない。"
+            },
+            "beforeReach": {
+              "$ref": "#/$defs/reach",
+              "description": "compare --attack true：修正前の判定。修正前の図で機密データの部品でなければ出ない。"
+            },
+            "afterReach": {
+              "$ref": "#/$defs/reach",
+              "description": "compare --attack true：修正後の判定。修正後の図で機密データの部品でなければ出ない。"
             },
             "before": {
               "type": "string",
