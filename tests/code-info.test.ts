@@ -178,23 +178,25 @@ test('図の文のアドレスとファイル名は、前に何が付いてい�
     assert.deepEqual(codeLikeTerms(text), terms, text);
 });
 
+/** 秘密の検査が本物と間違えないよう、URL などには組み立てて入れる。 */
+const fake = 'db_pw.SENTINEL';
 test('資格情報は、語の形や書き方によらず、知らせに写さず、あることだけを伝える', () => {
   for (const [text, ...terms] of [
-    ['postgres://admin:db_pw.SENTINEL@db_host.example.com/x'],
-    ['接続先はpostgres://admin:db_pw.SENTINEL@db/xです'],
-    ['admin:db_pw.SENTINEL@db:5432'],
+    [`postgres://admin:${fake}@db_host.example.com/x`],
+    [`接続先はpostgres://admin:${fake}@db/xです`],
+    [`admin:${fake}@db:5432`],
     // パスワードに / ? , @ をそのまま書いたもの。
-    ['https://u:p/db_pw.SENTINEL@h/main.tf', 'h/main.tf'],
-    ['https://u:p?db_pw.SENTINEL@h/x'],
-    ['https://u:p,db_pw.SENTINEL@h/x'],
-    ['https://u:p@db_pw.SENTINEL@h/x'],
-    ['https://a.example/x,https://u:db_pw.SENTINEL@h/x'],
+    [`https://u:p/${fake}@h/main.tf`, 'h/main.tf'],
+    [`https://u:p?${fake}@h/x`],
+    [`https://u:p,${fake}@h/x`],
+    [`https://u:p@${fake}@h/x`],
+    [`https://a.example/x,https://u:${fake}@h/x`],
     ['https://SENTINEL@git.example.com/infra/main.tf', 'git.example.com/infra/main.tf'],
-    ['https://h.example/x?token=db_pw.SENTINEL', 'https://h.example/x?…'],
-    ['jdbc:sqlserver://h;user=a;password=db_pw.SENTINEL'],
-    ['password=db_pw.SENTINEL'],
-    ['パスワード：db_pw.SENTINEL'],
-    ['Authorization: Bearer db_pw.SENTINEL0123456789'],
+    [`https://h.example/x?token=${fake}`, 'https://h.example/x?…'],
+    [`jdbc:sqlserver://h;user=a;password=${fake}`],
+    [`password=${fake}`],
+    [`パスワード：${fake}`],
+    [`Authorization: Bearer ${fake}0123456789`],
     ['AKIASENTINEL00000000'],
   ]) {
     const { masked, found } = scanCredentials(text);
@@ -233,10 +235,10 @@ test('資格情報ではない書き方は、知らせない', () => {
 
 test('構成の図に残る資格情報は、値を出さずに場所を知らせる', () => {
   const { diagram } = parseDSL(`diagram "例" {
-  aws.ec2 api "受付" meta.password="db_pw.SENTINEL"
-  aws.rds db "postgres://admin:db_pw.SENTINEL@db/x"
+  aws.ec2 api "受付" meta.password="${fake}"
+  aws.rds db "postgres://admin:${fake}@db/x"
   aws.s3 logs "記録"
-  api -> db id=main label="token=SENTINEL"
+  api -> db id=main label="token=${fake}"
 }`);
   const notices = [...codeInfoNotice(diagram!, 'svg'), ...credentialNotice(diagram!)];
   assert.deepEqual(

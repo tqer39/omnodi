@@ -547,13 +547,14 @@ test('図の文に書いた Terraform のアドレスとファイル名は、除
 });
 
 test('合意用の図の知らせに資格情報を写さず、場所だけを伝える', () => {
+  const fake = 'db_pw.SENTINEL';
   const { agreement, title } = sample(readFileSync('examples/agreement-order.infra', 'utf8'));
   const component = agreement!.components.find((c) => c.code)!;
-  component.label = 'postgres://admin:db_pw.SENTINEL@db_host.example.com/x';
+  component.label = `postgres://admin:${fake}@db_host.example.com/x`;
   agreement!.components[0].facts.push({
     key: 'password',
     state: 'confirmed',
-    value: 'db_pw.SENTINEL',
+    value: fake,
   });
   const step = agreement!.flows[0].chapters[0].steps[0];
   step.description = 'https://u:SENTINEL@git.example.com/infra/main.tf?token=SENTINEL を読む';
