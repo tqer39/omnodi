@@ -420,7 +420,7 @@ test('属性名や ID の一部に書いた資格情報と同じ語も、場所�
   aws.ec2 b "受付" meta.SENTINEL="password=SENTINEL"
   aws.ec2 c_SENTINEL "受付"
   aws.ec2 d-SENTINEL-1 "受付" meta.note="token=SENTINEL"
-  aws.ec2 db_main "受付" meta.password="my-password-SENTINEL"
+  aws.ec2 db_main "受付" meta.password="my-password-${fake}"
 }`);
   const [notice] = credentialNotice(diagram!);
   assert.doesNotMatch(JSON.stringify(notice), /SENTINEL/);
