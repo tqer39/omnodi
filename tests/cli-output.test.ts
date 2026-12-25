@@ -141,8 +141,8 @@ test('inspect は、部品の ID・止まり方・台数・経路を文とは別
   assert.equal(reach.status, 'unknown');
   assert.equal(reach.details!.count, 1);
   assert.deepEqual(reach.details!.missingBlocks, [
-    { source: 'screen', target: 'store' },
-    { source: 'desk', target: 'store' },
+    { from: 'screen', to: 'store' },
+    { from: 'desk', to: 'store' },
   ]);
   const unread = await both(['inspect', 'examples/agreement-order.infra', '--chapter', 'none']);
   assert.equal(unread.output.items[0].code, 'cli.input');
@@ -167,6 +167,8 @@ test('compare は、終了コードに数える項目と、図の違いを分け
   assert.ok(output.items.some((i) => i.kind === 'stop' && !i.counted));
   const step = changes.find((i) => i.details!.type === 'step')!;
   assert.ok(step.components.length);
+  const { beforeId = '', afterId = '' } = step.details!;
+  assert.equal(step.id, `change:step:${beforeId}->${afterId}`);
 });
 
 test('import の診断と reconcile の結果を、コード・アドレス・位置とともに出す', async () => {
@@ -189,6 +191,7 @@ test('import の診断と reconcile の結果を、コード・アドレス・�
       file: 'main.tf',
       line: 1,
     });
+    assert.equal(imported.items[0].id, 'diagnostic:TF_SOURCE:module.network');
     assert.deepEqual(imported.items[0].details, { address: 'module.network' });
     assert.deepEqual(imported.outputs, [{ format: 'model', file: 'model.json' }]);
 
@@ -206,19 +209,31 @@ test('import の診断と reconcile の結果を、コード・アドレス・�
     const { output } = await both(['reconcile', file, '--code', model]);
     assert.equal(output.result, 'found');
     assert.equal(output.summary.counts.unlisted, 2);
-    assert.deepEqual(byId(output, 'code:1:aws_security_group.app').location, {
+    assert.deepEqual(byId(output, 'resource:1:aws_security_group.app').location, {
       base: 'repository',
       file: 'main.tf',
       line: 13,
     });
+    assert.ok(output.scope.unread.includes('図とコードのどちらが正しいか'));
     const store = byId(output, 'component:store');
     assert.equal(store.status, 'missing');
-    assert.deepEqual(store.details, { code: ['aws_db_instance.main'] });
+    assert.deepEqual(store.details, { addresses: ['aws_db_instance.main'] });
     assert.equal(store.location!.file, file);
     const [line, id] = [readFileSync(file, 'utf8').split('\n')[store.location!.line! - 1], 'store'];
     assert.match(line, new RegExp(`component ${id} `));
-    assert.equal((output.details.code as { complete: boolean }[])[0].complete, true);
+    assert.equal((output.details.codeInputs as { complete: boolean }[])[0].complete, true);
     assert.ok(!JSON.stringify(output).includes(folder));
+
+    // 手で直したモデルに同じアドレスが 2 つあっても、ID は重ならない（read で確かめる）。
+    const edited = JSON.parse(readFileSync(model, 'utf8'));
+    const group = edited.resources.find(
+      (r: { label: string }) => r.label === 'aws_security_group.app',
+    );
+    edited.resources.push({ ...group, id: `${group.id}-copy` });
+    const copied = join(folder, 'copied.json');
+    writeFileSync(copied, JSON.stringify(edited));
+    const { output: twice } = await both(['reconcile', file, '--code', copied]);
+    assert.ok(byId(twice, 'resource:1:aws_security_group.app#2'));
 
     const wrong = await both(['reconcile', file, '--code', join(folder, 'none.json')]);
     assert.equal(wrong.output.items[0].code, 'cli.file');
@@ -382,7 +397,9 @@ test('--format はどこに書いても同じで、誤った指定は 1 で終�
   const args = ['validate', 'examples/aws.infra'];
   const expected = await run([...args, '--format', 'json']);
   assert.equal((await run(['--format', 'json', ...args])).stdout, expected.stdout);
+  assert.equal((await run(['--format=json', ...args])).stdout, expected.stdout);
   assert.deepEqual(await run([...args, '--format', 'text']), await run(args));
+  assert.deepEqual(await run([...args, '--format=text']), await run(args));
   const wrong = await run([...args, '--format', 'yaml']);
   assert.equal(wrong.status, 1);
   assert.match(wrong.stderr, /--format には json か text/);
@@ -391,6 +408,9 @@ test('--format はどこに書いても同じで、誤った指定は 1 で終�
     [['inspect', 'examples/aws.infra', '--chapter', '--format', 'json'], 'inspect'],
     [['preview', 'examples/aws.infra', '--format', 'json'], 'preview'],
     [[...args, '--format', '--format', 'json'], 'validate'],
+    [[...args, '--format=', '--format=json'], 'validate'],
+    [['inspect', 'examples/aws.infra', '--chapter', '--format=json'], 'inspect'],
+    [['inspect', 'examples/agreement-order.infra', '--attack=true', '--format=json'], 'inspect'],
     [['help', '--format', 'json'], 'help'],
     [['--help', '--format', 'json'], '--help'],
     [['unknown', '--format', 'json'], null],
@@ -410,4 +430,42 @@ test('絶対パスは、作業フォルダーの中なら相対パス、外な�
   assert.equal(shownPath('../design/a.infra'), '../design/a.infra');
   assert.equal(shownPath(resolve('examples/aws.infra')), join('examples', 'aws.infra'));
   assert.equal(shownPath(join(dirname(resolve('.')), 'outside', 'a.infra')), 'a.infra');
+});
+
+test('Schema は、状態の数・kind と status の組・kind ごとの欄が欠けた結果を通さない', async () => {
+  const outputs: Record<string, Output> = {};
+  const commands: Record<string, string[]> = {
+    attack: ['inspect', 'examples/agreement-attack-open.infra', '--attack', 'true'],
+    compare: [
+      'compare',
+      'tests/fixtures/agreement-plans.infra',
+      '--chapter',
+      'before',
+      '--with-chapter',
+      'after',
+    ],
+    error: ['validate', 'none.infra'],
+  };
+  for (const [name, args] of Object.entries(commands))
+    outputs[name] = read((await run([...args, '--format', 'json'])).stdout);
+  const kind = (output: Output, name: string) => output.items.find((i) => i.kind === name)!;
+  const breaks: [string, (output: Output) => void][] = [
+    ['compare', (o) => delete o.summary.counts.worse],
+    ['compare', (o) => (o.summary.counts.wrong = 0)],
+    ['compare', (o) => (kind(o, 'change').status = 'worse')],
+    ['compare', (o) => (kind(o, 'check').status = 'added')],
+    ['compare', (o) => (kind(o, 'change').counted = true)],
+    ['compare', (o) => delete kind(o, 'check').details!.before],
+    ['compare', (o) => delete kind(o, 'stop').details],
+    ['compare', (o) => (kind(o, 'change').details = { type: 'step' })],
+    ['attack', (o) => delete byId(o, 'attack:submit:store').details!.route],
+    ['attack', (o) => delete byId(o, 'attack:submit:store').details!.target],
+    ['error', (o) => (o.summary.counts = {})],
+    ['error', (o) => delete o.items[0].code],
+  ];
+  for (const [name, change] of breaks) {
+    const output = structuredClone(outputs[name]);
+    change(output);
+    assert.equal(validate(output), false, `${name}: ${change}`);
+  }
 });

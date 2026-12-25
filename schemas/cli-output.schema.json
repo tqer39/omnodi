@@ -116,7 +116,7 @@
       "type": "object",
       "description": "コマンドごとの補足。",
       "properties": {
-        "code": {
+        "codeInputs": {
           "type": "array",
           "items": {
             "type": "object",
@@ -136,8 +136,21 @@
                 "description": "読み切れたと言えるか。"
               },
               "reason": {
-                "type": "string"
+                "type": "string",
+                "description": "読み切れたと言えない理由。"
               }
+            },
+            "if": {
+              "type": "object",
+              "properties": {
+                "complete": {
+                  "const": false
+                }
+              },
+              "required": ["complete"]
+            },
+            "then": {
+              "required": ["reason"]
             }
           },
           "description": "reconcile：--code の入力。"
@@ -275,6 +288,19 @@
       "then": {
         "type": "object",
         "properties": {
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": ["error"],
+                "properties": {
+                  "error": {}
+                },
+                "additionalProperties": false
+              }
+            }
+          },
           "items": {
             "type": "array",
             "minItems": 1,
@@ -336,6 +362,21 @@
           "exitCode": {
             "enum": [0]
           },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false
+              },
+              "totals": {
+                "type": "object",
+                "required": ["resources", "connections"]
+              }
+            }
+          },
           "items": {
             "type": "array",
             "maxItems": 0
@@ -364,6 +405,21 @@
           "exitCode": {
             "enum": [0, 2, 3]
           },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": ["fail", "unknown", "pass"],
+                "properties": {
+                  "fail": {},
+                  "unknown": {},
+                  "pass": {}
+                },
+                "additionalProperties": false
+              }
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -375,7 +431,33 @@
                 "kind": {
                   "enum": ["check", "violation"]
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "violation"
+                      },
+                      "status": {
+                        "const": "fail"
+                      }
+                    },
+                    "required": ["kind", "status"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["violations"]
+                      }
+                    }
+                  }
+                }
+              ]
             }
           }
         }
@@ -402,6 +484,28 @@
           "exitCode": {
             "enum": [0, 2, 3]
           },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": ["worse", "unknown", "better", "excepted", "same", "only"],
+                "properties": {
+                  "worse": {},
+                  "unknown": {},
+                  "better": {},
+                  "excepted": {},
+                  "same": {},
+                  "only": {}
+                },
+                "additionalProperties": false
+              },
+              "totals": {
+                "type": "object",
+                "required": ["changes"]
+              }
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -423,7 +527,159 @@
                 "kind": {
                   "enum": ["check", "stop", "change"]
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "check"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "status": {
+                        "enum": ["worse", "unknown", "better", "excepted", "same", "only"]
+                      },
+                      "counted": {
+                        "const": true
+                      },
+                      "details": {
+                        "type": "object",
+                        "required": ["before", "after"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "stop"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "status": {
+                        "enum": ["worse", "unknown", "better", "excepted", "same", "only"]
+                      },
+                      "counted": {
+                        "const": false
+                      },
+                      "details": {
+                        "type": "object",
+                        "required": ["before", "after"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "change"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "status": {
+                        "enum": ["added", "removed", "modified"]
+                      },
+                      "counted": {
+                        "const": false
+                      },
+                      "details": {
+                        "type": "object",
+                        "required": ["type"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "change"
+                      },
+                      "status": {
+                        "const": "added"
+                      }
+                    },
+                    "required": ["kind", "status"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["afterId"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "change"
+                      },
+                      "status": {
+                        "const": "removed"
+                      }
+                    },
+                    "required": ["kind", "status"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["beforeId"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "change"
+                      },
+                      "status": {
+                        "const": "modified"
+                      }
+                    },
+                    "required": ["kind", "status"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["beforeId", "afterId"]
+                      }
+                    }
+                  }
+                }
+              ]
             }
           }
         }
@@ -450,6 +706,37 @@
           "exitCode": {
             "enum": [0, 2, 3]
           },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": [
+                  "unlisted",
+                  "missing",
+                  "differ",
+                  "unknown",
+                  "same",
+                  "present",
+                  "outside"
+                ],
+                "properties": {
+                  "unlisted": {},
+                  "missing": {},
+                  "differ": {},
+                  "unknown": {},
+                  "same": {},
+                  "present": {},
+                  "outside": {}
+                },
+                "additionalProperties": false
+              },
+              "totals": {
+                "type": "object",
+                "required": ["reconciled", "auxiliary", "data"]
+              }
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -459,10 +746,64 @@
                   "enum": ["unlisted", "missing", "differ", "unknown", "same", "present", "outside"]
                 },
                 "kind": {
-                  "enum": ["code", "component"]
+                  "enum": ["resource", "component"]
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "resource"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "status": {
+                        "enum": ["unlisted"]
+                      },
+                      "details": {
+                        "type": "object",
+                        "required": ["address", "input"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "component"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "status": {
+                        "enum": ["missing", "differ", "unknown", "same", "present", "outside"]
+                      },
+                      "details": {
+                        "type": "object",
+                        "required": ["addresses"]
+                      }
+                    }
+                  }
+                }
+              ]
             }
+          },
+          "details": {
+            "type": "object",
+            "required": ["codeInputs", "auxiliary"]
           }
         }
       }
@@ -488,6 +829,20 @@
           "exitCode": {
             "enum": [0, 2]
           },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": ["matched", "unverified"],
+                "properties": {
+                  "matched": {},
+                  "unverified": {}
+                },
+                "additionalProperties": false
+              }
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -499,8 +854,35 @@
                 "kind": {
                   "enum": ["trace"]
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "trace"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["location", "details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["sourceId", "stepId"]
+                      }
+                    }
+                  }
+                }
+              ]
             }
+          },
+          "details": {
+            "type": "object",
+            "required": ["sources"]
           }
         }
       }
@@ -526,6 +908,19 @@
           "exitCode": {
             "enum": [0]
           },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": ["warning"],
+                "properties": {
+                  "warning": {}
+                },
+                "additionalProperties": false
+              }
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -537,7 +932,25 @@
                 "kind": {
                   "enum": ["diagnostic"]
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "diagnostic"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["code"],
+                    "properties": {}
+                  }
+                }
+              ]
             }
           }
         }
@@ -563,6 +976,17 @@
         "properties": {
           "exitCode": {
             "enum": [0]
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
           },
           "items": {
             "type": "array",
@@ -591,6 +1015,19 @@
         "properties": {
           "exitCode": {
             "enum": [0]
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": ["notice"],
+                "properties": {
+                  "notice": {}
+                },
+                "additionalProperties": false
+              }
+            }
           },
           "items": {
             "type": "array",
@@ -630,6 +1067,19 @@
           "exitCode": {
             "enum": [0]
           },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": ["notice"],
+                "properties": {
+                  "notice": {}
+                },
+                "additionalProperties": false
+              }
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -668,6 +1118,17 @@
           "exitCode": {
             "enum": [0]
           },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          },
           "items": {
             "type": "array",
             "maxItems": 0
@@ -696,6 +1157,17 @@
           "exitCode": {
             "enum": [0]
           },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          },
           "items": {
             "type": "array",
             "maxItems": 0
@@ -721,7 +1193,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "この結果の中で一意な ID。"
+          "description": "この結果の中で一意な ID。notice・error と、末尾が #2 などの ID は並び順の番号なので、実行をまたいで使わない。"
         },
         "kind": {
           "enum": [
@@ -729,7 +1201,7 @@
             "violation",
             "stop",
             "change",
-            "code",
+            "resource",
             "component",
             "trace",
             "diagnostic",
@@ -825,6 +1297,13 @@
         },
         "details": {
           "type": "object",
+          "dependentRequired": {
+            "target": ["route", "missingBlocks", "tentative"],
+            "count": ["target"],
+            "route": ["target"],
+            "missingBlocks": ["target"],
+            "tentative": ["target"]
+          },
           "description": "文にする前の値。どの欄が出るかは kind で決まる。",
           "properties": {
             "chapter": {
@@ -895,13 +1374,15 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["source", "target"],
+                "required": ["from", "to"],
                 "properties": {
-                  "source": {
-                    "type": "string"
+                  "from": {
+                    "type": "string",
+                    "description": "手順の送り手の部品の ID。"
                   },
-                  "target": {
-                    "type": "string"
+                  "to": {
+                    "type": "string",
+                    "description": "手順の受け手の部品の ID。"
                   }
                 }
               },
@@ -933,31 +1414,31 @@
             },
             "address": {
               "type": "string",
-              "description": "reconcile の code と import：Terraform のアドレス。"
+              "description": "reconcile の resource と import：Terraform のアドレス。"
             },
             "input": {
               "type": "integer",
               "minimum": 1,
-              "description": "reconcile の code：何番目の --code か（1 から）。"
+              "description": "reconcile の resource：何番目の --code か（1 から）。"
             },
-            "code": {
+            "addresses": {
               "type": "array",
               "items": {
                 "type": "string"
               },
-              "description": "reconcile の component：図の部品に書かれた code。書かれていなければ出ない。"
+              "description": "reconcile の component：図の部品の code に書かれた Terraform のアドレス。書かれていなければ空。"
             },
-            "source": {
+            "sourceId": {
               "type": "string",
               "description": "trace-check：source の ID。"
             },
-            "step": {
+            "stepId": {
               "type": "string",
               "description": "trace-check：手順の ID。"
             },
             "digest": {
               "type": "string",
-              "description": "trace-check：記録がないときの、読み直した後に追記する digest。"
+              "description": "trace-check：記録がないときの値。該当行を読み、説明と合うときだけ図に追記する。"
             }
           }
         }

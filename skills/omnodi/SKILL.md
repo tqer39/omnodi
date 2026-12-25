@@ -60,7 +60,9 @@ node dist/cli.js inspect /path/to/design.infra --format json
 - 初めに `result` を見る。`ok`=0、`found`=2（問題・悪化・差・未再確認がある）、`undetermined`=3（判断できない）、`error`=1。
 - 次に `items` を見る。`status` は英語の固定の値、`components` は部品の ID、`location` はファイルと行、`reasons` は理由の文。`validate` の誤りは `code` と `location` の行・列から直し、`result` が `ok` になるまで再実行する。
 - `unknown` を `pass` や `same` と同じに扱わない。`ok` でも、`scope.unread` にあるものは確かめていないと伝える。`import` は読み切れていなくても `ok` なので、`items` の `code`（`TF_PLAN_INCOMPLETE`・`TF_EMPTY`・`TF_SOURCE`・`TF_STATIC`）を必ず見る。
-- `reconcile` で `summary.totals.reconciled` が 0 なら、`unlisted` や `missing` が並んでいても、差があるとは言わない。
+- `reconcile` で `summary.totals.reconciled` が 0 なら、`unlisted` や `missing` が並んでいても、差があるとは言わない。差があっても、図とコードのどちらが正しいかは判断していない。コードが正しいと決めて図を直さず、利用者に確かめる。
+- `trace-check` の `details.digest` は、`location` の行を読み、図の説明と合うと確かめたときだけ図に追記する。読まずに追記しない。
+- 直す前と後を `id` で対応付けるとき、`notice`・`error` と、末尾に `#2` などが付いた `id`（番号のない 1 つ目も含む）は使わない。並び順の番号で、実行ごとに変わる。
 - 利用者には JSON をそのまま貼らず、`label` と `reasons` の文を使って伝える。
 - 知らない欄は無視する。`--format` を知らない旧 CLI は終了コード 1 で、JSON を出さない。そのときは付けずに実行する。
 

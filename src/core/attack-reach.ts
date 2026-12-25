@@ -497,7 +497,7 @@ function reachResult(
         taken,
         ...(via ? { via } : {}),
       })),
-      missingBlocks: reach.missing.map(([source, target]) => ({ source, target })),
+      missingBlocks: reach.missing.map(([from, to]) => ({ from, to })),
       tentative: reach.tentative || tentative.length > 0,
     },
   };

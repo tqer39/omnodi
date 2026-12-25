@@ -235,12 +235,13 @@ function takeFormat(args: string[]): { args: string[]; json: boolean; error?: Fo
   const values: (string | undefined)[] = [];
   let error: FormatError | undefined;
   for (let i = 0; i < args.length; i++)
-    if (args[i] === '--format') {
+    if (args[i] === '--format' || args[i].startsWith('--format=')) {
       // ほかの指定の値が抜けたまま、その次の語を値として読ませない。
       if (args[i - 1]?.startsWith('--'))
         error = new FormatError(`${args[i - 1]} の値を指定してください。`);
       // 値がないときは、次の --format json を値として読まず、誤りを JSON で返せるようにする。
-      values.push(args[i + 1]?.startsWith('--') ? undefined : args[++i]);
+      if (args[i] !== '--format') values.push(args[i].slice('--format='.length));
+      else values.push(args[i + 1]?.startsWith('--') ? undefined : args[++i]);
     } else rest.push(args[i]);
   if (values.length > 1 || values.some((v) => v !== 'json' && v !== 'text'))
     error = new FormatError('--format には json か text を 1 つ指定してください。');

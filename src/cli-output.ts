@@ -108,6 +108,18 @@ export function shownPath(path: string): string {
   return inside && inside.split(sep)[0] !== '..' && !isAbsolute(inside) ? inside : basename(path);
 }
 
+/** 手で直した入力などで同じ ID が並んでも、項目を取り違えないよう 2 つ目から番号を付ける。 */
+function uniqueIds(items: OutputItem[]): OutputItem[] {
+  const all = new Set(items.map((i) => i.id));
+  const used = new Set<string>();
+  return items.map((item) => {
+    let id = item.id;
+    for (let n = 2; used.has(id) || (id !== item.id && all.has(id)); n++) id = `${item.id}#${n}`;
+    used.add(id);
+    return { ...item, id };
+  });
+}
+
 export function formatReport(command: string | null, report: OutputReport): string {
   const { exitCode, resultLabel, scope, summary, items, outputs = [], details = {} } = report;
   const counts: Record<string, number> = Object.fromEntries(
@@ -122,7 +134,7 @@ export function formatReport(command: string | null, report: OutputReport): stri
     exitCode,
     scope: { ...scope, inputs: scope.inputs.map(shownPath) },
     summary: { lines: summary.lines, counts, totals: summary.totals ?? {} },
-    items,
+    items: uniqueIds(items),
     outputs: outputs.map((o) => ({ ...o, file: shownPath(o.file) })),
     details,
   };
@@ -205,8 +217,8 @@ export function compareReport(inputs: string[], comparison: Comparison): OutputR
     items: [
       ...comparison.items.map(item('check')),
       ...(comparison.stops ?? []).map(item('stop')),
-      ...comparison.changes.map((c, i) => ({
-        id: `change:${i + 1}`,
+      ...comparison.changes.map((c) => ({
+        id: `change:${c.type}:${c.before ?? ''}->${c.after ?? ''}`,
         kind: 'change',
         status: changeStatuses[c.change],
         statusLabel: changeLabels[c.change],
@@ -238,7 +250,8 @@ export function reconcileReport({ file, codes, result }: ReconcileInput): Output
     scope: {
       inputs: [file, ...codes.map((c) => c.file)],
       lines: result.scope,
-      unread: result.unread,
+      // 指定なしの出力では、最後の断り書きに入る。
+      unread: [...result.unread, '図とコードのどちらが正しいか'],
     },
     summary: {
       lines: [reconciliationSummaryLine(result), ...(result.reconciled ? [] : [notReconciledLine])],
@@ -250,8 +263,8 @@ export function reconcileReport({ file, codes, result }: ReconcileInput): Output
     },
     items: [
       ...result.unlistedParts.map(({ input, address, file, line }, i) => ({
-        id: `code:${input}:${address}`,
-        kind: 'code',
+        id: `resource:${input}:${address}`,
+        kind: 'resource',
         status: 'unlisted',
         statusLabel: unlistedLabel,
         label: address,
@@ -290,11 +303,11 @@ export function reconcileReport({ file, codes, result }: ReconcileInput): Output
               },
             }
           : {}),
-        ...(i.code ? { details: { code: i.code } } : {}),
+        details: { addresses: i.code ?? [] },
       })),
     ],
     details: {
-      code: codes.map(({ file, input }) => ({
+      codeInputs: codes.map(({ file, input }) => ({
         file: shownPath(file),
         ...(input.kind ? { kind: input.kind } : {}),
         ...(input.commit ? { commit: input.commit } : {}),
@@ -327,7 +340,7 @@ export function sourceCheckReport(input: string, result: SourceCheckResult): Out
       components: i.components,
       counted: true,
       location: { base: 'repository', file: i.file, line: i.lines[0], endLine: i.lines[1] },
-      details: { source: i.source, step: i.step, ...(i.digest ? { digest: i.digest } : {}) },
+      details: { sourceId: i.source, stepId: i.step, ...(i.digest ? { digest: i.digest } : {}) },
     })),
     details: { sources: result.sources },
   };
@@ -350,10 +363,11 @@ export function importReport(
       unread: ['クラウドの実際の構成'],
     },
     summary: { lines: [message], totals },
-    items: diagram.diagnostics.map((d, i) => {
+    items: diagram.diagnostics.map((d) => {
       const { file, line, address } = places.get(d) ?? {};
       return {
-        id: `diagnostic:${i + 1}`,
+        // 行は編集で動くため、ID に入れない。
+        id: ['diagnostic', d.code, address ?? file].filter(Boolean).join(':'),
         kind: 'diagnostic',
         status: 'warning',
         statusLabel: '取り込みの診断',
