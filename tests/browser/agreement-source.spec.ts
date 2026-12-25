@@ -1,9 +1,10 @@
 import { test, expect, type Page } from './fixtures.js';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { Diagram } from '../../src/core/model.js';
 import { parseDSL } from '../../src/core/parser.js';
 
 const base = `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`;
@@ -310,29 +311,63 @@ test('CLI の HTML は非公開の対応を既定で残さず、明示した場�
           Object.entries(process.env).filter(([key]) => key !== 'FORCE_COLOR'),
         ),
       });
-    for (const style of [['--style', 'agreement'], []]) {
-      const normal = run(input, ...style);
+    // 合意用の図だけのファイルは、合意用の見た目を付けないと書き出さない。
+    const bare = run(input);
+    expect(bare.status).toBe(1);
+    expect(bare.stderr).toContain('--style agreement を指定してください');
+    expect(existsSync(output)).toBe(false);
+    // 従来の見た目で書き出す HTML にも、同じ設計のデータが入る。
+    const mixed = join(folder, 'mixed.infra');
+    writeFileSync(
+      mixed,
+      readFileSync(input, 'utf8').replace(
+        '  agreement {',
+        '  aws.ec2 server "架空の機器"\n  agreement {',
+      ),
+    );
+    for (const [file, ...style] of [[input, '--style', 'agreement'], [mixed]]) {
+      const normal = run(file, ...style);
       expect(normal.status, normal.stderr).toBe(0);
       expect(normal.stderr).toMatch(/取り除きます/);
       const html = readFileSync(output, 'utf8');
       for (const value of [...values, 'private/module.tf']) expect(html).not.toContain(value);
       // JSON では、同じ知らせを標準エラーではなく項目に入れる。
-      const json = run(input, ...style, '--format', 'json');
+      const json = run(file, ...style, '--format', 'json');
       expect([json.status, json.stderr]).toEqual([0, '']);
       const report = JSON.parse(json.stdout);
       expect(report.outputs).toEqual([{ format: 'html', file: 'shared.html' }]);
-      expect(report.items[0].message).toMatch(/取り除きます/);
+      const messages = report.items.map((item: { message: string }) => item.message).join('\n');
+      expect(messages).toMatch(/取り除きます/);
+      expect(messages).toMatch(/部品の参照先（code）を取り除きます（1 部品：会員サイト）/);
+      expect(messages.includes('この書き出しでは表示されません')).toBe(file === mixed);
       expect(readFileSync(output, 'utf8')).toBe(html);
-      const full = run(input, ...style, '--include-private-source', 'true');
+      const full = run(file, ...style, '--include-private-source', 'true');
       expect(full.status, full.stderr).toBe(0);
       expect(full.stderr).toMatch(/member-site[\s\S]*startLogin/);
       expect(readFileSync(output, 'utf8')).toContain('startLogin');
+      const code = run(file, ...style, '--include-code', 'true', '--format', 'json');
+      expect(code.status, code.stdout).toBe(0);
+      // 残した code は、項目の message だけを読んでも分かる。
+      expect(
+        JSON.parse(code.stdout).items.some((item: { message: string }) =>
+          item.message.includes('private/module.tf'),
+        ),
+      ).toBe(true);
+      expect(readFileSync(output, 'utf8')).toContain('private/module.tf');
+      expect(readFileSync(output, 'utf8')).not.toContain('startLogin');
     }
+    // 公開の対応も含めて除く。
+    writeFileSync(input, source);
+    const none = run(input, '--style', 'agreement', '--exclude-code-info', 'true');
+    expect(none.status, none.stderr).toBe(0);
+    for (const value of values) expect(readFileSync(output, 'utf8')).not.toContain(value);
     const plain = run('examples/agreement-branch.infra', '--style', 'agreement');
     expect([plain.status, plain.stdout, plain.stderr]).toEqual([0, '', '']);
     // JSON の入力では、診断に手元のパスが入り得る。対応を持つ図の共有用の出力には残さない。
     const json = join(folder, 'model.json');
-    const diagram = parseDSL(source).diagram!;
+    const diagram = parseDSL(
+      source.replace('  agreement {', '  aws.ec2 server "架空の機器"\n  agreement {'),
+    ).diagram!;
     diagram.diagnostics = [
       {
         file: '/home/example/private/design.infra',
@@ -385,6 +420,44 @@ test('CLI の SVG は既定で非公開の対応を残さず、公開の対応�
       }).length;
     });
     expect(clipped).toBe(0);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('取り込んだ構成図は既定で残る情報を知らせ、除く指定ではどの書き出しにも残さない', async ({
+  page,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-code-info-'));
+  try {
+    const cli = (...args: string[]) =>
+      JSON.parse(
+        execFileSync(process.execPath, ['dist/cli.js', ...args, '--format', 'json'], {
+          encoding: 'utf8',
+        }),
+      ) as { items: { message: string }[] };
+    const model = join(folder, 'model.json');
+    const actual = join(folder, 'actual.infra');
+    cli('import', 'examples/terraform', '--out', model, '--dsl', actual);
+    const addresses = (JSON.parse(readFileSync(model, 'utf8')) as Diagram).resources.flatMap(
+      (r) => [r.id, r.provenance!.address!],
+    );
+    for (const input of [model, actual])
+      for (const format of ['html', 'svg', 'png', 'pdf']) {
+        const output = join(folder, `shared.${format}`);
+        const kept = cli(format, input, '--out', output);
+        expect(kept.items[0].message).toMatch(/11 要素に残ります.*--exclude-code-info true/);
+        const shared = cli(format, input, '--exclude-code-info', 'true', '--out', output);
+        expect(shared.items[0].message).toMatch(/11 要素から取り除きます/);
+        if (format === 'png' || format === 'pdf') continue;
+        const text = readFileSync(output, 'utf8');
+        for (const address of addresses)
+          expect(text, `${format} ${address}`).not.toContain(address);
+        expect(text).not.toContain('modules/network/main.tf');
+      }
+    await page.goto(pathToFileURL(join(folder, 'shared.html')).href);
+    await expect(page.getByText('aws.ec2 1').first()).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('aws_instance');
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

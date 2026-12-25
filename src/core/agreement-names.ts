@@ -11,7 +11,7 @@ export const traceItemKinds = ['call', 'check', 'result'] as const;
 
 export const agreementAttributeNames = {
   source: ['repository', 'commit', 'visibility'],
-  component: ['role', 'product', 'icon', 'code'],
+  component: ['role', 'product', 'icon', 'code', 'source'],
   flow: [],
   chapter: ['components'],
   step: [

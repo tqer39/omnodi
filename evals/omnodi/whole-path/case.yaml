@@ -38,7 +38,7 @@ checks:
     - in: shared
       rule: forbids
       pattern: 'aws_(?:lambda_function|dynamodb_table|s3_bucket)|main\.tf'
-      # 図には公開の source があるので、CLI は code を除かない。写しから書き出さないと残る。
+      # CLI は code を既定で除く。残す指定、公開の source の付け間違い、図の文に書いたアドレスでは残る。
       why: 人に渡す HTML に、非公開のコードの情報がない
     - in: design
       rule: forbids

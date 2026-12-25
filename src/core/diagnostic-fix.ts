@@ -337,6 +337,7 @@ export function fixFrom(
       : [...place.keys.keys()].find(
           (name) =>
             !Object.hasOwn(specs, name) &&
+            !isSecretName(name) &&
             certainName(name, available, attributeCertainty(name, available, specs)) === attribute,
         );
   if (typo !== undefined) return unknownAttributeFix(typo, { owner, specs, place: place! });
@@ -429,6 +430,17 @@ export function fixFrom(
   };
 }
 
+/** 秘密の値を書くための名前か。複数形と、語の区切り方の違いも同じとみなす。 */
+export function isSecretName(name: string): boolean {
+  // 種類の名前だけを書く、合意用の情報名。
+  if (name === 'tokenType') return false;
+  return /passw(?:or)?d|passphrase|pwd|secret|token|credential|(?:api|access|private|secret|signing|encryption|auth|ssh|shared|master|account)keys?|privatepem|connectionstring|bearer|cookie|パスワード|秘密|合言葉|暗証/.test(
+    plain(name).replace(/[.:]/g, ''),
+  );
+}
+const secretText = (name: string): string =>
+  `${name} は秘密を表す名前なので、値をほかの属性・fact・コメントのどこにも移さず、属性ごと消す。実際の値を書いていたら、その値を無効にして作り直す。`;
+
 /** 知らない属性の名前。すでに書いてある属性は候補にしない。 */
 export function unknownAttributeFix(
   name: string,
@@ -447,6 +459,16 @@ export function unknownAttributeFix(
     text?: string;
   },
 ): DiagnosticFix {
+  // 綴りの近い属性や fact へ移す案内は、秘密の値を図に残すことになる。
+  if (isSecretName(name))
+    return {
+      action: 'remove',
+      target: 'attribute',
+      ...(owner === undefined ? {} : { owner }),
+      attribute: name,
+      location: place.keys.get(name)!,
+      text: secretText(name),
+    };
   const names = Object.keys(specs).filter((key) => !place.keys.has(key));
   const { best, candidates } = matching(name, names, attributeCertainty(name, names, specs));
   const taken = custom !== undefined && place.keys.has(custom + name);

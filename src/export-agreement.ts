@@ -2,19 +2,17 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { agreementPerspectives } from './core/model.js';
 import type { Diagram, AgreementPerspective } from './core/model.js';
-import { hasAgreementTrace, prepareAgreementShare } from './core/agreement-source.js';
+import {
+  hasAgreementTrace,
+  prepareAgreementShare,
+  type AgreementShareOptions,
+} from './core/agreement-source.js';
 import { hasAgreementParameters } from './core/agreement-view.js';
 import { embedAgreement, usedAgreementIcons } from './agreement/share.js';
 
 export class AgreementSVGUnavailableError extends Error {}
 const unavailableSVG =
   '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面のメニューから SVG を書き出してください。';
-
-export function includesPrivateSource(value: string | undefined): boolean {
-  if (value !== undefined && !['true', 'false'].includes(value))
-    throw new Error('非公開のコードとの対応を含める指定は true/false にしてください。');
-  return value === 'true';
-}
 
 export async function exportAgreementFile(
   diagram: Diagram,
@@ -27,7 +25,7 @@ export async function exportAgreementFile(
     allowFree?: string;
     singlePoints?: string;
     attack?: string;
-    includePrivateSource?: string;
+    share?: AgreementShareOptions;
     notify?: (lines: string[]) => void;
   } = {},
 ): Promise<void> {
@@ -50,11 +48,7 @@ export async function exportAgreementFile(
 
   if (options.detail && !['simple', 'full', 'parameters', 'source'].includes(options.detail))
     throw new Error('詳しさは simple/full/parameters/source を指定してください。');
-  const share = prepareAgreementShare(
-    diagram.agreement,
-    includesPrivateSource(options.includePrivateSource),
-    diagram.title,
-  );
+  const share = prepareAgreementShare(diagram.agreement, options.share, diagram.title);
   if (options.detail === 'parameters' && !hasAgreementParameters(share.agreement))
     throw new Error(
       '詳細で出すアイコンや設定値がありません。部品に icon か、instanceType・memory・timeout・runtime・iamPermission の fact を書いてください。',
@@ -64,7 +58,7 @@ export async function exportAgreementFile(
     !hasAgreementTrace(share.agreement.flows.flatMap((f) => f.chapters)[chapterIndex].steps)
   )
     throw new Error(
-      `章「${chapter.id}」には、書き出しに含められるコードとの対応がありません。trace がないか、公開と指定していないため取り除かれています。`,
+      `章「${chapter.id}」には、書き出しに含められるコードとの対応がありません。${options.share?.excludeAll ? '--exclude-code-info true を外してください。' : 'trace がないか、公開と指定していないため取り除かれています。'}`,
     );
   if (options.allowFree && !['true', 'false'].includes(options.allowFree))
     throw new Error('自由操作は true/false を指定してください。');

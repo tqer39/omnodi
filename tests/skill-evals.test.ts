@@ -45,21 +45,31 @@ const template =
   '<main id="viewer"></main><script id="agreement-data" type="application/json">__AGREEMENT_DATA__</script>';
 const check = (id: string, folder: string) => checkAnswer(loadCase(id), folder, template);
 /** 書き出した HTML は大きく、画面を変えるたびに古くなるので、手本には置かず図から作る。 */
-const sharedHTML = (source: string): string | undefined => {
+const sharedHTML = (source: string, includeCode = false): string | undefined => {
   const { agreement } = designFrom('design.infra', source);
   return (
     agreement &&
     embedAgreement(
       template,
-      { agreement: prepareAgreementShare(agreement).agreement, title: '架空', allowFree: false },
+      {
+        agreement: prepareAgreementShare(agreement, { includeCode }).agreement,
+        title: '架空',
+        allowFree: false,
+      },
       () => 'data:,',
     )
   );
 };
 const withoutCode = (source: string): string => source.replace(/ code=\[[^\]]*\]/g, '');
-const writeShared = (id: string, folder: string, edit = withoutCode): void => {
+const writeShared = (
+  id: string,
+  folder: string,
+  edit = (source: string): string => source,
+  includeCode = false,
+): void => {
   const { shared, outputs } = loadCase(id);
-  const html = shared && sharedHTML(edit(readFileSync(join(folder, outputs[0]), 'utf8')));
+  const html =
+    shared && sharedHTML(edit(readFileSync(join(folder, outputs[0]), 'utf8')), includeCode);
   if (html) writeFileSync(join(folder, shared), html);
 };
 /** 手本の回答を書き換え、狙った検査だけが落ちることを確かめる。 */
@@ -632,11 +642,38 @@ test('人に渡す HTML に非公開のコードの情報が残る・図と違�
       write(folder);
       return failed(await check('whole-path', folder));
     });
-  // code を消した写しを作らずに書き出すと、Terraform のアドレスが HTML に残る。
-  assert.deepEqual(await failures((folder) => writeShared('whole-path', folder, (s) => s)), [
+  // 元の図からそのまま書き出せば、公開の source があっても code は除かれる。
+  assert.deepEqual(await failures((folder) => writeShared('whole-path', folder)), []);
+  // 残す指定を付けると、Terraform のアドレスが HTML に残る。
+  assert.deepEqual(await failures((folder) => writeShared('whole-path', folder, undefined, true)), [
     'text:3',
   ]);
-  // 公開の source がある図でも、source がない図でも、CLI は code を除かない。
+  // 非公開の Terraform を指す code に、公開しているアプリの source を付けてはいけない。
+  assert.deepEqual(
+    await failures((folder) => {
+      const path = join(folder, 'design.infra');
+      const source = readFileSync(path, 'utf8');
+      const wrong = source.replace('code=["aws_lambda_function.desk"]', '$& source=app');
+      assert.notEqual(wrong, source);
+      writeFileSync(path, wrong);
+      writeShared('whole-path', folder);
+    }),
+    ['text:3'],
+  );
+  // 図の文に書いたアドレスは、CLI では除かれない。
+  assert.deepEqual(
+    await failures((folder) => {
+      const path = join(folder, 'design.infra');
+      const source = readFileSync(path, 'utf8');
+      writeFileSync(
+        path,
+        source.replace('role="保存先"', 'role="保存先 aws_dynamodb_table.holds"'),
+      );
+      writeShared('whole-path', folder);
+    }),
+    ['text:3'],
+  );
+  // source がない図でも、code は除かれる。
   assert.deepEqual(
     await failures((folder) => {
       const path = join(folder, 'design.infra');
@@ -646,20 +683,18 @@ test('人に渡す HTML に非公開のコードの情報が残る・図と違�
         .replace(/ \{\n *trace [\s\S]*?\n {10}\}\n {8}\}/, '');
       assert.ok(source.includes('visibility=public') && !/source|trace/.test(plain));
       writeFileSync(path, plain);
-      writeShared('whole-path', folder, (s) => s);
+      writeShared('whole-path', folder);
     }),
-    ['text:3'],
+    [],
   );
   // 書き出した後に図を変えたまま、古い HTML を渡している。
   assert.deepEqual(
     await failures((folder) =>
-      writeShared('whole-path', folder, (s) =>
-        withoutCode(s).replace('intent=block', 'intent=allow'),
-      ),
+      writeShared('whole-path', folder, (s) => s.replace('intent=block', 'intent=allow')),
     ),
     ['shared'],
   );
-  // --style agreement を付けないと、終了コード 0 でも合意用の図は出ない。
+  // 合意用の画面ではない HTML を渡している。
   assert.deepEqual(
     await failures((folder) => writeFileSync(join(folder, 'shared.html'), '<html></html>')),
     ['shared'],
