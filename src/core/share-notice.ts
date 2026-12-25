@@ -73,12 +73,18 @@ const position = (at: SourceLocation | undefined): string =>
   at ? `${at.line} 行 ${at.column} 列` : '';
 const containers = ['attributes', 'items', 'sources', 'facts'];
 
-/** 利用者が書いた文は、知らせに写さない。どこにあるかを ID・属性名・行と列で示す。 */
-export function placeTexts(shared: SharedPlace[]): PlacedTexts {
+/**
+ * 利用者が書いた文は、知らせに写さない。どこにあるかを ID・属性名・行と列で示す。
+ * context は書き出す前の図。書き出しから除いた値と同じ語も、ID として写さないために読む。
+ */
+export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedTexts {
   const found = shared.flatMap((owner) =>
     namedTexts(owner.value).map((item) => ({ owner, item, ...scanNamed(item) })),
   );
-  const hidden = found.filter((f) => f.found);
+  const hidden = [
+    ...found,
+    ...namedTexts(context).map((item) => ({ item, ...scanNamed(item) })),
+  ].filter((f) => f.found);
   // 値と同じ語を ID や属性名にも書いていると、場所から値が分かる。
   const shows = (word: string): boolean =>
     maskCredentials(word) === word &&

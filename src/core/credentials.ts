@@ -16,7 +16,7 @@ const secretName =
  * 値の代わりに書いた記号。波かっこ 1 つの {値} は、ODBC などでは値そのものを囲む書き方なので、
  * {db_password} のように中が情報の名前のときだけ記号とみなす。
  */
-const stand = `\\$\\{[^}\\s]{0,100}\\}|\\*+|<[^>\\s]{0,100}>|\\{\\{[^}\\s]{0,100}\\}\\}|\\{(?:\\w{1,30}[_-])?(?:${secretName})\\}`;
+const stand = `\\$\\{[^}\\s]{0,100}\\}|\\*+|<[^>\\s]{0,100}>|\\{\\{\\s{0,3}[^}\\s]{0,100}\\s{0,3}\\}\\}|\\{(?:\\w{1,30}[_-])?(?:${secretName})\\}`;
 /** 「:」の直後は、ARN の secret:名前 のような識別子なので除く。記号の後ろには、次の代入が続き得る。 */
 const assigned = new RegExp(
   `(?<!:)((?:${secretName})["']?\\s{0,3}[=:：＝](?!//)\\s{0,3}(?:[|>][+-]?\\s{1,20})?["']?)((?:${stand})(?![\\w$*{<])|\\$\\w+(?![!-~])|\\$\\w+(?=[;,&"'\`)}\\]/@|])|\\{[^}\\n]{1,200}\\}|[!-~]{4,})`,
@@ -133,8 +133,7 @@ export function scanCredentials(text: string): { masked: string; found: boolean 
   // 先に隠すと見えなくなるため、URL の中も含めて元の文で確かめる。
   if (text.search(tokens) >= 0) found = true;
   const hide = (whole: string, name: string, value: string): string => {
-    // 「Bearer 値」は、方式の後ろだけを見る。
-    if (isStand(value.replace(/^\S+\s+/, ''))) return whole;
+    if (isStand(value)) return whole;
     // URL の利用者名とパスワードは、次の置き換えで扱う。
     if (value.includes('://')) return whole;
     found = true;
@@ -146,7 +145,10 @@ export function scanCredentials(text: string): { masked: string; found: boolean 
       found = true;
       return '…';
     })
-    .replace(authorization, hide)
+    // 「Bearer 値」は、方式の後ろだけを見る。
+    .replace(authorization, (whole, name: string, value: string) =>
+      hide(whole, name, value.replace(/^[a-z-]+\s+/i, '')),
+    )
     .replace(assigned, hide)
     .replace(option, hide)
     .replace(client, hide)
@@ -184,7 +186,12 @@ export function scanNamed({ name, text }: Pick<NamedText, 'name' | 'text'>): {
 
 /** 構成の属性にも location という名前があり得るため、位置の形だけを読み飛ばす。 */
 const isLocation = (value: unknown): value is SourceLocation =>
-  !!value && typeof value === 'object' && 'line' in value && 'column' in value;
+  !!value &&
+  typeof value === 'object' &&
+  'line' in value &&
+  typeof value.line === 'number' &&
+  'column' in value &&
+  typeof value.column === 'number';
 
 /** 書き出しに入る文を、名前と一緒に集める。fact は key に書いた情報名を、配列は親の名前を使う。 */
 export function namedTexts(value: unknown): NamedText[] {

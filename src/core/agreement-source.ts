@@ -531,7 +531,7 @@ function agreementSourceSummary(agreement: Agreement, { name, shows }: PlacedTex
       'リポジトリとコミット',
       (agreement.sources ?? []).map(
         (source) =>
-          `${shows(source.repository) ? source.repository : `source ${name(source.id, source.location)}`} @ ${source.commit}（${isPublic(source) ? '公開' : source.visibility === 'private' ? '非公開' : '公開範囲の指定なし・非公開として扱う'}）`,
+          `${shows(source.repository) ? source.repository : `source ${name(source.id, source.location)}`} @ ${shows(source.commit) ? source.commit : '…'}（${isPublic(source) ? '公開' : source.visibility === 'private' ? '非公開' : '公開範囲の指定なし・非公開として扱う'}）`,
       ),
     ),
     ...steps('API（endpoint）', (trace) => !!trace.endpoint),
@@ -557,19 +557,26 @@ const isPlainPath = (value: string): boolean => /^[\w./@+:[\]()-]+$/.test(value)
 const isAddress = (value: string): boolean => codeLikeCandidates(value).includes(value);
 
 /** 図に書いた文と場所。資格情報は、公開と書いた欄や code にあっても知らせる。 */
-function placedTexts({ sources = [], components, flows }: Agreement, title: string): PlacedTexts {
-  return placeTexts([
-    { kind: '題名', value: title },
-    ...sources.map((s) => ({ kind: '合意用の図の source', id: s.id, value: { sources: s } })),
-    ...components.map((c) => ({ kind: '合意用の図の部品', id: c.id, value: c })),
-    ...flows.flatMap(({ chapters, ...flow }) => [
-      { kind: '合意用の図の流れ', id: flow.id, value: flow },
-      ...chapters.flatMap(({ steps, ...chapter }) => [
-        { kind: '合意用の図の章', id: chapter.id, value: chapter },
-        ...steps.map((s) => ({ kind: '合意用の図の手順', id: s.id, value: s })),
+function placedTexts(
+  { sources = [], components, flows }: Agreement,
+  title: string,
+  context: unknown,
+): PlacedTexts {
+  return placeTexts(
+    [
+      { kind: '題名', value: title },
+      ...sources.map((s) => ({ kind: '合意用の図の source', id: s.id, value: { sources: s } })),
+      ...components.map((c) => ({ kind: '合意用の図の部品', id: c.id, value: c })),
+      ...flows.flatMap(({ chapters, ...flow }) => [
+        { kind: '合意用の図の流れ', id: flow.id, value: flow },
+        ...chapters.flatMap(({ steps, ...chapter }) => [
+          { kind: '合意用の図の章', id: chapter.id, value: chapter },
+          ...steps.map((s) => ({ kind: '合意用の図の手順', id: s.id, value: s })),
+        ]),
       ]),
-    ]),
-  ]);
+    ],
+    context,
+  );
 }
 /** 読み手に見える文。公開と明示した情報の欄と、画面に出ない ID は対象にしない。 */
 const visibleTexts = ({ texts }: PlacedTexts, skipped: string[]): PlacedTexts['texts'] => {
@@ -633,6 +640,8 @@ export function prepareAgreementShare(
   agreement: Agreement,
   share: Share = false,
   title = '',
+  /** 書き出す前の図。ここにある資格情報と同じ語は、知らせに写さない。 */
+  context: unknown = agreement,
 ): { agreement: Agreement; notices: ShareNotice[]; notice: string[] } {
   const shared = shareableAgreement(agreement, share);
   const steps = (value: Agreement) =>
@@ -644,7 +653,7 @@ export function prepareAgreementShare(
   );
   const { excludeAll } = shareOptions(share);
   const located = hasAgreementCodeInfo(agreement) ? keptAgreement(agreement, share) : agreement;
-  const placed = placedTexts(located, title);
+  const placed = placedTexts(located, title, context);
   const included = agreementSourceSummary(located, placed);
   const remaining = remainingSourceNotice(agreement, shared, placed);
   const known = new Set([

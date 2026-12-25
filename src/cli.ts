@@ -540,7 +540,7 @@ async function main(args: string[], json: boolean) {
   const drawn = redacted?.diagram ?? diagram;
   const shared =
     command === 'html' && drawn.agreement
-      ? prepareAgreementShare(drawn.agreement, share, drawn.title)
+      ? prepareAgreementShare(drawn.agreement, share, drawn.title, diagram)
       : undefined;
   if (isExportFormat(command)) {
     const found = mergeNotices([

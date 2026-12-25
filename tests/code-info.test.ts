@@ -267,6 +267,7 @@ test('接続文字列・コマンド・トークンの接頭辞・鍵の本体�
   for (const text of [
     `Server=h;Uid=app;Pwd={${fake}};`,
     'Server=h;Pwd={SENTINEL a;b}',
+    'password={SENTINEL/main.tf token}',
     `db_pass=${fake}`,
     `DB_PASS: ${fake}`,
     `userpass=${fake}`,
@@ -321,6 +322,7 @@ test('参照・方式の名前・ポートなどは、資格情報とみなさ�
     'token: process.env.API_TOKEN',
     'token: process.env["API_TOKEN"],',
     'token: ${{ secrets.API_TOKEN }}',
+    'token: {{ token }}',
     'パスワード：bcrypt で保存',
     'signature: HMAC-SHA256',
     'credentials: include',
@@ -380,6 +382,19 @@ test('構成の図に残る資格情報は、値を出さずに場所を知ら�
   assert.doesNotMatch(JSON.stringify(same), /SENTINEL/);
   assert.match(same.places![0], /^部品（.*ID は伏せています）の? ?.*label（4 行 3 列）$/);
   assert.doesNotMatch(JSON.stringify(notices), /SENTINEL/);
+});
+
+test('位置の形でない location は、場所に写さず、文として調べる', () => {
+  const [notice] = textCredentialNotice(
+    placeTexts([
+      {
+        kind: 'view',
+        id: 'main',
+        value: { label: '例', location: { line: 'password=SENTINEL', column: 1 } },
+      },
+    ]),
+  );
+  assert.deepEqual(notice.places, ['view main の location.line']);
 });
 
 test('構成と合意用の図の両方に語があっても、同じ種類の知らせは 1 件にまとめる', () => {

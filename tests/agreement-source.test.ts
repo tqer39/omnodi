@@ -601,6 +601,24 @@ test('知らせには、検出できない形の値を部品名・関数名・co
   assert.doesNotMatch(removed.text, /SENTINEL/);
 });
 
+test('書き出しから除いた資格情報と同じ語も、ID やコミットとして知らせに写さない', () => {
+  const agreement = coded('');
+  const web = agreement.components.find((c) => c.code)!;
+  web.id = 'SENTINEL';
+  web.code = ['password=SENTINEL'];
+  const commit = agreement.sources![0].commit;
+  agreement.components[0].facts.push({ key: 'token', state: 'confirmed', value: commit });
+  for (const share of [false, true, { includeCode: true }, { excludeAll: true }]) {
+    const text = JSON.stringify(prepareAgreementShare(agreement, share).notices);
+    assert.doesNotMatch(text, /SENTINEL/);
+    assert.ok(!text.includes(commit));
+  }
+  // 構成の側に書いた資格情報と同じ語も伏せる。
+  web.code = [address];
+  const { notices } = prepareAgreementShare(agreement, false, '', { label: 'password=SENTINEL' });
+  assert.doesNotMatch(JSON.stringify(notices), /SENTINEL/);
+});
+
 test('部品の source は、宣言した source を code と一緒に書いたときだけ使える', () => {
   const at = 'role="受付と確認"';
   assert.deepEqual(codes(source.replace(at, `${at} source=site`)), ['agreement.component.source']);

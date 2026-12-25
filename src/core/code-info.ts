@@ -24,22 +24,25 @@ const placed = (
   { title, resources, connections, views }: Diagram,
   original: Diagram,
 ): PlacedTexts =>
-  placeTexts([
-    { kind: '題名', value: title },
-    ...resources.map((r, i) => ({
-      kind: '部品',
-      id: r.id,
-      value: r,
-      at: original.resources[i]?.location,
-    })),
-    ...connections.map((c, i) => ({
-      kind: '線',
-      id: c.id,
-      value: c,
-      at: original.connections[i]?.location,
-    })),
-    ...views.map((v) => ({ kind: 'view', id: v.id, value: v })),
-  ]);
+  placeTexts(
+    [
+      { kind: '題名', value: title },
+      ...resources.map((r, i) => ({
+        kind: '部品',
+        id: r.id,
+        value: r,
+        at: original.resources[i]?.location,
+      })),
+      ...connections.map((c, i) => ({
+        kind: '線',
+        id: c.id,
+        value: c,
+        at: original.connections[i]?.location,
+      })),
+      ...views.map((v) => ({ kind: 'view', id: v.id, value: v })),
+    ],
+    original,
+  );
 
 /** 書き出しに入るコードの情報を、書き出しの種類に合わせて知らせる。 */
 export function codeInfoNotice(
