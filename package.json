@@ -54,6 +54,7 @@
     "@types/node": "26.6.6",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "ajv": "8.20.0",
     "esbuild": "0.28.2",
     "markdownlint": "0.42.2",
     "oxfmt": "0.78.0",

@@ -26,6 +26,7 @@ npm run cli -- import examples/terraform --json fixture-plan.json --out /tmp/mod
 読み切れたと言えないときは、`Diagram` の `diagnostics` に警告を残します。
 CLI では標準エラーと `--out` の JSON に出し、`--dsl` のファイルでは先頭のコメントに書きます。
 コメントは、画面で図を編集して DSL を書き直すと消えます。
+`--format json` を付けると、標準エラーの代わりに [JSON](cli-json.md) の `items` に入ります。
 
 | code                 | 場面                                                                                                        |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- |

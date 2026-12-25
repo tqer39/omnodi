@@ -1,17 +1,21 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { Attributes, Diagram, Provenance, Resource } from '../core/model.js';
+import type { Attributes, Diagnostic, Diagram, Provenance, Resource } from '../core/model.js';
 import { definitionAddress, readSources, staticLiteral, type Sources } from './source.js';
 export interface TerraformContext {
   repository?: string;
   root?: string;
   commit?: string;
   sources?: Sources;
+  places?: DiagnosticPlaces;
 }
+/** 診断の対象の位置。取り込み結果の JSON は変えず、必要な呼び出し側だけが受け取る。 */
+export type DiagnosticPlaces = Map<Diagnostic, { file?: string; line?: number; address?: string }>;
 export interface TerraformRepositoryOptions {
   repository: string;
   root?: string;
   json?: string;
+  places?: DiagnosticPlaces;
 }
 type Obj = Record<string, unknown>;
 const obj = (value: unknown): Obj =>
@@ -640,8 +644,11 @@ function build(items: Item[], kind: Provenance['kind'], context: TerraformContex
             get(subnet).attributes.subnetVisibility = 'public';
   for (const message of context.sources?.warnings ?? []) warn(d, 'TF_SOURCE', message);
   // JSON には宣言の中身も入るため、欠けるのはソース位置だけになる。
-  for (const skipped of context.sources?.skipped ?? [])
+  for (const skipped of context.sources?.skipped ?? []) {
     warn(d, 'TF_SOURCE', kind === 'static' ? skipped.content : skipped.position);
+    const { file, line, address } = skipped;
+    context.places?.set(d.diagnostics.at(-1)!, { file, line, address });
+  }
   if (!d.resources.length)
     warn(
       d,
@@ -822,6 +829,7 @@ export async function importTerraformRepository(
     root: inside ? relative : undefined,
     commit: await readCommit(repository),
     sources,
+    places: options.places,
   };
   if (options.json) {
     let data: unknown;

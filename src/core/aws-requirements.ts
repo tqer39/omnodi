@@ -290,13 +290,27 @@ export function requirementIssues(board: AWSBoard): BoardIssue[] {
     regions = boardRegions(board),
     nodes = boardNodes(board);
   const issues: BoardIssue[] = [];
-  const add = (node: string, rule: BoardIssue['rule'], message: string, fact: unknown) =>
-    issues.push({ node, rule, message, fix: '', placement: JSON.stringify(fact) });
+  const add = (
+    node: string,
+    rule: BoardIssue['rule'],
+    message: string,
+    fact: unknown,
+    components?: string[],
+  ) =>
+    issues.push({
+      node,
+      ...(components ? { components } : {}),
+      rule,
+      message,
+      fix: '',
+      placement: JSON.stringify(fact),
+    });
   if (regions.length !== rec.regions)
     add(
       'requirements',
       'level-regions',
       `勧めた ${rec.regions} リージョンと図の ${regions.length} リージョンが異なります`,
+      regions.map((r) => r.id),
       regions.map((r) => r.id),
     );
   for (const region of regions) {
@@ -331,6 +345,7 @@ export function requirementIssues(board: AWSBoard): BoardIssue[] {
           'level-recovery',
           `復旧先に ${boardKinds[kind as BoardKind].label} の状態「${boardStates[state as keyof typeof boardStates]}」がありません`,
           nodes.filter((n) => n.region === recovery && n.kind === kind).map((n) => [n.id, n.state]),
+          targets.length ? targets.map((n) => n.id) : recovery ? [recovery] : [],
         );
       if (kind === 'rds' || kind === 's3') {
         const sources = nodes.filter((n) => n.region === regions[0]?.id && n.kind === kind);
@@ -347,6 +362,7 @@ export function requirementIssues(board: AWSBoard): BoardIssue[] {
             'level-replication',
             `${boardKinds[kind as BoardKind].label}：主から状態「${boardStates[state as keyof typeof boardStates]}」の復旧先へ届く明示された複製線がありません`,
             [sources.map((n) => n.id), matches.map((n) => n.id)],
+            [...sources, ...matches].map((n) => n.id),
           );
       }
     }

@@ -1,6 +1,6 @@
 import type { AgreementIconType } from './agreement-icons.js';
 import { labelWithId } from './comparison.js';
-import type { Agreement, AgreementComponent, Diagram, Resource } from './model.js';
+import type { Agreement, AgreementComponent, Diagram, Resource, SourceLocation } from './model.js';
 
 /** 図のアイコンと、それに当たる Terraform の種別。ない種別は違いとせず「判断できない」にする。 */
 const iconTypes: Record<AgreementIconType, { label: string; types: string[] }> = {
@@ -333,13 +333,28 @@ export interface ReconcileItem {
   label: string;
   status: ReconcileStatus;
   notes: string[];
+  /** 図の部品に書かれた code。書かれていなければ undefined。 */
+  code?: string[];
+  /** 図のファイルの中の位置。 */
+  location?: SourceLocation;
+}
+export interface UnlistedPart {
+  /** 何番目の --code か（1 から）。 */
+  input: number;
+  address: string;
+  file?: string;
+  line?: number;
 }
 export interface Reconciliation {
   /** 照合の範囲の 1 行と、入力の種類ごとの断り書き。 */
   scope: string[];
+  /** 照合しなかった情報の種類。scope の文にも入る。 */
+  unread: string[];
   items: ReconcileItem[];
   /** コードにあって、図のどの部品の code にもない部品。 */
   unlisted: string[];
+  /** unlisted と同じ順の、文にする前の値。 */
+  unlistedParts: UnlistedPart[];
   /** 数えなかった補助の部品の、種類ごとの数。 */
   auxiliary: Map<string, number>;
   data: number;
@@ -525,7 +540,14 @@ export function reconcileAgreement(
   const items = components.map((component): ReconcileItem => {
     const [status, notes, checked] = reconcile(component);
     if (checked) reconciled++;
-    return { id: component.id, label: labelWithId(components, component.id), status, notes };
+    return {
+      id: component.id,
+      label: labelWithId(components, component.id),
+      status,
+      notes,
+      ...(component.code ? { code: component.code } : {}),
+      ...(component.location ? { location: component.location } : {}),
+    };
   });
 
   // 別の章の部品を「図にない」と出さないよう、章を選んでも図全体の code で判定する。
@@ -533,6 +555,7 @@ export function reconcileAgreement(
     agreement.components.flatMap((c) => (c.code ?? []).flatMap((ref) => lookup(ref).found)),
   );
   const unlisted: string[] = [];
+  const unlistedParts: UnlistedPart[] = [];
   const auxiliary = new Map<string, number>();
   let data = 0;
   for (const r of all) {
@@ -546,18 +569,26 @@ export function reconcileAgreement(
         ...(file ? [line ? `${file}:${line}` : file] : []),
         ...(codes.length > 1 ? [`${r.input + 1} 件目の --code`] : []),
       ];
+      unlistedParts.push({
+        input: r.input + 1,
+        address: r.address,
+        ...(file ? { file, ...(line ? { line } : {}) } : {}),
+      });
       unlisted.push(`${r.address}${where.length ? `（${where.join('、')}）` : ''}`);
     }
   }
   return {
     scope: scopeLines(codes, chapter?.label, chapters.length),
+    unread: reconcileUnread,
     items,
     unlisted,
+    unlistedParts,
     auxiliary,
     data,
     reconciled,
   };
 }
+const reconcileUnread = ['手順（通信・認証・権限）', '製品・役割・区画・冗長化などの文'];
 function scopeLines(codes: CodeInput[], chapter: string | undefined, chapters: number): string[] {
   const names = { plan: 'plan', state: 'state', static: '.tf だけの読み取り' };
   const inputs = [...new Set(codes.map((c) => c.kind))].map((kind) => {
@@ -566,7 +597,7 @@ function scopeLines(codes: CodeInput[], chapter: string | undefined, chapters: n
     return `${kind ? names[kind] : '種類の分からない入力'} ${same.length} 件（コミット ${commits.join('、')}）`;
   });
   return [
-    `照合の範囲：合意用の図・${chapter === undefined ? `全 ${chapters} 章` : `章「${chapter}」（コードにあって図にない部品は、図全体の code で判定）`}／コード：${inputs.join('、')}／読まなかったもの：手順（通信・認証・権限）、製品・役割・区画・冗長化などの文`,
+    `照合の範囲：合意用の図・${chapter === undefined ? `全 ${chapters} 章` : `章「${chapter}」（コードにあって図にない部品は、図全体の code で判定）`}／コード：${inputs.join('、')}／読まなかったもの：${reconcileUnread.join('、')}`,
     ...(codes.some((c) => c.kind === 'state')
       ? ['state の記録と照合：適用済みの記録で、コードそのものではありません。']
       : []),
@@ -585,33 +616,48 @@ export function reconciliationExitCode(result: Reconciliation): 0 | 2 | 3 {
   if (!result.reconciled) return 3;
   return differences(result) ? 2 : count(result, 'unknown') ? 3 : 0;
 }
+// 名前やアドレスの改行・制御文字で、CI のログの行を足させない。
+const oneLine = (line: string) => line.replace(/[\p{Cc}\u2028\u2029]/gu, ' ');
+const bothLabels = { same: '比べた値も同じ', present: '中身は比べていない' } as const;
+export const unlistedLabel = 'コードにあって図にない';
+/** 1 つの部品の状態の名前。 */
+export const reconcileStatusLabel = (status: ReconcileStatus): string =>
+  status === 'outside'
+    ? 'コードの外'
+    : status === 'same' || status === 'present'
+      ? `両方にある（${bothLabels[status]}）`
+      : statusLabels[status];
+export const reconcileItemLine = (i: ReconcileItem): string =>
+  oneLine(
+    `${reconcileStatusLabel(i.status)}：${i.label}${i.notes.length ? `（${i.notes.join('／')}）` : ''}`,
+  );
+export const unlistedLine = (part: string): string => oneLine(`${unlistedLabel}：${part}`);
+export const reconciliationSummaryLine = (result: Reconciliation): string =>
+  `違い ${differences(result)} 項目・判断できない ${count(result, 'unknown')} 項目・両方にある ${count(result, 'same', 'present')} 項目・コードの外 ${count(result, 'outside')} 項目`;
+export const notReconciledLine =
+  '照合した部品が 1 つもないため、図とコードに差があるかは判断していません。';
 export function reconciliationLines(result: Reconciliation): string[] {
   const { items, unlisted, auxiliary, data } = result;
   const list = (status: keyof typeof statusLabels) =>
-    items
-      .filter((i) => i.status === status)
-      .map((i) => `${statusLabels[status]}：${i.label}（${i.notes.join('／')}）`);
-  const both = (status: ReconcileStatus, text: string) => {
+    items.filter((i) => i.status === status).map(reconcileItemLine);
+  const both = (status: keyof typeof bothLabels) => {
     const labels = items.filter((i) => i.status === status).map((i) => i.label);
-    return labels.length ? [`両方にある（${text}）：${labels.join('、')}`] : [];
+    return labels.length ? [`${reconcileStatusLabel(status)}：${labels.join('、')}`] : [];
   };
   const excluded = [...auxiliary].map(([kind, n]) => `${kind} ${n}`);
   const total = [...auxiliary.values()].reduce((sum, n) => sum + n, 0);
   return [
     ...result.scope,
-    `違い ${differences(result)} 項目・判断できない ${count(result, 'unknown')} 項目・両方にある ${count(result, 'same', 'present')} 項目・コードの外 ${count(result, 'outside')} 項目`,
-    ...unlisted.map((part) => `コードにあって図にない：${part}`),
+    reconciliationSummaryLine(result),
+    ...unlisted.map(unlistedLine),
     ...list('missing'),
     ...list('differ'),
     ...list('unknown'),
-    ...both('same', '比べた値も同じ'),
-    ...both('present', '中身は比べていない'),
+    ...both('same'),
+    ...both('present'),
     `数えなかった補助の部品：${total} 件${excluded.length ? `（${excluded.join('、')}）` : ''}`,
     `数えなかった読み込むだけの data：${data} 件`,
-    ...(result.reconciled
-      ? []
-      : ['照合した部品が 1 つもないため、図とコードに差があるかは判断していません。']),
+    ...(result.reconciled ? [] : [notReconciledLine]),
     '手順（通信・認証・権限）は照合していません。図とコードのどちらが正しいかも判断していません。',
-    // 名前やアドレスの改行・制御文字で、CI のログの行を足させない。
-  ].map((line) => line.replace(/[\p{Cc}\u2028\u2029]/gu, ' '));
+  ].map(oneLine);
 }

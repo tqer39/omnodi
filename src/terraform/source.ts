@@ -14,7 +14,13 @@ export interface Sources {
   modules: Map<string, { file: string; line: number }>;
   warnings: string[];
   /** 読み飛ばした宣言。.tf だけを読んだときと、JSON があるときで、欠けるものを書き分ける。 */
-  skipped: { content: string; position: string }[];
+  skipped: {
+    content: string;
+    position: string;
+    file?: string;
+    line?: number;
+    address?: string;
+  }[];
 }
 interface Token {
   text: string;
@@ -183,6 +189,7 @@ export async function readSources(repository: string, root: string): Promise<Sou
       result.skipped.push({
         content: `${file} は${reason}のため読んでいません。`,
         position: `${file} は${reason}のため、ソース位置を読んでいません。`,
+        file,
       });
     }
     const entries = files.filter((e) => e.isFile() && e.name.endsWith('.tf'));
@@ -193,6 +200,8 @@ export async function readSources(repository: string, root: string): Promise<Sou
         result.skipped.push({
           content: `${file}:${line} から始まる文字列を読み切れないため、後ろの宣言を読めていない可能性があります。引用符の閉じ忘れか、対応していない書き方が考えられます。`,
           position: `${file}:${line} から始まる文字列を読み切れないため、後ろの宣言のソース位置を読めていない可能性があります。引用符の閉じ忘れか、対応していない書き方が考えられます。`,
+          file,
+          line,
         }),
       );
       for (let i = 0; i < stream.length; i++) {
@@ -251,6 +260,9 @@ export async function readSources(repository: string, root: string): Promise<Sou
             result.skipped.push({
               content: `${address} は外部 module のため、中身を読んでいません。`,
               position: '外部 module のソース位置は未解決です。',
+              file,
+              line: head.line,
+              address,
             });
         } else {
           const address = prefix + (head.text === 'data' ? 'data.' : '') + labels.join('.');

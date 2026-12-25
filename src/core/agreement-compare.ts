@@ -92,11 +92,22 @@ function partChanges(
           label,
           change: a ? 'remove' : 'add',
           details: [],
+          components: [id],
         },
       ];
     const details = fieldChanges(fields(a), fields(b));
     return details.length
-      ? [{ type: 'part', before: id, after: id, label, change: 'modify', details }]
+      ? [
+          {
+            type: 'part',
+            before: id,
+            after: id,
+            label,
+            change: 'modify',
+            details,
+            components: [id],
+          },
+        ]
       : [];
   });
 }
@@ -182,6 +193,8 @@ function stepChanges(
       ['経路の終わり', step.terminal ? 'ここで終わる' : ''],
       ...factFields(step.facts),
     ]);
+  // 両方にある手順は、送り手と受け手が同じ。
+  const ends = (step: AgreementStep) => [...new Set([step.source, step.target])];
   const changes: CompareChange[] = [];
   const kept = keptOrder(
     [...old.keys()].filter((key) => next.has(key)),
@@ -196,6 +209,7 @@ function stepChanges(
         label: (a ?? b)!.label,
         change: a ? 'remove' : 'add',
         details: [],
+        components: ends((a ?? b)!.step),
       });
       continue;
     }
@@ -217,6 +231,7 @@ function stepChanges(
         label: b.label,
         change: 'modify',
         details,
+        components: ends(b.step),
       });
   }
   return changes;
@@ -309,6 +324,7 @@ function stopItems(sides: [Judged, Judged]): CompareItem[] {
     return [
       {
         id: `part:${id}`,
+        components: [id],
         label: `${sides[present[1] ? 1 : 0].label(id)} が止まったら`,
         status,
         before: texts[0],
@@ -330,6 +346,7 @@ function flowEndItem(sides: [Judged, Judged]): CompareItem[] {
       id: 'flow-ends',
       label: '流れの終点',
       status: 'unknown',
+      components: [...new Set(lost.flat())],
       before,
       after,
       notes: lost.flatMap((l, i) =>
@@ -355,14 +372,21 @@ export function compareAgreements(
     parts: new Map(
       parts.map((c) => [
         c.id,
-        { label: label(c.id), impact: points.marks.get(c.id), unsure: unsure(c.id) },
+        { id: c.id, label: label(c.id), impact: points.marks.get(c.id), unsure: unsure(c.id) },
       ]),
     ),
     unknown: points.unknown,
   });
   const chapters = [before, after].map(({ chapter }) => `「${chapter.label}」（${chapter.id}）`);
+  const unread = [
+    'コードとの対応',
+    ...(judged
+      ? agreementUnread(judged.some((j) => j.redundant.length > 0))
+      : ['IAM の中身', '実際の設定', '通信の成立']),
+  ];
   return {
-    scope: `比べた範囲：合意用の図・${perspective ? perspectiveLabels[perspective] : '4 つの観点'}・修正前の章${chapters[0]}・修正後の章${chapters[1]}／手順と部品の違い${network ? '、ネットワークの観点の 1 か所で止まる部品と、止まったら影響する流れ' : ''}／読まなかったもの：${['コードとの対応', ...(judged ? agreementUnread(judged.some((j) => j.redundant.length > 0)) : ['IAM の中身', '実際の設定', '通信の成立'])].join('、')}`,
+    unread,
+    scope: `比べた範囲：合意用の図・${perspective ? perspectiveLabels[perspective] : '4 つの観点'}・修正前の章${chapters[0]}・修正後の章${chapters[1]}／手順と部品の違い${network ? '、ネットワークの観点の 1 か所で止まる部品と、止まったら影響する流れ' : ''}／読まなかったもの：${unread.join('、')}`,
     items: judged ? [pointItem(marked(judged[0]), marked(judged[1])), ...flowEndItem(judged)] : [],
     ...(judged ? { stops: stopItems(judged), points: [judged[0].points, judged[1].points] } : {}),
     changes: [
