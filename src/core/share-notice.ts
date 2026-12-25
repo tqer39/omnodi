@@ -69,6 +69,21 @@ const hasWord = (text: string, word: string): boolean =>
     .some(
       (before, i, all) => i + 1 < all.length && !/\w$/.test(before) && !/^\w/.test(all[i + 1]!),
     );
+/** 区切りの記号と _ で分けた、連続する部分。「c_値」と「meta.値」の「値」も含む。 */
+const partsOf = (word: string): string[] => {
+  const words = [...word.matchAll(/[A-Za-z0-9]+/g)];
+  return words.flatMap((first, i) =>
+    words.slice(i, i + 10).map((last) => word.slice(first.index, last.index + last[0].length)),
+  );
+};
+const hasPart = (text: string, part: string): boolean =>
+  text.includes(part) &&
+  text
+    .split(part)
+    .some(
+      (before, i, all) =>
+        i + 1 < all.length && !/[A-Za-z0-9]$/.test(before) && !/^[A-Za-z0-9]/.test(all[i + 1]!),
+    );
 const position = (at: SourceLocation | undefined): string =>
   at ? `${at.line} 行 ${at.column} 列` : '';
 const containers = ['attributes', 'items', 'sources', 'facts'];
@@ -86,9 +101,28 @@ export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedText
     ...namedTexts(context).map((item) => ({ item, ...scanNamed(item) })),
   ].filter((f) => f.found);
   // 値と同じ語を ID や属性名にも書いていると、場所から値が分かる。
-  const shows = (word: string): boolean =>
-    maskCredentials(word) === word &&
-    !hidden.some(({ item, masked }) => hasWord(item.text, word) && !hasWord(masked, word));
+  const checked = new Map<string, boolean>();
+  const shows = (word: string): boolean => {
+    let shown = checked.get(word);
+    if (shown === undefined) {
+      const parts = hidden.length ? partsOf(word) : [];
+      shown =
+        maskCredentials(word) === word &&
+        !hidden.some(
+          ({ item, masked }) =>
+            (hasWord(item.text, word) && !hasWord(masked, word)) ||
+            parts.some(
+              (text) =>
+                hasPart(item.text, text) &&
+                !hasPart(masked, text) &&
+                // 「password」のような情報の名前と短い部分は、値と同じでも値を表さない。
+                scanNamed({ name: 'password', text }).found,
+            ),
+        );
+      checked.set(word, shown);
+    }
+    return shown;
+  };
   const name = (id: string, at?: SourceLocation): string =>
     shows(id)
       ? id
@@ -96,7 +130,9 @@ export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedText
   const attribute = (path: string[]): string => {
     if (path.includes('facts')) return ' の fact';
     const names = path.filter((key) => !containers.includes(key));
-    return names.length ? ` の ${names.map((key) => (shows(key) ? key : '…')).join('.')}` : '';
+    return names.length
+      ? ` の ${names.map((key) => (shows(key) ? key : key.startsWith('meta.') ? 'meta.…' : '…')).join('.')}`
+      : '';
   };
   return {
     texts: found.map(({ owner, item, masked, found: secret }) => {

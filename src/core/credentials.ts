@@ -87,6 +87,56 @@ const reference =
 const isStand = (value: string): boolean =>
   placeholder.test(value) || variable.test(value) || reference.test(value) || isKnownAddress(value);
 
+/** 参照の後ろに続く「|| "値"」や「!= "" ? 参照 : "値"」の、演算子と、引用符で囲んだ値か、空白までの語。 */
+const operand =
+  /\s{0,20}(\|\||\?\?|&&|[=!]==?|[<>]=?|[?:+]|(?:or|and|if|else)(?!\w))\s{0,20}(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`|([!-~]+))/iy;
+/** 「token: refresh 値」のように、方式の名前の後ろに続く語。 */
+const following = /\s{1,3}(?:"([^"\n]{4,200})"|'([^'\n]{4,200})'|([\w$+/.~-][!-~]{3,}))/y;
+/** 引用符のない語は、普通の英単語・略語・情報の名前・別の代入なら、値とみなさない。 */
+const isPlainWord = (word: string): boolean =>
+  /^(?:[A-Za-z][a-z]*(?:[-'/][a-z]+)*|[A-Z]{2,6})[.,:;)!?]*$/.test(word) ||
+  /^[a-z]+=./.test(word) ||
+  (/^[a-z_-]+$/.test(word) && secretField.test(word)) ||
+  word.includes('://');
+/** 参照か方式の名前で始まる代入で、その後ろに直書きした値の範囲。 */
+function writtenLiterals(text: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  const add = (end: number, value: string): void => {
+    ranges.push([end - value.length, end]);
+  };
+  for (const pattern of [assigned, authorization])
+    for (const match of text.matchAll(pattern)) {
+      const value = match[2]!;
+      if (!isStand(value)) continue;
+      let at = match.index + match[0].length;
+      if (/^[\w-]+$/.test(value)) {
+        following.lastIndex = at;
+        const next = following.exec(text);
+        const quoted = next?.[1] ?? next?.[2];
+        const word = quoted ?? next?.[3];
+        if (word && !isStand(word) && (quoted || !isPlainWord(word))) {
+          add(following.lastIndex - (quoted ? 1 : 0), word);
+          continue;
+        }
+      }
+      // 式は短い。上限がないと、演算子が続く長い文で同じ所を何度も読む。
+      for (let count = 0; count < 20; count++) {
+        operand.lastIndex = at;
+        const next = operand.exec(text);
+        if (!next) break;
+        at = operand.lastIndex;
+        const quoted = next[2] ?? next[3] ?? next[4];
+        const word = quoted ?? next[5]!;
+        if (word.length < 4 || isStand(word)) continue;
+        // 引用符のない語は、値を選ぶ演算子の後ろだけを見る。「&& command」は、次のコマンド。
+        if (quoted !== undefined || (/^(?:\|\||\?\??|:)$/.test(next[1]!) && !isPlainWord(word)))
+          add(at - (quoted === undefined ? 0 : 1), word);
+        break;
+      }
+    }
+  return ranges.sort(([a], [b]) => a - b);
+}
+
 /** 隠した文と、資格情報らしいものがあったか。利用者名だけの URL は、隠すが資格情報とはみなさない。 */
 export function scanCredentials(text: string): { masked: string; found: boolean } {
   let found = false;
@@ -140,7 +190,15 @@ export function scanCredentials(text: string): { masked: string; found: boolean 
     return `${name}…`;
   };
   const curl = /curl/i.test(text);
-  const masked = text
+  let shown = '';
+  let end = 0;
+  for (const [from, to] of writtenLiterals(text)) {
+    found = true;
+    if (from < end) continue;
+    shown += `${text.slice(end, from)}…`;
+    end = to;
+  }
+  const masked = (shown + text.slice(end))
     .replace(privateKey, () => {
       found = true;
       return '…';

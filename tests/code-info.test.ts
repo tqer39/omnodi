@@ -313,6 +313,27 @@ test('接続文字列・コマンド・トークンの接頭辞・鍵の本体�
   }
 });
 
+test('参照や方式の名前で始まっても、後ろに直書きした値を見つける', () => {
+  for (const text of [
+    'token: process.env.API_TOKEN || "SENTINEL"',
+    "token: process.env.API_TOKEN ?? 'SENTINEL a'",
+    'token: process.env.API_TOKEN || SENTINEL9',
+    'password = var.db != "" ? var.db : "SENTINEL"',
+    'password = var.db != null\n  ? var.db\n  : "SENTINEL"',
+    'password = var.a ? var.b : var.c ? local.d : "SENTINEL"',
+    'password = os.environ["DB"] or "SENTINEL"',
+    'password=$DB_PASSWORD || "SENTINEL"',
+    'Authorization: process.env.API_TOKEN || "SENTINEL"',
+    'token: refresh SENTINEL',
+    'token: refresh db_pw.SENTINEL',
+    'token: refresh "SENTINEL"',
+  ]) {
+    const { masked, found } = scanCredentials(text);
+    assert.equal(found, true, text);
+    assert.doesNotMatch(masked, /SENTINEL/, text);
+  }
+});
+
 test('参照・方式の名前・ポートなどは、資格情報とみなさない', () => {
   for (const text of [
     'password = var.db_password',
@@ -340,6 +361,16 @@ test('参照・方式の名前・ポートなどは、資格情報とみなさ�
     'docker run -p8080:80 -u 1000:1000 nginx',
     'docker run -u node:node -path',
     'bypass=enabled',
+    'password = var.db != "" ? var.db : local.db_password',
+    'token: process.env.API_TOKEN || process.env.OLD_TOKEN',
+    'token: process.env.API_TOKEN || ""',
+    'password = var.db_password, user = "administrator"',
+    'password = var.db_password\nname = "administrator"',
+    'TOKEN=$API_TOKEN && deploy.sh --force',
+    'token: refresh token rotation',
+    'token: refresh on-demand',
+    'credentials: include, mode: "same-site"',
+    'password: bcrypt cost=12',
   ]) {
     assert.equal(scanCredentials(text).found, false, text);
     assert.equal(maskCredentials(text), text);
@@ -382,6 +413,25 @@ test('構成の図に残る資格情報は、値を出さずに場所を知ら�
   assert.doesNotMatch(JSON.stringify(same), /SENTINEL/);
   assert.match(same.places![0], /^部品（.*ID は伏せています）の? ?.*label（4 行 3 列）$/);
   assert.doesNotMatch(JSON.stringify(notices), /SENTINEL/);
+});
+
+test('属性名や ID の一部に書いた資格情報と同じ語も、場所に写さない', () => {
+  const { diagram } = parseDSL(`diagram "例" {
+  aws.ec2 b "受付" meta.SENTINEL="password=SENTINEL"
+  aws.ec2 c_SENTINEL "受付"
+  aws.ec2 d-SENTINEL-1 "受付" meta.note="token=SENTINEL"
+  aws.ec2 db_main "受付" meta.password="my-password-SENTINEL"
+}`);
+  const [notice] = credentialNotice(diagram!);
+  assert.doesNotMatch(JSON.stringify(notice), /SENTINEL/);
+  assert.equal(notice.places![0], '部品 b の meta.…（2 行 3 列）');
+  assert.match(notice.places![1], /ID は伏せています.*meta\.note（4 行 3 列）/);
+  // 情報の名前は、値に含まれていても値を表さない。
+  assert.equal(notice.places![2], '部品 db_main の meta.password（5 行 3 列）');
+  const { shows } = placeTexts([
+    { kind: '部品', id: 'b', value: { label: 'password=a_SENTINEL' } },
+  ]);
+  assert.deepEqual(['c_SENTINEL', 'c_a_SENTINEL', 'c_main'].map(shows), [false, false, true]);
 });
 
 test('位置の形でない location は、場所に写さず、文として調べる', () => {
@@ -454,6 +504,11 @@ test('アドレスらしい語の判定は、長い文でもすぐ終わる', ()
     ' -p',
     '-u a:',
     'mysql ',
+    'token: refresh ',
+    'token: $A || ',
+    'token : ',
+    'token: $A || "',
+    'token=$A ',
     'mysql -p',
     'curl -u ',
     '--a-',
