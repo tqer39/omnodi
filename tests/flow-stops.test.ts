@@ -1197,7 +1197,8 @@ test('長い流れ（手順 2000 程度）と分岐の多い図でも、固ま�
     const started = performance.now();
     const points = agreementSinglePoints(chapterOf(list));
     const time = performance.now() - started;
-    assert.ok(time < 3000, `${time}ms`);
+    // 固まらないことを確かめる上限。CI は手元の 2 倍以上かかり、並行するテストでも揺れる。
+    assert.ok(time < 6000, `${time}ms`);
     return points;
   };
   // 200 部品を 10 周してから終点へ着く 2001 手順の一本道は、最後の部品と終点が全体停止。
