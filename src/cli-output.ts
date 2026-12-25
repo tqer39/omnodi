@@ -218,7 +218,8 @@ export function compareReport(inputs: string[], comparison: Comparison): OutputR
       ...comparison.items.map(item('check')),
       ...(comparison.stops ?? []).map(item('stop')),
       ...comparison.changes.map((c) => ({
-        id: `change:${c.type}:${c.before ?? ''}->${c.after ?? ''}`,
+        // id= のない線の ID は並び順の番号なので、比較の対応付けと同じ両端から作る。
+        id: `change:${c.type}:${c.type === 'line' && c.components ? c.components.join('->') : `${c.before ?? ''}->${c.after ?? ''}`}`,
         kind: 'change',
         status: changeStatuses[c.change],
         statusLabel: changeLabels[c.change],

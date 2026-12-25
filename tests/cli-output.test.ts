@@ -171,6 +171,40 @@ test('compare は、終了コードに数える項目と、図の違いを分け
   assert.equal(step.id, `change:step:${beforeId}->${afterId}`);
 });
 
+test('id= のない線の違いは、行の順を変えても線を足しても同じ ID になる', async () => {
+  await inFolder(async (folder) => {
+    const base = 'tests/fixtures/aws-board-2az.infra';
+    const lines = ['user1 -> alb1', 'alb1 -> ecs1', 'ecs1 -> rds1'];
+    const source = readFileSync(base, 'utf8');
+    const block = lines.map((l) => `  ${l}\n`).join('');
+    assert.ok(source.includes(block));
+    const changes = async (name: string, next: string[]) => {
+      const file = join(folder, `${name}.infra`);
+      writeFileSync(file, source.replace(block, next.map((l) => `  ${l}\n`).join('')));
+      const { output } = await both(['compare', base, file]);
+      return output.items.filter((i) => i.kind === 'change').map((i) => [i.id, i.status]);
+    };
+    const [user, alb, ecs] = lines;
+    const replica = `${ecs} purpose=replication`;
+    const extra = 'user1 -> ecs1';
+    const modified = ['change:line:ecs1->rds1', 'modified'];
+    const add = ['change:line:user1->ecs1', 'added'];
+    assert.deepEqual(await changes('reordered', [ecs, user, alb]), []);
+    assert.deepEqual(await changes('modified', [user, alb, replica]), [modified]);
+    assert.deepEqual(await changes('modified-reordered', [replica, alb, user]), [modified]);
+    assert.deepEqual(await changes('added-first', [extra, user, alb, ecs]), [add]);
+    assert.deepEqual(await changes('added-last', [user, alb, ecs, extra]), [add]);
+    assert.deepEqual(await changes('added-modified', [extra, replica, user, alb]), [modified, add]);
+    assert.deepEqual(await changes('removed', [ecs, user]), [
+      ['change:line:alb1->ecs1', 'removed'],
+    ]);
+    // 両端だけで ID が一意になるのは、同じ向きの線を 2 本書けないため。
+    const twice = join(folder, 'twice.infra');
+    writeFileSync(twice, source.replace(block, `${block}  ${replica}\n`));
+    assert.equal((await both(['compare', base, twice])).output.items[0].code, 'cli.input');
+  });
+});
+
 test('import の診断と reconcile の結果を、コード・アドレス・位置とともに出す', async () => {
   await inFolder(async (folder) => {
     const repository = join(folder, 'repository');
@@ -451,7 +485,6 @@ test('Schema は、状態の数・kind と status の組・kind ごとの欄が�
   const kind = (output: Output, name: string) => output.items.find((i) => i.kind === name)!;
   const breaks: [string, (output: Output) => void][] = [
     ['compare', (o) => delete o.summary.counts.worse],
-    ['compare', (o) => (o.summary.counts.wrong = 0)],
     ['compare', (o) => (kind(o, 'change').status = 'worse')],
     ['compare', (o) => (kind(o, 'check').status = 'added')],
     ['compare', (o) => (kind(o, 'change').counted = true)],
@@ -463,6 +496,10 @@ test('Schema は、状態の数・kind と status の組・kind ごとの欄が�
     ['error', (o) => (o.summary.counts = {})],
     ['error', (o) => delete o.items[0].code],
   ];
+  // 状態の数が後から足されても、今の Schema で読める。
+  const added = structuredClone(outputs.compare);
+  added.summary.counts.later = 0;
+  assert.ok(validate(added));
   for (const [name, change] of breaks) {
     const output = structuredClone(outputs[name]);
     change(output);

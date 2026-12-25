@@ -72,7 +72,7 @@ node dist/cli.js inspect examples/agreement-attack-open.infra --attack true --fo
 | `details`       | コマンドごとの補足。`reconcile` の `codeInputs`（`--code` の種類や読み切れたか）、`trace-check` の `sources`（clone の HEAD）など |
 
 `resultLabel`・`statusLabel`・`label`・`message`・`lines` は、人に見せるための日本語です。文は変わることがあるので、判定には使わないでください。
-欄は後から増えることがあります。知らない欄は無視してください。欄を足すだけなら `schemaVersion` は変えません。欄や状態をなくすときと、意味を変えるときに増やします。
+欄は後から増えることがあります。知らない欄は無視してください。欄を足すだけなら `schemaVersion` は変えません。`summary.counts` と `summary.totals` に数が足されるときも同じです。欄や状態をなくすときと、意味を変えるときに増やします。
 
 ### 結果
 
@@ -114,12 +114,15 @@ node dist/cli.js inspect examples/agreement-attack-open.infra --attack true --fo
 | ---------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `check`・`violation`・`stop` | `single-point:submit` など、点検の種類と、章か部品の ID                          | 図の ID を変えなければ使える                       |
 | `change`                     | `change:part:api->api` など、対象の種類と前後の ID。追加と削除では片方が空       | 図の ID を変えなければ使える                       |
+| `change` の線                | `change:line:ecs1->rds1` など、送り手と受け手の部品の ID                         | 部品の ID を変えなければ使える。行の順は関係ない   |
 | `component`・`trace`         | `component:store`、`<手順の ID>/<call か check の名前>`                          | 図の ID を変えなければ使える                       |
 | `resource`                   | `resource:1:aws_security_group.app` など、何番目の `--code` かと、アドレス       | `--code` の順番とアドレスを変えなければ使える      |
 | `diagnostic`                 | `diagnostic:TF_SOURCE:module.network` など、コードと、分かればアドレスかファイル | 下の `#2` が付かなければ使える                     |
 | `notice`・`error`            | `notice:1` など、並び順の番号                                                    | 使えない。`code`・`location`・`message` で見比べる |
 
 同じ `id` になる項目が 2 つ以上あるときは、2 つ目から `#2`、`#3` を付けます。並び順の番号なので、番号のない 1 つ目も含めて、実行をまたいで使わないでください。
+AWS 構成図の線は、同じ向きに 1 本だけ書けます。2 本以上あると入力の誤りになるので、線の `id` は重なりません。
+線の `details.beforeId`・`details.afterId` は図の中の線の ID です。`id=` を書いていない線では `edge-1` などの並び順の番号になるので、対応付けには `id` を使ってください。
 AWS 構成図で後から足した区画の ID は連番です。区画を足したり消したりすると、同じ区画でも変わることがあります。
 
 ## コマンドごとの種類と状態
