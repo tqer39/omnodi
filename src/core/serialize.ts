@@ -95,7 +95,7 @@ export function serializeDSL(diagram: Diagram): string {
       lines.push(`    ${serializeAgreementSource(source)}`);
     for (const component of agreement.components) {
       lines.push(
-        `    component ${identifier(component.id)} ${encode(component.label)} role=${encode(component.role)}${component.product === undefined ? '' : ` product=${encode(component.product)}`}${component.icon === undefined ? '' : ` icon=${encode(component.icon)}`}${component.code === undefined ? '' : ` code=${encode(component.code)}`} {`,
+        `    component ${identifier(component.id)} ${encode(component.label)} role=${encode(component.role)}${component.product === undefined ? '' : ` product=${encode(component.product)}`}${component.icon === undefined ? '' : ` icon=${encode(component.icon)}`}${component.code === undefined ? '' : ` code=${encode(component.code)}`}${component.source === undefined ? '' : ` source=${identifier(component.source)}`} {`,
       );
       facts(component.facts, 3);
       lines.push('    }');

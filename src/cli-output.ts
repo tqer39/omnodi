@@ -484,7 +484,8 @@ export function exportReport(
       status: 'notice',
       statusLabel: '知らせ',
       label: '書き出しに含まれる情報',
-      message: notice,
+      // message だけを読んでも、何が含まれるか分かるようにする。
+      message: lines.length ? `${notice}${lines.join('／')}` : notice,
       reasons: lines.length ? lines : [notice],
       components: [],
       counted: true,

@@ -19,7 +19,7 @@ import { mountAgreement } from './view.js';
 import type { AgreementViewState } from './view.js';
 import { downloadFile, sharedHTML, standaloneSVG, usedAgreementIcons } from './share.js';
 import { agreementIconsReady } from './icon-store.js';
-import { hasAgreementSource, prepareAgreementShare } from '../core/agreement-source.js';
+import { hasAgreementCodeInfo, prepareAgreementShare } from '../core/agreement-source.js';
 import { parseDSL } from '../core/parser.js';
 import { serializeDSL } from '../core/serialize.js';
 
@@ -77,13 +77,11 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
   const includePrivate = () => el<HTMLInputElement>('#include-private-source').checked;
   const share = () => prepareAgreementShare(agreement, includePrivate());
   function renderSharing(): void {
-    const shown = hasAgreementSource(agreement);
-    el('#source-sharing').hidden = !shown;
-    el('#source-sharing-summary').innerHTML = shown
-      ? share()
-          .notice.map((line) => `<p>${escape(line)}</p>`)
-          .join('')
-      : '';
+    const { notice } = share();
+    el('#source-sharing').hidden = !hasAgreementCodeInfo(agreement) && !notice.length;
+    el('#source-sharing-summary').innerHTML = notice
+      .map((line) => `<p>${escape(line)}</p>`)
+      .join('');
   }
   el('#include-private-source').addEventListener('change', renderSharing);
   const designDiagram = () => ({

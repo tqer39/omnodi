@@ -501,3 +501,42 @@ test('候補が 1 つだけでも、ほかの値を選ぶ道と選ばない道�
   const attribute = only('diagram "例" { custom.part a note="メモ" }', 'attribute.unknown');
   assert.match(attribute.text, /なければ変えずに/);
 });
+
+test('秘密を表す属性は、fact や meta. に残す案内をせず、消す直し方だけを出す', () => {
+  const secret = 'SENTINEL value';
+  const names = [
+    'password',
+    'dbPassword',
+    'secret',
+    'client_secret',
+    'token',
+    'apiKey',
+    'private-key',
+  ];
+  for (const name of names)
+    for (const source of [
+      agreement(step).replace('role="窓口"', `role="窓口" ${name}="${secret}"`),
+      agreement(`${step} ${name}="${secret}"`),
+      `diagram "例" {\n  aws.ecs api ${name}="${secret}"\n}`,
+      `diagram "例" {\n  aws.ecs api\n  aws.ecs web\n  api -> web ${name}="${secret}"\n}`,
+    ]) {
+      const found = diagnose(source);
+      assert.equal(found.length, 1, source);
+      assert.ok(!JSON.stringify(found).includes('SENTINEL'), source);
+      const [fix, ...rest] = found[0].fixes!;
+      assert.deepEqual(
+        [rest.length, fix.action, fix.to, fix.candidates],
+        [0, 'remove', undefined, undefined],
+      );
+      assert.doesNotMatch(fix.text + found[0].message, /残すなら|meta\.|state=/);
+      assert.match(fix.text, /消す/);
+    }
+  const twice = diagnose(
+    agreement(step).replace('role="窓口"', `role="窓口" token="${secret}" token="${secret}"`),
+  );
+  assert.ok(!JSON.stringify(twice).includes('SENTINEL'));
+  assert.match(twice.find((d) => d.code === 'attribute.duplicate')!.fixes![0].text, /両方とも消す/);
+  // 秘密ではない情報には、今までどおり残し方を案内する。
+  const [kept] = diagnose(agreement(step).replace('role="窓口"', 'role="窓口" tokenType="JWT"'));
+  assert.match(kept.fixes![0].text, /fact tokenType/);
+});

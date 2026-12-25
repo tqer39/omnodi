@@ -64,7 +64,7 @@ step save api -> store perspective=process action="記録する" description="�
 「やさしく」は `simpleDescription`、「くわしく」は `description` を表示する。`simpleDescription` を書かない既存ファイルは両方で従来の文を使う。空の文は指定できない。自動の言い換えは行わない。
 
 - `diagram` に `agreement` は 1 つ。ID は合意用データ全体で一意にし、章・流れ・部品・ステップにも別の ID を使う。
-- `component` は表示名と `role` が必須。決定した製品だけを `product="製品名"` にする。候補は `fact product state=tentative value="候補名"`。任意の `code` には、照合に使う Terraform のアドレスを書く（[書き方](evidence.md#合意した図とコードの照合)）。
+- `component` は表示名と `role` が必須。決定した製品だけを `product="製品名"` にする。候補は `fact product state=tentative value="候補名"`。任意の `code` には、照合に使う Terraform のアドレスを書く（[書き方](evidence.md#合意した図とコードの照合)）。`code` は共有のときに除かれる。残すのは、公開だと確かめたリポジトリの `source` を付けたときだけ（[渡し方](handoff.md#渡してよいものを分ける)）。
 - `flow` に章を入れ、章の `components` に重複のない部品 ID を列挙する。各ステップの両端もその章に含める。
 - `step` に `perspective`、`action`、`description`、`intent=allow` または `intent=block` を指定する。通す・止める設計意図であり、実環境の許可や拒否を保証しない。
 - ステップは観点で絞った記述順に再生する。前の受け手と次の送り手が異なってもよく、同じ送り手から複数の受け手への処理や戻りも書ける。結果を選ぶ再生は [分岐の例](branch.md) の属性を明示する。並列実行や条件式の評価は行わない。

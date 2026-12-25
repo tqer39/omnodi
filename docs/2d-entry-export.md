@@ -27,8 +27,9 @@ SVG は表示中の観点・章の全体像を出力します。再生途中や�
 
 ## CLI
 
-従来の指定なしの `svg`、`html` と `validate` の挙動は維持しています。
-新しい見た目は `--style agreement` を明示します。
+構成図などの、指定なしの `svg`・`html` と `validate` の挙動は維持しています。
+合意用の図は `--style agreement` を明示します。合意用の図だけのファイルを、付けずに `html`・`svg`・`png`・`pdf` へ書き出すと、入力の誤り（終了コード 1）になります。`png` と `pdf` は合意用の図に対応していません。
+構成の部品と合意用の図の両方を持つファイルは、付けなければ構成だけを描き、合意用の図が表示されないことを知らせます。
 
 ```sh
 mise run build
@@ -42,13 +43,15 @@ mise run cli -- svg examples/agreement-order.infra --style agreement --perspecti
 | `--chapter`                | DSL の章の ID（流れをまたいで一意）                                        | 最初の章  |
 | `--detail`                 | `simple` / `full` / `source`（アプリの処理）                               | `simple`  |
 | `--allow-free`             | `true` / `false`（HTML の自由操作を表示するか）                            | `false`   |
-| `--include-private-source` | `true` / `false`（非公開のコードとの対応を含めるか）                       | `false`   |
+| `--include-private-source` | `true` / `false`（非公開のコードとの対応と `code` をすべて含めるか）       | `false`   |
+| `--include-code`           | `true` / `false`（公開と書いていない部品の `code` を含めるか）             | `false`   |
+| `--exclude-code-info`      | `true` / `false`（公開と書いたものも含め、コードの情報をすべて除くか）     | `false`   |
 | `--single-points`          | `true` / `false`（ネットワークの観点で止まる部品の印と点検の範囲を出すか） | `false`   |
 | `--attack`                 | `true` / `false`（セキュリティの観点で乗っ取りの届き方の印と表を出すか）   | `false`   |
 
 点検だけを行う `inspect` と、印の詳しい意味は [止まる部品・障害の筋書き・点検の範囲](2d-inspection.md) を参照してください。
 
-`--include-private-source` は `--style` を指定しない `html` でも使えます。対応を書いた図では、書き出す前に含まれる情報を標準エラー出力に示します。`--detail source` の SVG には、その章・観点の対応を文字の一覧で付けます。詳細は [DSL 仕様](dsl.md#手順とアプリの処理の対応) にあります。
+`--include-private-source` と `--include-code` は `--style` を指定しない `html` でも、`--exclude-code-info` は `html`・`svg`・`png`・`pdf` のすべてで使えます。残す指定と `--exclude-code-info true` は一緒に使えません。対応か `code` を書いた図では、書き出す前に、除いたものと含まれる情報を標準エラー出力に示します。`--detail source` の SVG には、その章・観点の対応を文字の一覧で付けます。詳細は [DSL 仕様](dsl.md#手順とアプリの処理の対応) にあります。
 
 新しい見た目の CLI SVG（`svg --style agreement`）には Playwright と Chromium が必要です。通常の配布、`--omit=dev` でのインストール、現在の Docker 実行イメージでは使えません。
 代わりに画面のメニューから SVG を書き出してください。開発環境では開発依存を導入し、`mise run browser:install` で Chromium を用意できます。共有 HTML 自体の閲覧には不要です。

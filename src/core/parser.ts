@@ -19,6 +19,7 @@ import { iconTypes } from '../assets/icon-types.js';
 import { traceItemNames } from './agreement-source.js';
 import {
   fixFrom,
+  isSecretName,
   keywordFix,
   RuleError,
   similarNames,
@@ -414,7 +415,9 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
             target: 'attribute',
             attribute: key.value,
             location: positionOf(key),
-            text: `${positions.get(key.value)!.line} 行目にも ${key.value} がある。どちらかを消す。`,
+            text: isSecretName(key.value)
+              ? `${positions.get(key.value)!.line} 行目にも ${key.value} がある。秘密を表す名前なので、値を残さず両方とも消す。`
+              : `${positions.get(key.value)!.line} 行目にも ${key.value} がある。どちらかを消す。`,
           },
         ]);
       positions.set(key.value, key);
@@ -471,7 +474,9 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
         report(
           token,
           'attribute.unknown',
-          `未知の属性 ${key} です。拡張テキスト属性には meta. 接頭辞を使用してください。`,
+          isSecretName(key)
+            ? `未知の属性 ${key} です。秘密を表す名前なので、値を残さず消してください。`
+            : `未知の属性 ${key} です。拡張テキスト属性には meta. 接頭辞を使用してください。`,
           [
             unknownAttributeFix(key, {
               owner,

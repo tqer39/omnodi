@@ -514,8 +514,12 @@ test('書き出しの知らせは、見出しごとにまとめて Schema どお
   assert.ok(notice.some((line) => line.startsWith('- ')));
   const output = read(formatReport('html', exportReport('html', 'a.infra', 'a.html', notice)));
   assert.deepEqual(output.outputs, [{ format: 'html', file: 'a.html' }]);
-  const lines = output.items.flatMap((i) => [i.message, ...i.reasons]);
-  for (const line of notice) assert.ok(lines.includes(line.replace(/^- /, '')), line);
+  // message だけを読んでも、reasons だけを読んでも、含まれる値が分かる。
+  const messages = output.items.map((i) => i.message).join('\n');
+  for (const line of notice) assert.ok(messages.includes(line.replace(/^- /, '')), line);
+  const reasons = output.items.flatMap((i) => i.reasons);
+  for (const line of notice.filter((l) => l.startsWith('- ')))
+    assert.ok(reasons.includes(line.slice(2)), line);
 });
 
 test('dsl は、書き出したファイルを出す', async () => {

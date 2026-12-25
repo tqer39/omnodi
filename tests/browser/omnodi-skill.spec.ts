@@ -76,9 +76,8 @@ test('評価課題の手本から実際の CLI で書き出した HTML が検査
   const folder = mkdtempSync(join(tmpdir(), 'omnodi-skill-eval-'));
   try {
     cpSync('evals/omnodi/whole-path/sample', folder, { recursive: true });
-    const input = join(folder, 'share.infra');
+    const input = join(folder, 'design.infra');
     const output = join(folder, 'shared.html');
-    const source = readFileSync(join(folder, 'design.infra'), 'utf8');
     const node = (...args: string[]) => execFileSync(process.execPath, args, { encoding: 'utf8' });
     const write = () =>
       node(
@@ -92,12 +91,8 @@ test('評価課題の手本から実際の CLI で書き出した HTML が検査
         '--format',
         'json',
       );
-    // 公開の source があると、CLI は非公開の Terraform を指す code も除かない。
-    writeFileSync(input, source);
-    expect(write()).toContain('部品の参照先');
-    expect(readFileSync(output, 'utf8')).toContain('aws_lambda_function.desk');
-    writeFileSync(input, source.replace(/ code=\[[^\]]*\]/g, ''));
-    expect(write()).not.toContain('部品の参照先');
+    // 公開の source があっても、非公開の Terraform を指す code は元の図からの書き出しで除かれる。
+    expect(write()).toContain('部品の参照先（code）を取り除きます（2 部品');
     expect(readFileSync(output, 'utf8')).not.toContain('aws_lambda_function.desk');
     // 不合格の項目があれば終了コード 2 になり、ここで落ちる。
     node('--import', 'tsx', 'scripts/skill-evals.ts', 'check', 'whole-path', folder);
