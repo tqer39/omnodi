@@ -67,7 +67,7 @@ test('書かれていない図には source と trace を補わず、共有で�
     assert(!('sources' in agreement) && agreement.components.every((c) => !c.code?.length));
     assert(steps(agreement).every((step) => !('trace' in step)));
     assert.equal(shareableAgreement(agreement), agreement);
-    assert.deepEqual(prepareAgreementShare(agreement), { agreement, notice: [] });
+    assert.deepEqual(prepareAgreementShare(agreement), { agreement, notices: [], notice: [] });
   }
 });
 
@@ -480,7 +480,7 @@ test('部品の code は、公開の source に結び付けた部品だけに残
   }
   // 空の code は、コードの外の相手という意味だけなので残す。
   const outside = sample(plain.replace(/code=\[[^\]]*\]/, 'code=[]')).agreement!;
-  assert.deepEqual(prepareAgreementShare(outside), { agreement: outside, notice: [] });
+  assert.deepEqual(prepareAgreementShare(outside), { agreement: outside, notices: [], notice: [] });
 });
 
 test('code だけを残す指定は trace を増やさず、すべて除く指定は公開の対応も残さない', () => {
