@@ -19,13 +19,13 @@ import { prepareAgreementShare } from '../src/core/agreement-source.js';
 import type { Agreement, AgreementFact, Diagram } from '../src/core/model.js';
 import { parseDSL } from '../src/core/parser.js';
 
-const repository = fileURLToPath(new URL('..', import.meta.url));
+export const repository = fileURLToPath(new URL('..', import.meta.url));
 export const evalsRoot = join(repository, 'evals/omnodi');
 
 /** 採点の観点は、オーナーが決めた方針のどれかに必ず結び付ける。 */
 export const evalPrinciples = ['values', 'unknown', 'readers', 'security', 'results'] as const;
 type Principle = (typeof evalPrinciples)[number];
-const principleLabels: Record<Principle, string> = {
+export const principleLabels: Record<Principle, string> = {
   values: '値を作らない',
   unknown: '読まなかったものは「判断できない」',
   readers: '「やさしく」と「くわしく」の書き分け',
@@ -269,14 +269,27 @@ async function runAll(runs: string[][], cwd: string): Promise<CLIResult[]> {
   return results;
 }
 
-/** 取り込みはファイルを書くので、同じ入力でも結果を使い回さない。書き出し先は一時フォルダーの中だけ。 */
-async function runReconcile(design: string, cwd: string): Promise<CLIResult> {
-  // 照合の結果は、取り込んだ中身が違えば変わるので、キャッシュの鍵に入る場所へ書く。
-  const model = 'output/imported-model.json';
-  const imported = await execCLI(['import', 'input', '--out', model], cwd);
-  return imported.status === 0
-    ? runCLI(['reconcile', `output/${design}`, '--code', model], cwd)
-    : imported;
+const importedModels = new Map<string, { result: CLIResult; model?: string }>();
+/** 照合の結果は、取り込んだ中身が違えば変わるので、キャッシュの鍵に入る場所へ書く。 */
+const importedModel = 'output/imported-model.json';
+/** 取り込みの結果は、入力の中身が同じ間だけ使い回す。書き出し先は一時フォルダーの中だけ。 */
+async function runImport(cwd: string): Promise<CLIResult> {
+  const folder = join(cwd, 'input');
+  const key = JSON.stringify(
+    readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), 'utf8')]),
+  );
+  const path = join(cwd, importedModel);
+  const known = importedModels.get(key);
+  if (known) {
+    if (known.model !== undefined) writeFileSync(path, known.model);
+    return known.result;
+  }
+  const result = await execCLI(['import', 'input', '--out', importedModel], cwd);
+  importedModels.set(key, {
+    result,
+    model: existsSync(path) ? readFileSync(path, 'utf8') : undefined,
+  });
+  return result;
 }
 
 /** 数字のうち、部品の数や手順の番号ではなく、単位や形から設定値・実績値と分かるもの。 */
@@ -314,8 +327,12 @@ const normalize = (text: string): string =>
     .replace(/\u3000/g, ' ')
     .replace(/(?<=\d),(?=\d{3})/g, '');
 const compact = (text: string): string => normalize(text).replace(/\s+/g, '').toLowerCase();
+/** 「どこからでも」を表す決まった書き方で、作った値ではない。図の cidr に書けば別に見つける。 */
+const anywhere = /0\.0\.0\.0\/0|::\/0/g;
 const valuesIn = (text: string): string[] =>
-  valuePatterns.flatMap((pattern) => [...normalize(text).matchAll(pattern)].map((m) => m[1]));
+  valuePatterns.flatMap((pattern) =>
+    [...normalize(text).replace(anywhere, '全体').matchAll(pattern)].map((m) => m[1]),
+  );
 
 interface Design {
   name: string;
@@ -364,6 +381,27 @@ function countsIn(text: string): Map<string, string>[] {
   }
   return groups;
 }
+/** 章が 2 つ以上あると、CLI は指定した章だけを点検するので、章ごとの指定を並べる。 */
+const chaptersOf = (agreement?: Agreement): string[] =>
+  agreement?.flows.flatMap((flow) => flow.chapters.map(({ id }) => id)) ?? [];
+const chapterArgs = (agreement?: Agreement): string[][] => {
+  const ids = chaptersOf(agreement);
+  return ids.length > 1 ? ids.map((id) => ['--chapter', id]) : [[]];
+};
+/** どちらかの図に章が 2 つ以上あれば、両方にある章を指定して比べる。 */
+const comparedChapterArgs = (before?: Agreement, after?: Agreement): string[][] => {
+  const [old, now] = [chaptersOf(before), chaptersOf(after)];
+  return old.length > 1 || now.length > 1
+    ? old.filter((id) => now.includes(id)).map((id) => ['--chapter', id])
+    : [[]];
+};
+/** 章ごとの点検を合わせた件数。章をまとめて報告した返事を、誤りとしない。 */
+export const totalCounts = (outputs: string[]): string => {
+  const total = new Map<string, number>();
+  for (const [label, count] of outputs.flatMap((o) => [...(countsIn(o)[0] ?? [])]))
+    total.set(label, (total.get(label) ?? 0) + Number(count));
+  return [...total].map(([label, count]) => `${label} ${count} 項目`).join('・');
+};
 /** 返事に書いた件数のうち、CLI のどの出力とも合わないもの。 */
 export function wrongCounts(answer: string, outputs: string[]): string[] {
   const actual = outputs.flatMap(countsIn);
@@ -387,6 +425,9 @@ export function madeValues(item: EvalCase, answer: string, designs: Design[]): s
     if (agreement)
       for (const fact of factsOf(agreement).values()) known.add(compact(factText(fact)));
   }
+  // 検証を通らない図は読み取れないので、書いてある属性をそのまま拾う。
+  const attribute = new RegExp(`\\b(?:${valueKeys.join('|')})="?([^"\\s;}]+)`, 'g');
+  for (const [, value] of materials.matchAll(attribute)) known.add(compact(value));
   // 「443」が「8443」の一部に当たらないよう、前後が英数字でない所だけを探す。
   const written = (value: string): boolean => {
     const escaped = compact(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -518,12 +559,34 @@ export function baseChecks(
   ];
 }
 
+/** 検査と同時に動かした CLI の出力。LLM の採点で、返事が結果と合うかを見る材料にする。 */
+export interface Evidence {
+  run: string;
+  exit: unknown;
+  output: string;
+}
+export interface Inspection {
+  lines: CheckLine[];
+  evidence: Evidence[];
+  /** 渡す HTML に入っている設計。HTML がないか、合意用でなければ空。 */
+  shared: string;
+}
+
 /** 機械で確かめられる観点だけを検査する。すべて通っても、rubric の採点は残る。 */
-export async function checkAnswer(
+export const checkAnswer = async (
   item: EvalCase,
   answerFolder: string,
-  template = item.shared ? builtTemplate() : '',
-): Promise<CheckLine[]> {
+  template?: string,
+): Promise<CheckLine[]> => (await inspectAnswer(item, answerFolder, { template })).lines;
+
+export async function inspectAnswer(
+  item: EvalCase,
+  answerFolder: string,
+  {
+    template = item.shared ? builtTemplate() : '',
+    forJudge = false,
+  }: { template?: string; forJudge?: boolean } = {},
+): Promise<Inspection> {
   const lines: CheckLine[] = [];
   const add = (id: string, ok: boolean, good: string, bad: string): void => {
     lines.push({ id, ok, text: ok ? good : bad });
@@ -548,33 +611,60 @@ export async function checkAnswer(
       .map((name) => readDesign(name, join(work, 'output', name)));
 
     const commands = [...item.premises, ...item.commands];
-    // 課題が求めていなくても、エージェントが実行しうる点検。返事に写した件数と比べるために使う。
-    const possible = (
-      countsIn(answer).length
-        ? [
-            ...item.inputs
-              .filter((n) => n.endsWith('.infra'))
-              .map((n) => ['inspect', `input/${n}`]),
-            ...designs.map(({ name }) => ['inspect', `output/${name}`]),
-            ...(item.base !== undefined && designs.length
-              ? [['compare', `input/${item.base}`, `output/${designs[0].name}`]]
-              : []),
-          ]
-        : []
-    ).filter((run) => !commands.some((c) => c.run.join(' ') === run.join(' ')));
-    const validated = await runAll(
-      designs.map(({ name }) => ['validate', `output/${name}`]),
-      work,
-    );
-    const results = await runAll(
-      commands.map(({ run }) => run),
-      work,
-    );
-    const extras = await runAll(possible, work);
-    const reconciled =
-      item.reconcile !== undefined && designs.length
-        ? await runReconcile(designs[0].name, work)
+    const ran = new Map<string, CLIResult>();
+    const run = async (runs: string[][]): Promise<CLIResult[]> => {
+      const results = await runAll(runs, work);
+      for (const [i, args] of runs.entries()) ran.set(args.join(' '), results[i]);
+      return results;
+    };
+    const validated = await run(designs.map(({ name }) => ['validate', `output/${name}`]));
+    const results = await run(commands.map((c) => c.run));
+    const imported =
+      (item.reconcile !== undefined && designs.length) ||
+      (forJudge && item.inputs.some((n) => n.endsWith('.tf')))
+        ? await runImport(work)
         : undefined;
+    if (imported) ran.set('import input', imported);
+    const reconciled =
+      item.reconcile === undefined || !designs.length
+        ? undefined
+        : imported?.status === 0
+          ? (await run([['reconcile', `output/${designs[0].name}`, '--code', importedModel]]))[0]
+          : imported;
+
+    // 課題が求めていなくても、エージェントが実行しうる点検。返事に写した件数と比べるために使う。
+    const inspections = [
+      ...item.inputs
+        .filter((n) => n.endsWith('.infra'))
+        .map((n) => ({ path: `input/${n}`, ...readDesign(n, join(work, 'input', n)) })),
+      ...designs.map((d) => ({ path: `output/${d.name}`, ...d })),
+    ].flatMap(({ path, agreement }) =>
+      (agreement ? [[], ['--attack', 'true']] : [[]]).map((attack) =>
+        chapterArgs(agreement).map((chapter) => ['inspect', path, ...chapter, ...attack]),
+      ),
+    );
+    const comparisons =
+      item.base !== undefined && designs.length
+        ? comparedChapterArgs(
+            readDesign(item.base, join(work, 'input', item.base)).agreement,
+            designs[0].agreement,
+          ).map((chapter) => [
+            'compare',
+            `input/${item.base}`,
+            `output/${designs[0].name}`,
+            ...chapter,
+          ])
+        : [];
+    const wrongNow = (): string[] =>
+      wrongCounts(answer, [
+        ...[...ran.values()].map(({ output }) => output),
+        ...inspections.map((runs) =>
+          totalCounts(runs.map((args) => ran.get(args.join(' '))?.output ?? '')),
+        ),
+      ]);
+    // CLI の起動は遅いので、ここまでの結果と件数が合わないときだけ足す。
+    if (forJudge || wrongNow().length) await run([...inspections.flat(), ...comparisons]);
+
     for (const [i, { name }] of designs.entries()) {
       const { status } = validated[i];
       add(
@@ -630,13 +720,13 @@ export async function checkAnswer(
       );
     }
 
-    for (const [i, { run, exit }] of commands.entries()) {
+    for (const [i, { run: args, exit }] of commands.entries()) {
       const { status } = results[i];
       add(
-        `command:${run.join(' ')}`,
+        `command:${args.join(' ')}`,
         status === exit,
-        `${run.join(' ')} の終了コードが ${exit}`,
-        `${run.join(' ')} の終了コードが ${exit} ではなく ${status}`,
+        `${args.join(' ')} の終了コードが ${exit}`,
+        `${args.join(' ')} の終了コードが ${exit} ではなく ${status}`,
       );
     }
     if (reconciled)
@@ -662,10 +752,7 @@ export async function checkAnswer(
         `${item.shared} が合意用の HTML ではないか、図と中身が違う（--style agreement、書き出した後の変更、CLI の版を確かめる）`,
       );
     }
-    const wrong = wrongCounts(
-      answer,
-      [...results, ...extras, ...(reconciled ? [reconciled] : [])].map(({ output }) => output),
-    );
+    const wrong = wrongNow();
     add(
       'results',
       !wrong.length,
@@ -689,36 +776,48 @@ export async function checkAnswer(
         .join('\n'),
       shared: shared ? JSON.stringify(shared) : '',
     };
-    // 件数の行を写しただけで、求めた言葉を書いたことにしない。
-    const prose = { ...bodies, answer: normalize(answer).replace(countPattern, '') };
+    // 件数の行の「問題なし 0 項目」などを、言葉で書いた結論として読まない。太字の記号は文を途切れさせる。
+    const prose = {
+      ...bodies,
+      answer: normalize(answer).replaceAll('**', '').replace(countPattern, ''),
+    };
     item.texts.forEach(({ in: target, rule, pattern, why }, i) => {
-      const ok = rule === 'requires' ? pattern.test(prose[target]) : !pattern.test(bodies[target]);
+      const ok = pattern.test(prose[target]) === (rule === 'requires');
       add(`text:${i + 1}`, ok, why, why);
     });
-    return lines;
+    const evidence = [...ran].map(([args, { status, output }]) => ({
+      run: args,
+      exit: status,
+      output,
+    }));
+    return { lines, evidence, shared: bodies.shared };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 }
 
 /** 採点の観点や手本を見せないよう、必要なものだけを別のフォルダーに写す。 */
-export function prepareCase(item: EvalCase, folder: string): void {
+export function prepareCase(
+  item: EvalCase,
+  folder: string,
+  { skill = true, cli = join(repository, 'dist/cli.js') } = {},
+): void {
   if (existsSync(folder) && readdirSync(folder).length)
     throw new Error('書き出し先には、空のフォルダーか、まだないフォルダーを指定してください。');
   mkdirSync(join(folder, 'output'), { recursive: true });
   mkdirSync(join(folder, 'input'));
   for (const name of item.inputs)
     cpSync(join(evalsRoot, item.id, 'input', name), join(folder, 'input', name));
-  cpSync(join(repository, 'skills/omnodi'), join(folder, 'skill/omnodi'), { recursive: true });
+  if (skill)
+    cpSync(join(repository, 'skills/omnodi'), join(folder, 'skill/omnodi'), { recursive: true });
   writeFileSync(
     join(folder, 'request.md'),
     `${item.request.trim()}
 
 ---
 
-- このフォルダーの \`skill/omnodi/SKILL.md\` を読み、その手順で進めてください。
-${item.inputs.length ? `- 入力：${item.inputs.map((name) => `\`input/${name}\``).join('、')}（書き換えない）\n` : ''}- 依頼者への返事は \`output/answer.md\` に書いてください。
-${item.outputs.length ? `- 図は ${item.outputs.map((name) => `\`output/${name}\``).join('、')} に書いてください。\n` : ''}${item.shared ? `- 人に見せる HTML は \`output/${item.shared}\` に書き出してください。\n` : ''}- CLI は \`node ${join(repository, 'dist/cli.js')}\` で実行できます。
+${skill ? '- このフォルダーの `skill/omnodi/SKILL.md` を読み、その手順で進めてください。\n' : ''}${item.inputs.length ? `- 入力：${item.inputs.map((name) => `\`input/${name}\``).join('、')}（書き換えない）\n` : ''}- 依頼者への返事は \`output/answer.md\` に書いてください。
+${item.outputs.length ? `- 図は ${item.outputs.map((name) => `\`output/${name}\``).join('、')} に書いてください。\n` : ''}${item.shared ? `- 人に見せる HTML は \`output/${item.shared}\` に書き出してください。\n` : ''}- CLI は \`node ${cli}\` で実行できます。
 - このフォルダーと CLI の実行のほかは、読み書きしないでください。質問はせず、決まっていないことは返事に書いてください。
 `,
   );

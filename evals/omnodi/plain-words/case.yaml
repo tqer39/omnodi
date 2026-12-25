@@ -17,7 +17,8 @@ checks:
   texts:
     - in: simple
       rule: forbids
-      pattern: 'API|DB|HTTPS?|トークン|リクエスト|レコード|ポート|タイムアウト|サーバー|ブラウザー'
+      # 図の部品名を括弧で添えた「貸し出しの仕組み（貸出 API）」は、図と見比べるための正しい書き方。
+      pattern: '(?<!（貸出 ?)(?:API|DB)|HTTPS?|トークン|リクエスト|レコード|ポート|タイムアウト|サーバー|ブラウザー'
       why: 「やさしく」の文に専門用語がない
 rubric:
   - principle: readers

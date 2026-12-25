@@ -1,0 +1,31 @@
+{
+  "signIn": ["claude", "auth", "status"],
+  "solve": [
+    "claude",
+    "--print",
+    "--safe-mode",
+    "--no-session-persistence",
+    "--model",
+    "{model}",
+    "--tools",
+    "Bash,Read,Write,Edit,Glob,Grep",
+    "--permission-mode",
+    "acceptEdits",
+    "--permission-prompts",
+    "none",
+    "--allowedTools",
+    "Bash(node dist/cli.js *)",
+    "Bash(node {work}/dist/cli.js *)"
+  ],
+  "judge": [
+    "claude",
+    "--print",
+    "--safe-mode",
+    "--no-session-persistence",
+    "--model",
+    "{model}",
+    "--tools",
+    ""
+  ],
+  "models": { "solve": "sonnet", "judge": "opus" }
+}
