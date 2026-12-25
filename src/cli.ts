@@ -1,7 +1,7 @@
 import { handleLLMRequest } from './assistant/llm-server.js';
 import { handleRepositoryRequest } from './assistant/server.js';
 import { exportStaticFile } from './export-static.js';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { parseDSL } from './core/parser.js';
 import { serializeDSL } from './core/serialize.js';
@@ -25,11 +25,13 @@ import { readAWSBoard, type AWSBoard } from './core/aws-board.js';
 import { compareAWSBoards } from './core/aws-board-compare.js';
 import { compareAgreements, type AgreementSide } from './core/agreement-compare.js';
 import {
+  CodeInputError,
   notImportedMessage,
   readCodeInput,
   reconcileAgreement,
   reconciliationExitCode,
   reconciliationLines,
+  type CodeInput,
   type Reconciliation,
 } from './core/agreement-reconcile.js';
 import { comparisonExitCode, comparisonLines, type Comparison } from './core/comparison.js';
@@ -42,7 +44,7 @@ import {
 } from './core/inspection.js';
 import { addAgreementAttack, addBoardAttack } from './core/attack-reach.js';
 
-const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID] [--attack true|false]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  reconcile <agreement.infra> --code <model.json> [--code ...] [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n    --attack true は、入口から機密データに届くまでに乗っ取る台数の点検を足します。図の線だけで 1 台以下なら「問題あり」、止めると書かれていない所や分からない所があれば「判断できない」です。既定は false です。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  reconcile: 合意用の図の部品を、code に書いた Terraform のアドレスで、import --out の JSON と照合します。手順（通信・認証・権限）は照合しません。終了コードは 0=差がない、2=差がある（判断できない項目があっても 2）、3=差は見つからないが判断できない項目がある（または照合した部品がない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
+const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID] [--attack true|false]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  reconcile <agreement.infra> --code <model.json> [--code ...] [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--hand hand.infra] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n    --hand は、手書きの .infra を取り込み結果に重ねます。部品の address が同じなら重ね、なければ手書きの部品として足します。手書きが勝つのは表示名だけで、取り込んだ値との違い、見つからない address、名前が変わった可能性は、上と同じ場所に知らせます（終了コードは 0）。重ねられない手書きは 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n    --attack true は、入口から機密データに届くまでに乗っ取る台数の点検を足します。図の線だけで 1 台以下なら「問題あり」、止めると書かれていない所や分からない所があれば「判断できない」です。既定は false です。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  reconcile: 合意用の図の部品を、code に書いた Terraform のアドレスで、import --out の JSON と照合します。手順（通信・認証・権限）は照合しません。終了コードは 0=差がない、2=差がある（判断できない項目があっても 2）、3=差は見つからないが判断できない項目がある（または照合した部品がない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
 export async function loadDiagram(path: string): Promise<Diagram> {
   const source = await readFile(path, 'utf8');
@@ -185,14 +187,32 @@ async function reconcileInputs(args: string[]): Promise<Reconciliation> {
     const source = await readFile(path, 'utf8').catch(() => {
       throw new Error(`${path}：読み込めません。`);
     });
+    let input: CodeInput | undefined;
+    // 解析の誤りには中身の一部が入る。plan の JSON を渡し間違えても、機密値を出さない。
+    let reason = notImportedMessage;
     try {
-      inputs.push(readCodeInput(validateDiagram(JSON.parse(source) as unknown)));
-    } catch {
-      // 解析の誤りには中身の一部が入る。plan の JSON を渡し間違えても、機密値を出さない。
-      throw new Error(`${path}：${notImportedMessage}`);
+      input = readCodeInput(validateDiagram(JSON.parse(source) as unknown));
+    } catch (error) {
+      if (error instanceof CodeInputError) reason = error.message;
     }
+    if (!input) throw new Error(`${path}：${reason}`);
+    inputs.push(input);
   }
   return reconcileAgreement(agreement, inputs, chapter);
+}
+
+async function loadHand(path: string, outputs: (string | undefined)[]): Promise<Diagram> {
+  const file = await stat(path).catch(() => undefined);
+  if (!file?.isFile() || path.endsWith('.json'))
+    throw new TerraformInputError('--hand には、手書きの .infra ファイルを指定してください。');
+  for (const output of outputs) {
+    const target = output === undefined ? undefined : await stat(output).catch(() => undefined);
+    if (target && target.dev === file.dev && target.ino === file.ino)
+      throw new TerraformInputError(
+        '--hand と同じファイルには書き出せません。--out と --dsl に別のファイルを指定してください。',
+      );
+  }
+  return loadDiagram(path);
 }
 
 async function main(args: string[]) {
@@ -232,6 +252,7 @@ async function main(args: string[]) {
         '--host',
         '--root',
         '--json',
+        '--hand',
         '--out',
         '--dsl',
         '--view',
@@ -270,6 +291,8 @@ async function main(args: string[]) {
     )
   )
     throw new Error('合意用の書き出し指定は html または svg で使ってください。');
+  if (options['--hand'] !== undefined && command !== 'import')
+    throw new TerraformInputError('--hand は import で指定してください。');
   if (options['--attack'] !== undefined && command !== 'inspect')
     throw new Error('--attack は inspect で指定してください。');
   if (command === 'inspect') {
@@ -286,12 +309,17 @@ async function main(args: string[]) {
     return;
   }
   if (command === 'import') {
+    const out = options['--out'] ?? 'model.json';
+    const hand = options['--hand']
+      ? await loadHand(options['--hand'], [out, options['--dsl']])
+      : undefined;
     const diagram = await importTerraformRepository({
       repository: input,
       root: options['--root'],
       json: options['--json'],
+      hand,
     });
-    await writeFile(options['--out'] ?? 'model.json', JSON.stringify(diagram, null, 2) + '\n');
+    await writeFile(out, JSON.stringify(diagram, null, 2) + '\n');
     // ファイル名の改行や制御文字で、DSL の宣言やログの行を足させない。
     const notes = diagram.diagnostics.map((d) =>
       `取り込みの診断 [${d.code}] ${d.message}`.replace(/[\p{Cc}\u2028\u2029]/gu, ' '),
@@ -307,8 +335,9 @@ async function main(args: string[]) {
       (count, resource) => count + (resource.unresolved?.length ?? 0),
       0,
     );
+    const imported = diagram.resources.filter((r) => r.provenance?.kind !== 'design').length;
     console.log(
-      `${diagram.resources.length} 要素を取り込みました。未解決項目: ${unresolved} 件、診断: ${diagram.diagnostics.length} 件。`,
+      `${imported} 要素を取り込みました。${hand ? `手書きだけの部品: ${diagram.resources.length - imported} 件、` : ''}未解決項目: ${unresolved} 件、診断: ${diagram.diagnostics.length} 件。`,
     );
     return;
   }

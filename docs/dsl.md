@@ -431,6 +431,7 @@ Terraform アダプターの属性として `terraformType`、`availability_zone
 `repository`、`commit`、`root`、`address`、`file`、`line` に保存します。
 `serializeDSL` は構成モデルの `provenance` と `unresolved`・`resolved` をこれらの属性へ書き出します。
 `parseDSL` は同じ情報を復元します。ソース位置が未確定なら省略します。
+手書きの部品に書いた `address` は、[`import --hand`](terraform.md#手書きの図を重ねる) を実行したときに、取り込んだ部品と結ぶために使います。
 `resolved` は利用者が確認済みにした記録であり、元の Terraform の変更や検証結果を意味しません。
 
 ## 型付き接続

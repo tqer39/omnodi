@@ -24,6 +24,30 @@ node dist/cli.js html /path/to/model.json --out /path/to/actual.html
 - 不明な所属は従来 DSL の `unresolved` に残す。提案する部品・接続は別の合意用 `.infra` に書き、既存構成と混同させない。
 - 参照・診断・未解決数も含めて図と一緒に説明する。取り込み済みの値を画面で編集した場合は設計値であり、Terraform やクラウドを変更したとは言わない。
 
+## 手書きを残して取り込み直す
+
+取り込んだ図に、表示名、説明、コードにない外部の相手や線を足すときは、取り込んだ `.infra` を直さない。取り込み直すと消えるので、別の手書きの `.infra` に書いて重ねる。
+
+```sh
+node dist/cli.js import /path/to/repository --json /path/to/plan.json --hand /path/to/hand.infra --out /path/to/model.json --dsl /path/to/merged.infra
+```
+
+```text
+diagram "架空の予約サイト" {
+  aws.ec2 worker "予約の処理" address="aws_instance.worker[0]"
+  external.service partner "外部の決済"
+  worker -> partner protocol=https label="決済を依頼する"
+}
+```
+
+- 取り込んだ部品に重ねるときは、完全に同じ `address` と取り込んだ種別を書く。線の両端は手書きの ID で書く。足す部品には `address` を書かない。アドレスを推測で書かない。
+- 直すのは手書きの `.infra` だけにする。`--dsl` と `--out` の結果は毎回作り直される。
+- 手書きが勝つのは表示名だけ。`HAND_CONFLICT` は取り込んだ値を残したという知らせなので、手書きの値を図の事実として伝えない。
+- `HAND_NOT_FOUND` を「コードから消えた」と言い換えない。`HAND_RENAMED` は名前が変わった可能性なので、依頼者に確かめてから手書きの `address` を直す。知らせがあっても終了コードは 0 なので、標準エラーを必ず読む。
+- 重ねた JSON は `reconcile` に使えない。照合には `--hand` なしで取り込む。
+
+書き方と今あるファイルの移し方は、利用中の checkout の `docs/terraform.md` の「手書きの図を重ねる」（[公開版](https://github.com/tqer39/omnodi/blob/main/docs/terraform.md#手書きの図を重ねる)）を参照する。
+
 ## 合意した図とコードの照合
 
 合意用の図の部品がコードにあるかを調べるときは、部品の `code` に Terraform のアドレスを書き、取り込み結果と照合する。

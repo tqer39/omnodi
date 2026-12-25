@@ -289,9 +289,16 @@ export interface CodeInput {
 }
 export const notImportedMessage =
   '--code には、import --out で書き出した JSON を指定してください。.infra と Terraform の JSON は使えません（.infra では「読み切れなかった」という診断が消えているため）。';
+/** 理由をそのまま見せてよい、--code の入力の誤り。 */
+export class CodeInputError extends Error {}
 /** import --out の結果だけを受け取る。画面で直した図や手書きの図を、コードの記録とみなさない。 */
 export function readCodeInput(diagram: Diagram): CodeInput {
   const has = (code: string) => diagram.diagnostics.some((d) => d.code === code);
+  // 手書きの値を、コードの値として比べない。
+  if (has('HAND_MERGED'))
+    throw new CodeInputError(
+      '手書きを重ねた結果とは照合できません。--hand を付けずに import し直した JSON を指定してください。',
+    );
   const kinds = new Set(diagram.resources.map((r) => r.provenance?.kind));
   const [first] = kinds;
   if (diagram.agreement || kinds.size > 1 || first === 'design' || (!first && !has('TF_EMPTY')))

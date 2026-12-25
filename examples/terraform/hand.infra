@@ -1,0 +1,11 @@
+diagram "架空の予約サイト" {
+  # 取り込んだ部品に足す値。address で結ぶ
+  aws.ec2 worker "予約の処理" address="aws_instance.worker[0]" description="予約を順に処理する"
+  vpc main "予約の区画" address="module.network.aws_vpc.main" {
+    # コードにないもの
+    external.service monitor "手で置いた監視"
+  }
+  external.service partner "外部の決済"
+  worker -> partner protocol=https label="決済を依頼する"
+  monitor -> worker kind=flow label="動いているか確かめる"
+}

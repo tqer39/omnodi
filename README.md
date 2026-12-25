@@ -195,6 +195,7 @@ HTML は JavaScript・CSS・アイコンを同梱した単一ファイルで、�
 CLI は Terraform を実行せず、ローカルのファイルを読み取ります。
 読み切れたと言えない入力は標準エラーに診断を出し、存在しない `--root` と失敗した plan は終了コード 1 で終わります。
 詳しい操作と対応範囲は [Terraform 取り込み](docs/terraform.md) に記載しています。
+取り込み直しても表示名や外部の相手を残すには、手書きの `.infra` を別に置き、`import --hand` で[取り込み結果に重ねます](docs/terraform.md#手書きの図を重ねる)。
 取り込んだ結果は、`reconcile` で[合意用の図と照合](docs/2d-reconcile.md)できます。
 
 ## 公式 Agent Skill: omnodi

@@ -1,7 +1,10 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Attributes, Diagram, Provenance, Resource } from '../core/model.js';
+import { overlayHand, type MovedAddress } from './hand.js';
+import { TerraformInputError, withoutLocalPath } from './input.js';
 import { definitionAddress, readSources, staticLiteral, type Sources } from './source.js';
+export { TerraformInputError } from './input.js';
 export interface TerraformContext {
   repository?: string;
   root?: string;
@@ -12,6 +15,8 @@ export interface TerraformRepositoryOptions {
   repository: string;
   root?: string;
   json?: string;
+  /** 取り込み結果に重ねる、手書きの図。 */
+  hand?: Diagram;
 }
 type Obj = Record<string, unknown>;
 const obj = (value: unknown): Obj =>
@@ -88,16 +93,6 @@ function clean(values: Obj, sensitive: Obj): Attributes {
       attrs[key] = value;
   }
   return attrs;
-}
-/** 入力の誤りで取り込めないことを、手元のパスを含まない文で伝える。 */
-export class TerraformInputError extends Error {}
-/** 手元のパスは利用者名などを含み得るため、出典として残さない。URL などの名前は残す。 */
-function withoutLocalPath(value: string | undefined): string | undefined {
-  return value !== undefined &&
-    // win32 の判定は / で始まるパスも絶対パスとみなす。
-    (path.win32.isAbsolute(value) || /^(?:~|file:)/i.test(value))
-    ? undefined
-    : value;
 }
 const loadBalancerTypes = new Map<unknown, string>([
   ['application', 'aws.alb'],
@@ -759,6 +754,14 @@ export function importTerraformJSON(input: unknown, context: TerraformContext = 
     );
   return d;
 }
+function movedAddresses(input: unknown): MovedAddress[] {
+  return arr(obj(input).resource_changes).flatMap((entry) => {
+    const { address, previous_address: previous } = obj(entry);
+    return typeof address === 'string' && typeof previous === 'string'
+      ? [{ from: previous, to: address }]
+      : [];
+  });
+}
 async function readCommit(repository: string): Promise<string | undefined> {
   const validHash = (candidate: string | undefined): string | undefined =>
     candidate && /^[a-f\d]{40,64}$/.test(candidate) ? candidate : undefined;
@@ -832,7 +835,8 @@ export async function importTerraformRepository(
         'Terraform JSON ファイルを読み取れません。ファイル内容は安全のため表示しません。',
       );
     }
-    return importTerraformJSON(data, context);
+    const imported = importTerraformJSON(data, context);
+    return options.hand ? overlayHand(imported, options.hand, movedAddresses(data)) : imported;
   }
   const items: Item[] = [];
   for (const def of sources.definitions.values()) {
@@ -921,5 +925,5 @@ export async function importTerraformRepository(
     'TF_STATIC',
     '静的取り込みは literal 属性と直接参照のみ。変数、関数、dynamic、実体展開は plan JSON で確認してください。',
   );
-  return d;
+  return options.hand ? overlayHand(d, options.hand, []) : d;
 }

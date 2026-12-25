@@ -44,7 +44,7 @@ node dist/cli.js reconcile tests/fixtures/agreement-reconcile.infra --code model
 
 ## 指定
 
-- `--code` には `import --out` の JSON だけを渡します。何度でも指定できます。`.infra` は「読み切れなかった」という診断が消えているため、Terraform の JSON は機密値を含み得るため、入力の誤りにします。
+- `--code` には `import --out` の JSON だけを渡します。何度でも指定できます。`.infra` は「読み切れなかった」という診断が消えているため、Terraform の JSON は機密値を含み得るため、入力の誤りにします。`import --hand` で手書きを重ねた JSON も、手書きの値をコードの値と取り違えないよう、入力の誤りにします。
 - 照合の前に、同じ版の Omnodi で `import` し直してください。読み切れたかどうかの診断を残さない古い版の JSON は、見分けられません。
 - 図は合意用の `.infra` を渡します。共有用に書き出したデータからは `code` が取り除かれていることがあるため、元のファイルを使います。
 - `--chapter ID` を付けると、その章の部品だけを照合します。「コードにあって図にない」は、別の章の部品を数えないよう、図全体の `code` で判定します。
