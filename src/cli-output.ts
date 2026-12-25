@@ -112,9 +112,15 @@ export function shownPath(path: string): string {
 function uniqueIds(items: OutputItem[]): OutputItem[] {
   const all = new Set(items.map((i) => i.id));
   const used = new Set<string>();
+  // 同じ ID が多くても遅くならないよう、次の番号を覚えておく。
+  const next = new Map<string, number>();
   return items.map((item) => {
     let id = item.id;
-    for (let n = 2; used.has(id) || (id !== item.id && all.has(id)); n++) id = `${item.id}#${n}`;
+    while (used.has(id) || (id !== item.id && all.has(id))) {
+      const n = next.get(item.id) ?? 2;
+      next.set(item.id, n + 1);
+      id = `${item.id}#${n}`;
+    }
     used.add(id);
     return { ...item, id };
   });

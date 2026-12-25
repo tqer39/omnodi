@@ -1,9 +1,8 @@
 import { handleLLMRequest } from './assistant/llm-server.js';
 import { handleRepositoryRequest } from './assistant/server.js';
 import { exportStaticFile } from './export-static.js';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
 import { parseDSL } from './core/parser.js';
 import { serializeDSL } from './core/serialize.js';
 import type { Diagram } from './core/model.js';
@@ -249,6 +248,14 @@ function takeFormat(args: string[]): { args: string[]; json: boolean; error?: Fo
   return { args: rest, json: values.includes('json'), ...(error ? { error } : {}) };
 }
 
+/** リンクでつながった別の名前も、同じファイルとみなす。 */
+async function sameFile(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all(
+    [a, b].map((path) => stat(path, { bigint: true }).catch(() => undefined)),
+  );
+  return !!x && !!y && x.dev === y.dev && x.ino === y.ino;
+}
+
 async function main(args: string[], json: boolean) {
   const [command, input, ...rest] = args;
   if (json && !isJSONCommand(command))
@@ -375,9 +382,17 @@ async function main(args: string[], json: boolean) {
     // DSL には診断を持つ場所がないため、コメントで残す。
     const dsl = options['--dsl'];
     if (dsl) {
-      await writeFile(dsl, notes.map((note) => `# ${note}\n`).join('') + serializeDSL(diagram));
-      // --out と同じファイルなら、モデルは DSL に上書きされて残っていない。
-      if (resolve(dsl) === resolve(output)) written = [];
+      const text = notes.map((note) => `# ${note}\n`).join('') + serializeDSL(diagram);
+      // --out と同じファイルなら、モデルは DSL に上書きされて残らない。
+      const overwrites = await sameFile(dsl, output);
+      try {
+        await writeFile(dsl, text);
+      } catch (error) {
+        // 開けた時点で中身は消えている。開けなかったときだけ、モデルが残る。
+        if (overwrites && (error as NodeJS.ErrnoException).syscall !== 'open') written = [];
+        throw error;
+      }
+      if (overwrites) written = [];
       written.push({ format: 'dsl', file: dsl });
     }
     const unresolved = diagram.resources.reduce(

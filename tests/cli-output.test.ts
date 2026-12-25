@@ -1,7 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
@@ -285,7 +294,28 @@ test('import は、途中で失敗しても、残ったファイルだけを out
     assert.deepEqual(failed.output.outputs, [{ format: 'model', file: 'model.json' }]);
     const same = await both([...base, out]);
     assert.deepEqual(same.output.outputs, [{ format: 'dsl', file: 'model.json' }]);
+    // 名前が違っても、リンクで同じファイルならモデルは残らない。
+    symlinkSync(out, join(folder, 'symbolic.infra'));
+    linkSync(out, join(folder, 'hard.infra'));
+    for (const name of ['symbolic.infra', 'hard.infra']) {
+      const { output } = await both([...base, join(folder, name)]);
+      assert.deepEqual(output.outputs, [{ format: 'dsl', file: name }]);
+    }
+    const apart = await both([...base, join(folder, 'apart.infra')]);
+    assert.deepEqual(
+      apart.output.outputs.map((o) => o.format),
+      ['model', 'dsl'],
+    );
   });
+});
+
+test('同じ ID が並んでも、元からある番号付きの ID とも重ならない', () => {
+  const report = exportReport('html', 'a.infra', 'a.html', ['a', 'b', 'c', 'd']);
+  ['x', 'x#2', 'x', 'x'].forEach((id, i) => (report.items[i].id = id));
+  assert.deepEqual(
+    read(formatReport('html', report)).items.map((i) => i.id),
+    ['x', 'x#2', 'x#3', 'x#4'],
+  );
 });
 
 test('部品ではない名前の違反は、同じ名前の部品ではなく関係する区画を指す', () => {
