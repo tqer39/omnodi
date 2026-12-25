@@ -474,7 +474,7 @@ export function exportReport(
     resultLabel: '書き出しを終えた',
     scope: { inputs: [input], lines: [], unread: [] },
     summary: { lines: [`${format.toUpperCase()} を保存しました: ${shownPath(output)}`] },
-    items: notices.map(({ code, text, lines = [], terms }, i) => ({
+    items: notices.map(({ code, text, lines = [], terms, places }, i) => ({
       id: `notice:${i + 1}`,
       kind: 'notice',
       status: 'notice',
@@ -486,7 +486,9 @@ export function exportReport(
       components: [],
       counted: true,
       code,
-      ...(terms ? { details: { terms } } : {}),
+      ...(terms || places
+        ? { details: { ...(terms ? { terms } : {}), ...(places ? { places } : {}) } }
+        : {}),
     })),
     outputs: [{ format, file: output }],
   };

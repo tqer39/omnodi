@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { codeInfoNotice, withoutCodeInfo } from '../src/core/code-info.js';
+import { codeInfoNotice, credentialNotice, withoutCodeInfo } from '../src/core/code-info.js';
 import { codeLikeCandidates, codeLikeTerms } from '../src/core/code-terms.js';
+import {
+  maskCredentials,
+  namedTexts,
+  scanCredentials,
+  scanNamed,
+} from '../src/core/credentials.js';
+import {
+  mergeNotices,
+  textCredentialNotice,
+  writtenTerms as termsOf,
+} from '../src/core/share-notice.js';
 import type { Diagram } from '../src/core/model.js';
 import { parseDSL } from '../src/core/parser.js';
 import { exportSVG } from '../src/core/static-svg.js';
@@ -160,9 +171,6 @@ test('図の文のアドレスとファイル名は、前に何が付いてい�
     ['~/infra/prod.auto.tfvars.json', '~/infra/prod.auto.tfvars.json'],
     ['/構成/本番.tf', '本番.tf'],
     ['a.tf と b.tfstate.backup', 'a.tf', 'b.tfstate'],
-    // 資格情報は写さない。
-    ['https://user:SENTINEL@git.example.com/infra/main.tf', 'git.example.com/infra/main.tf'],
-    ['https://user:SENTI!NEL@git.example.com/main.tf', 'git.example.com/main.tf'],
     ['module.py', 'module.py'],
     ['root.aws_s3_bucket.x', 'aws_s3_bucket.x'],
     ['root.module.shop.aws_s3_bucket.x', 'module.shop.aws_s3_bucket.x'],
@@ -177,6 +185,121 @@ test('図の文のアドレスとファイル名は、前に何が付いてい�
     ['api_gateway.example.com.aws_lb.main', 'api_gateway.example.com.aws_lb.main'],
   ])
     assert.deepEqual(codeLikeTerms(text), terms, text);
+});
+
+/** 秘密の検査が本物と間違えないよう、URL などには組み立てて入れる。 */
+const fake = 'db_pw.SENTINEL';
+const writtenTerms = (texts: string[]) => termsOf(texts.map((text) => ({ name: '', text })));
+test('資格情報は、語の形や書き方によらず、知らせに写さず、あることだけを伝える', () => {
+  for (const [text, ...terms] of [
+    [`postgres://admin:${fake}@db_host.example.com/x`],
+    [`接続先はpostgres://admin:${fake}@db/xです`],
+    [`admin:${fake}@db:5432`],
+    // パスワードに / ? , @ をそのまま書いたもの。
+    [`https://u:p/${fake}@h/main.tf`, 'h/main.tf'],
+    [`https://u:p?${fake}@h/x`],
+    [`https://u:p,${fake}@h/x`],
+    [`https://u:p@${fake}@h/x`],
+    [`https://a.example/x,https://u:${fake}@h/x`],
+    ['https://SENTINEL@git.example.com/infra/main.tf', 'git.example.com/infra/main.tf'],
+    [`https://h.example/x?token=${fake}`, 'https://h.example/x?…'],
+    [`jdbc:sqlserver://h;user=a;password=${fake}`],
+    [`password=${fake}`],
+    [`https://u:it's${fake}@h/x`],
+    [`https://u:say"${fake}@h/x`],
+    [`password=\${PASS};token=${fake}`],
+    // ? より後ろの @ を、ホストの区切りとみなさない。
+    [`https://u:p@h/x?payload=a@${fake}/private#infra/main.tf`, 'https://…@h/x?…'],
+    [`https://u:${fake}@[::1]/x`],
+    [`パスワード：${fake}`],
+    [`Authorization: Bearer ${fake}0123456789`],
+    ['AKIASENTINEL00000000'],
+  ]) {
+    const { masked, found } = scanCredentials(text);
+    assert.equal(found, true, text);
+    assert.doesNotMatch(masked, /SENTINEL/, text);
+    assert.deepEqual(writtenTerms([text]), terms, text);
+  }
+  // クエリは、資格情報らしくなくても写さない。語があることは URL で伝える。
+  assert.deepEqual(writtenTerms(['aws_lb.main https://h.example/x?file=infra/main.tf']), [
+    'aws_lb.main',
+    'https://h.example/x?…',
+  ]);
+});
+
+test('資格情報ではない書き方は、知らせない', () => {
+  for (const text of [
+    'https://git.example.com:8080/@scope/aws_lb.main',
+    'git@git.example.com:shop/infra.git',
+    'github.com:shop/infra@v1',
+    'nginx:1.2@sha256:0123456789abcdef',
+    'mailto:ops@example.com',
+    'https://[::1]/image@sha256:0123456789abcdef',
+    'password=${PASS}',
+    'arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:db-AbCdEf',
+    'secret=aws_secretsmanager_secret.db.arn',
+    'token=${TOKEN}',
+    'https://user:${DB_PASSWORD}@db.example.com/x',
+    'secretsmanager:GetSecretValue',
+    'tokenType=JWT',
+    'password: 未定',
+  ]) {
+    assert.equal(scanCredentials(text).found, false, text);
+    // 属性の名前が付いても変わらない。
+    assert.equal(scanNamed({ name: 'label', text }).found, false, text);
+  }
+  assert.equal(
+    maskCredentials('root.aws_s3_bucket.x と /infra/main.tf'),
+    'root.aws_s3_bucket.x と /infra/main.tf',
+  );
+});
+
+test('構成の図に残る資格情報は、値を出さずに場所を知らせる', () => {
+  const { diagram } = parseDSL(`diagram "例" {
+  aws.ec2 api "受付" meta.password="${fake}"
+  aws.rds db "postgres://admin:${fake}@db/x"
+  aws.s3 logs "記録"
+  api -> db id=main label="token=${fake}"
+}`);
+  const notices = [...codeInfoNotice(diagram!, 'svg'), ...credentialNotice(diagram!)];
+  assert.deepEqual(
+    notices.map((n) => n.code),
+    ['share.text-credential'],
+  );
+  assert.deepEqual(notices[0].places, ['部品 api', '部品 db', '線 main']);
+  // 値の型によらず、名前で分かる。
+  for (const value of [fake, [fake], 12345678]) {
+    const [item] = namedTexts({ key: 'password', value }).filter((t) => t.name === 'password');
+    assert.equal(scanNamed(item).found, true, String(value));
+  }
+  // ID に同じ語を書いていても、場所から値が分からない。
+  const [same] = textCredentialNotice([
+    { kind: '部品', id: 'SENTINEL', value: { id: 'SENTINEL', label: 'password=SENTINEL' } },
+  ]);
+  assert.deepEqual(same.places, ['部品（ID も資格情報と同じ語）']);
+  assert.doesNotMatch(JSON.stringify(notices), /SENTINEL/);
+});
+
+test('構成と合意用の図の両方に語があっても、同じ種類の知らせは 1 件にまとめる', () => {
+  const notice = (code: 'share.text-code' | 'share.text-credential', more: object) => ({
+    code,
+    text: '',
+    ...more,
+  });
+  const merged = mergeNotices([
+    notice('share.text-code', { terms: ['aws_lb.a', 'b.tf'] }),
+    notice('share.text-credential', { places: ['題名', '部品 a'] }),
+    notice('share.text-code', { terms: ['b.tf', 'aws_lb.c'] }),
+    notice('share.text-credential', { places: ['題名', '手順 b'] }),
+  ]);
+  assert.deepEqual(
+    merged.map((n) => n.terms ?? n.places),
+    [
+      ['aws_lb.a', 'b.tf', 'aws_lb.c'],
+      ['題名', '部品 a', '手順 b'],
+    ],
+  );
+  assert.match(merged[0].text, /aws_lb\.a、b\.tf、aws_lb\.c$/);
 });
 
 test('アドレスではないと分かる名前は知らせず、除くときは広く扱う', () => {
@@ -204,10 +327,17 @@ test('アドレスらしい語の判定は、長い文でもすぐ終わる', ()
     'a_b.c',
     'a_b.c[',
     'a_b.v1',
+    'a://',
+    'u:p@',
+    '?a=',
+    'https://a@',
+    'https://a?a_b.c',
     '1',
     '.tf',
     '構成.tf',
-  ])
+  ]) {
     codeLikeTerms(part.repeat(20_000));
+    writtenTerms([part.repeat(20_000)]);
+  }
   assert.ok(performance.now() - start < 2000);
 });
