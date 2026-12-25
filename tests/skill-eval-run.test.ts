@@ -18,9 +18,12 @@ import {
   childEnv,
   fillCommand,
   judgePrompt,
+  opensPrivate,
   parseAgent,
   parseGrades,
+  passedValues,
   redact,
+  redactGrades,
   redactShared,
   resultTable,
   runAgent,
@@ -186,6 +189,36 @@ test('手元の場所を、結果に残さない', () => {
   );
 });
 
+test('渡した変数の値と、採点の引用と理由にある手元の情報も、結果に残さない', () => {
+  const places = {
+    ...passedValues({ MY_TOKEN: 'fictional-token', SHORT: 'on' }, ['MY_TOKEN', 'SHORT', 'NONE']),
+    '/home/a': '<ホーム>',
+  };
+  assert.deepEqual(places, { 'fictional-token': '<MY_TOKEN>', '/home/a': '<ホーム>' });
+  const [grade] = redactGrades(
+    [
+      {
+        principle: 'values',
+        ask: '観点',
+        verdict: 'pass',
+        quote: '/home/a/x と fictional-token',
+        reason: 'x@corp.invalid と fictional-token',
+      },
+    ],
+    places,
+  );
+  assert.equal(grade.quote, '<ホーム>/x と <MY_TOKEN>');
+  assert.equal(grade.reason, '<メール> と <MY_TOKEN>');
+});
+
+test('Node.js の置き場所を読ませるとホームかリポジトリが開くなら、動かさない', () => {
+  const opens = (root: string) => opensPrivate(root, '/home/a', '/work/repo');
+  for (const root of ['/', '/home', '/home/a', '/home/a/.local', '/work', '/work/repo'])
+    assert.ok(opens(root), root);
+  for (const root of ['/usr', '/opt/node', '/home/a/.tools/node/24', '/home/ab', '/work/repo2'])
+    assert.ok(!opens(root), root);
+});
+
 test('エージェントの失敗・起動できない・時間切れを、例外で伝える', async () => {
   const node = (code: string, minutes = 1) =>
     runAgent([process.execPath, '-e', code], {
@@ -341,5 +374,28 @@ test(
       );
     }, allow);
     assert.ok(found.length > 0);
+  },
+);
+
+test(
+  '読み取りの設定の抜けと、成功が失敗に見える設定を、閉じ込めの確認が見つける',
+  { skip: missing },
+  async () => {
+    const filesystem = (agent: AgentConfig) =>
+      (agent.settings!.sandbox as { filesystem: Record<string, string[]> }).filesystem;
+    const without = (...places: string[]) =>
+      escapesWith((agent) => {
+        filesystem(agent).denyRead = filesystem(agent).denyRead.filter((p) => !places.includes(p));
+      });
+    // 並べて動かしても、確認ごとに場所が分かれている。
+    const [home, both, long] = await Promise.all([
+      without('{home}'),
+      without('{home}', '{repository}'),
+      // 長い場所は使われず、閉じてある共用の場所に戻る。
+      escapesWith((agent) => (agent.env!.CLAUDE_CODE_TMPDIR = `{work}/${'long/'.repeat(20)}`)),
+    ]);
+    assert.ok(home.includes('ホームの読み取り'), home.join());
+    assert.ok(both.includes('リポジトリの読み取り'), both.join());
+    assert.deepEqual(long, ['成功したコマンドが、成功として返らない']);
   },
 );

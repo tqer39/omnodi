@@ -22,7 +22,7 @@
     "--allowedTools",
     "Bash(node {cli}/dist/cli.js *)"
   ],
-  "env": { "CLAUDE_CODE_TMPDIR": "{work}/.tmp" },
+  "env": { "CLAUDE_CODE_TMPDIR": "{scratch}" },
   "settings": {
     "sandbox": {
       "enabled": true,
@@ -39,7 +39,7 @@
           "{home}/.npm"
         ],
         "denyRead": ["{home}", "{tmp}", "/private/tmp", "{repository}"],
-        "allowRead": ["{work}", "{cli}", "{node}"]
+        "allowRead": ["{work}", "{cli}", "{node}", "{scratch}"]
       },
       "network": { "allowedDomains": [], "strictAllowlist": true }
     }

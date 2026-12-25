@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
-import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { sandboxEscapes } from './skill-eval-sandbox.js';
@@ -171,8 +171,25 @@ export const runAgent = (
     );
   });
 
+/** 閉じ込めた中で node を動かすために、読み取りを許す場所。 */
+const nodeRoot = (): string => dirname(dirname(realpathSync(process.execPath)));
+/** 読み取りを許すと、ホームかリポジトリが開く場所か。ホームの直下も、広すぎるので含める。 */
+export const opensPrivate = (root: string, home: string, repo: string): boolean => {
+  const holds = (path: string): boolean => {
+    const way = relative(root, path);
+    return !isAbsolute(way) && way.split(/[\\/]/)[0] !== '..';
+  };
+  return holds(home) || holds(repo) || dirname(root) === home;
+};
+
+/** 実行中のエージェントの一時フォルダー。途中で止めたときも消す。 */
+const scratches = new Set<string>();
+const dropScratch = (folder: string): void => {
+  rmSync(folder, { recursive: true, force: true });
+  scratches.delete(folder);
+};
 /** 解くエージェントを、閉じ込めの設定に場所を埋めて動かす。 */
-export const runSolver = (
+export const runSolver = async (
   {
     agent,
     model,
@@ -183,9 +200,10 @@ export const runSolver = (
   input: string,
   more: Record<string, string> = {},
 ): Promise<string> => {
-  // 既定の一時フォルダーは閉じ込めた中からも書けるので、作業フォルダーの中に移す。
-  const temporary = join(work, '.tmp');
-  mkdirSync(temporary);
+  // 既定の一時フォルダーはほかのセッションと共用なので、専用のものを渡す。
+  // claude は長い場所を渡すと共用の場所に戻る。そこは閉じてあるので、成功したコマンドまで失敗になる。
+  const scratch = realpathSync(mkdtempSync('/tmp/omnodi-'));
+  scratches.add(scratch);
   const values = {
     model,
     work,
@@ -194,17 +212,22 @@ export const runSolver = (
     home: homedir(),
     uid: String(userInfo().uid),
     repository: realpathSync(repository),
-    node: dirname(dirname(realpathSync(process.execPath))),
+    node: nodeRoot(),
+    scratch,
   };
   const own = Object.fromEntries(
     Object.entries(agent.env ?? {}).map(([name, value]) => [name, fill(value, values)]),
   );
-  return runAgent(fillCommand(agent.solve, values, agent.settings), {
-    cwd: work,
-    env: childEnv(process.env, names, { TMPDIR: temporary, ...own, ...more }),
-    input,
-    minutes,
-  });
+  try {
+    return await runAgent(fillCommand(agent.solve, values, agent.settings), {
+      cwd: work,
+      env: childEnv(process.env, names, { TMPDIR: scratch, ...own, ...more }),
+      input,
+      minutes,
+    });
+  } finally {
+    dropScratch(scratch);
+  }
 };
 
 /** 採点の材料に入れるときの置き換え。引用を照合するときは元に戻す。 */
@@ -354,6 +377,21 @@ export const redact = (text: string, places: Record<string, string>): string =>
     .sort(([a], [b]) => b.length - a.length)
     .reduce((s, [path, name]) => s.replaceAll(path, name), text)
     .replace(/[\w.+-]+@(?!(?:[\w-]+\.)*example\.)[\w-]+(?:\.[\w-]+)+/g, '<メール>');
+/** 渡すと決めた変数の値も、結果には残さない。短い値は、ふつうの語の一部にも当たるので置き換えない。 */
+export const passedValues = (env: NodeJS.ProcessEnv, names: string[]): Record<string, string> =>
+  Object.fromEntries(
+    names.flatMap((name) => {
+      const value = env[name];
+      return value && value.length >= 5 ? [[value, `<${name}>`]] : [];
+    }),
+  );
+/** 採点する LLM が書いた文も、成果物と同じように置き換える。 */
+export const redactGrades = (grades: Grade[], places: Record<string, string>): Grade[] =>
+  grades.map((grade) => ({
+    ...grade,
+    quote: redact(grade.quote, places),
+    reason: redact(grade.reason, places),
+  }));
 /** HTML のテンプレートには第三者のライセンスの連絡先がある。後で検査し直せるよう、設計の部分だけを置き換える。 */
 export const redactShared = (
   html: string,
@@ -453,7 +491,10 @@ async function main(argv: string[]): Promise<void> {
   const env = (more?: Record<string, string>) => childEnv(process.env, extraEnv, more);
 
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'omnodi-eval-run-')));
-  const clean = (): void => rmSync(base, { recursive: true, force: true });
+  const clean = (): void => {
+    rmSync(base, { recursive: true, force: true });
+    for (const folder of scratches) dropScratch(folder);
+  };
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.once(signal, () => {
       for (const child of children) stop(child);
@@ -471,6 +512,10 @@ async function main(argv: string[]): Promise<void> {
     const tmp = realpathSync(tmpdir());
     const solving = { agent, model: models.solve, minutes, names: extraEnv };
     if (agent.probe) {
+      if (opensPrivate(nodeRoot(), homedir(), realpathSync(repository)))
+        throw new Error(
+          'Node.js の置き場所を読めるようにすると、ホームかリポジトリまで開くため、動かしません。Node.js を、ホームの直下より深い専用のフォルダーに入れてください。',
+        );
       const escapes = await sandboxEscapes(base, (places, more) =>
         runSolver({ ...solving, minutes: 2 }, places, '閉じ込めの確認', more),
       ).catch(() => {
@@ -479,7 +524,7 @@ async function main(argv: string[]): Promise<void> {
         );
       });
       if (escapes.length)
-        throw new Error(`閉じ込めが破れるため、動かしません（${escapes.join('、')}）。`);
+        throw new Error(`閉じ込めの確認に通らないため、動かしません（${escapes.join('、')}）。`);
     } else console.log('注意：閉じ込めを確かめていません。エージェントは利用者の権限で動きます。');
 
     const cli = join(base, 'cli');
@@ -531,6 +576,7 @@ async function main(argv: string[]): Promise<void> {
       // フォルダー名から、スキルの有無や評価であることを読み取らせない。
       const work = mkdtempSync(join(base, 'work-'));
       const places = {
+        ...passedValues(process.env, extraEnv),
         [work]: '<作業フォルダー>',
         [base]: '<一時フォルダー>',
         [tmp]: '<一時フォルダー>',
@@ -570,7 +616,7 @@ async function main(argv: string[]): Promise<void> {
           inspection.shared = JSON.stringify(data);
         }
         result.checks = inspection.lines.map((l) => ({ ...l, text: redact(l.text, places) }));
-        result.grades = await judge(
+        const grades = await judge(
           item,
           redact(judgePrompt(item, inspection, outputs), places),
           `${Object.values(outputs).join('\n')}\n${inspection.shared}`,
@@ -582,6 +628,7 @@ async function main(argv: string[]): Promise<void> {
               minutes,
             }),
         );
+        result.grades = redactGrades(grades, places);
       } catch (error) {
         result.error = redact(error instanceof Error ? error.message : String(error), places);
       } finally {
