@@ -337,8 +337,8 @@ export function fixFrom(
       : [...place.keys.keys()].find(
           (name) =>
             !Object.hasOwn(specs, name) &&
-            !isSecretAttribute(name, available) &&
-            (urlAttribute(name, available) ??
+            !isSecretAttribute(name, available, Object.keys(specs)) &&
+            (urlAttribute(name, available, Object.keys(specs)) ??
               certainName(name, available, attributeCertainty(name, available, specs))) ===
               attribute,
         );
@@ -500,24 +500,33 @@ const namesURL = (name: string): boolean =>
 export const isSecretName = (name: string): boolean => namesSecret(name) || namesURL(name);
 
 /** 「repository_url」のように、URL を書く属性の名前に url を足しただけの名前なら、その属性。 */
-function urlAttribute(name: string, names: readonly string[]): string | undefined {
+function urlAttribute(
+  name: string,
+  names: readonly string[],
+  /** すでに書いてあるものも含めた、使える属性。 */
+  supported: readonly string[],
+): string | undefined {
   if (!namesURL(name) || namesSecret(name)) return undefined;
   const stem = parts(name)
     .filter((word) => !/^ur[il]s?$/.test(word))
     .join('_')
     .replace(/ur[il]s?$/, '');
-  if (names.includes('repository') && !names.includes('url') && /^(?:repo|git)?$/.test(stem))
+  if (names.includes('repository') && !supported.includes('url') && /^(?:repo|git)?$/.test(stem))
     return 'repository';
+  // 値に資格情報がないことを検証する属性だけを、移す先にする。
   return certainName(
     stem,
-    names.filter((attribute) => attribute === 'repository' || attribute === 'endpoint'),
+    names.filter((attribute) => attribute === 'repository'),
   );
 }
-/** 使える属性の書き間違いと言い切れる名前。秘密の値そのものを表す名前は、近くても返さない。 */
-const intendedAttribute = (name: string, names: readonly string[]): string | undefined =>
-  certainName(name, names) ?? urlAttribute(name, names);
-export const isSecretAttribute = (name: string, names: readonly string[]): boolean =>
-  isSecretName(name) && intendedAttribute(name, names) === undefined;
+/** 使える属性の書き間違いと言い切れる名前は、秘密とみなさず属性名を直す。 */
+export const isSecretAttribute = (
+  name: string,
+  names: readonly string[],
+  supported: readonly string[] = names,
+): boolean =>
+  isSecretName(name) &&
+  (certainName(name, names) ?? urlAttribute(name, names, supported)) === undefined;
 const secretText = (name: string): string =>
   `${name} は秘密を表す名前なので、値をほかの属性・fact・コメントのどこにも移さず、属性ごと消す。実際の値を書いていたら、その値を無効にして作り直す。`;
 
@@ -541,7 +550,7 @@ export function unknownAttributeFix(
 ): DiagnosticFix {
   const names = Object.keys(specs).filter((key) => !place.keys.has(key));
   // 綴りの近い属性や fact へ移す案内は、秘密の値を図に残すことになる。
-  if (isSecretAttribute(name, names))
+  if (isSecretAttribute(name, names, Object.keys(specs)))
     return {
       action: 'remove',
       target: 'attribute',
@@ -550,7 +559,7 @@ export function unknownAttributeFix(
       location: place.keys.get(name)!,
       text: secretText(name),
     };
-  const url = urlAttribute(name, names);
+  const url = urlAttribute(name, names, Object.keys(specs));
   const { best, candidates } =
     url === undefined
       ? matching(name, names, attributeCertainty(name, names, specs))

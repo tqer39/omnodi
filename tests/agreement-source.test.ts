@@ -565,8 +565,11 @@ test('合意用の図の知らせに資格情報を写さず、場所だけを�
     'git.example.com/infra/main.tf',
   ]);
   assert.deepEqual(notices.find((n) => n.code === 'share.text-credential')!.places, [
-    ...new Set([`部品 ${agreement!.components[0].id}`, `部品 ${component.id}`]),
-    `手順 ${step.id}`,
+    ...new Set([
+      `合意用の図の部品 ${agreement!.components[0].id}`,
+      `合意用の図の部品 ${component.id}`,
+    ]),
+    `合意用の図の手順 ${step.id}`,
   ]);
 });
 

@@ -2,8 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { codeInfoNotice, credentialNotice, withoutCodeInfo } from '../src/core/code-info.js';
 import { codeLikeCandidates, codeLikeTerms } from '../src/core/code-terms.js';
-import { maskCredentials, scanCredentials } from '../src/core/credentials.js';
-import { mergeNotices, writtenTerms } from '../src/core/share-notice.js';
+import {
+  maskCredentials,
+  namedTexts,
+  scanCredentials,
+  scanNamed,
+} from '../src/core/credentials.js';
+import {
+  mergeNotices,
+  textCredentialNotice,
+  writtenTerms as termsOf,
+} from '../src/core/share-notice.js';
 import type { Diagram } from '../src/core/model.js';
 import { parseDSL } from '../src/core/parser.js';
 import { exportSVG } from '../src/core/static-svg.js';
@@ -180,6 +189,7 @@ test('図の文のアドレスとファイル名は、前に何が付いてい�
 
 /** 秘密の検査が本物と間違えないよう、URL などには組み立てて入れる。 */
 const fake = 'db_pw.SENTINEL';
+const writtenTerms = (texts: string[]) => termsOf(texts.map((text) => ({ name: '', text })));
 test('資格情報は、語の形や書き方によらず、知らせに写さず、あることだけを伝える', () => {
   for (const [text, ...terms] of [
     [`postgres://admin:${fake}@db_host.example.com/x`],
@@ -195,6 +205,12 @@ test('資格情報は、語の形や書き方によらず、知らせに写さ�
     [`https://h.example/x?token=${fake}`, 'https://h.example/x?…'],
     [`jdbc:sqlserver://h;user=a;password=${fake}`],
     [`password=${fake}`],
+    [`https://u:it's${fake}@h/x`],
+    [`https://u:say"${fake}@h/x`],
+    [`password=\${PASS};token=${fake}`],
+    // ? より後ろの @ を、ホストの区切りとみなさない。
+    [`https://u:p@h/x?payload=a@${fake}/private#infra/main.tf`, 'https://…@h/x?…'],
+    [`https://u:${fake}@[::1]/x`],
     [`パスワード：${fake}`],
     [`Authorization: Bearer ${fake}0123456789`],
     ['AKIASENTINEL00000000'],
@@ -218,6 +234,8 @@ test('資格情報ではない書き方は、知らせない', () => {
     'github.com:shop/infra@v1',
     'nginx:1.2@sha256:0123456789abcdef',
     'mailto:ops@example.com',
+    'https://[::1]/image@sha256:0123456789abcdef',
+    'password=${PASS}',
     'arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:db-AbCdEf',
     'secret=aws_secretsmanager_secret.db.arn',
     'token=${TOKEN}',
@@ -225,8 +243,11 @@ test('資格情報ではない書き方は、知らせない', () => {
     'secretsmanager:GetSecretValue',
     'tokenType=JWT',
     'password: 未定',
-  ])
+  ]) {
     assert.equal(scanCredentials(text).found, false, text);
+    // 属性の名前が付いても変わらない。
+    assert.equal(scanNamed({ name: 'label', text }).found, false, text);
+  }
   assert.equal(
     maskCredentials('root.aws_s3_bucket.x と /infra/main.tf'),
     'root.aws_s3_bucket.x と /infra/main.tf',
@@ -246,6 +267,16 @@ test('構成の図に残る資格情報は、値を出さずに場所を知ら�
     ['share.text-credential'],
   );
   assert.deepEqual(notices[0].places, ['部品 api', '部品 db', '線 main']);
+  // 値の型によらず、名前で分かる。
+  for (const value of [fake, [fake], 12345678]) {
+    const [item] = namedTexts({ key: 'password', value }).filter((t) => t.name === 'password');
+    assert.equal(scanNamed(item).found, true, String(value));
+  }
+  // ID に同じ語を書いていても、場所から値が分からない。
+  const [same] = textCredentialNotice([
+    { kind: '部品', id: 'SENTINEL', value: { id: 'SENTINEL', label: 'password=SENTINEL' } },
+  ]);
+  assert.deepEqual(same.places, ['部品（ID も資格情報と同じ語）']);
   assert.doesNotMatch(JSON.stringify(notices), /SENTINEL/);
 });
 

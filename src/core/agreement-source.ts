@@ -17,7 +17,7 @@ import {
   traceStates,
   traceItemStates,
 } from './agreement-names.js';
-import { namedTexts } from './credentials.js';
+import { namedTexts, type NamedText } from './credentials.js';
 import type { FixHint } from './diagnostic-fix.js';
 import {
   maskNotice,
@@ -528,21 +528,21 @@ export function agreementSourceSummary(agreement: Agreement): string[] {
 }
 
 /** 読み手に見える文。公開と明示した情報の欄と、画面に出ない ID は対象にしない。 */
-const sharedTexts = (shared: Agreement, title: string, skipped: string[]): string[] => [
-  title,
+const sharedTexts = (shared: Agreement, title: string, skipped: string[]): NamedText[] => [
+  { name: '', text: title },
   ...namedTexts(shared, ['sources', 'code', 'id', 'branch', 'source', 'target', ...skipped]),
 ];
 /** 資格情報は、公開と書いた欄や code にあっても知らせる。 */
 function sharedPlaces({ components, flows, ...rest }: Agreement, title: string): SharedPlace[] {
   return [
-    ['題名', title],
-    ['合意用の図', rest],
-    ...components.map((c): SharedPlace => [`部品 ${c.id}`, c]),
-    ...flows.flatMap(({ chapters, ...flow }): SharedPlace[] => [
-      [`流れ ${flow.id}`, flow],
-      ...chapters.flatMap(({ steps, ...chapter }): SharedPlace[] => [
-        [`章 ${chapter.id}`, chapter],
-        ...steps.map((s): SharedPlace => [`手順 ${s.id}`, s]),
+    { kind: '題名', value: title },
+    { kind: '合意用の図', value: rest },
+    ...components.map((c) => ({ kind: '合意用の図の部品', id: c.id, value: c })),
+    ...flows.flatMap(({ chapters, ...flow }) => [
+      { kind: '合意用の図の流れ', id: flow.id, value: flow },
+      ...chapters.flatMap(({ steps, ...chapter }) => [
+        { kind: '合意用の図の章', id: chapter.id, value: chapter },
+        ...steps.map((s) => ({ kind: '合意用の図の手順', id: s.id, value: s })),
       ]),
     ]),
   ];
@@ -578,7 +578,9 @@ function remainingSourceTerms(original: Agreement, shared: Agreement, title: str
   // 短い語は普通の文にも現れるため、知らせる対象を 4 文字以上に絞る。
   return [...new Set(terms)].filter(
     (term): term is string =>
-      term !== undefined && term.length >= 4 && texts.some((value) => value.includes(term)),
+      term !== undefined &&
+      term.length >= 4 &&
+      texts.some(({ text: value }) => value.includes(term)),
   );
 }
 

@@ -530,6 +530,9 @@ test('repository_url のような名前は、秘密とみなさず repository �
       assert.doesNotMatch(fix.text, /秘密|meta\./, name);
     }
   }
+  // url を書ける宣言では、別の url を repository に変えない。
+  const both = diagnose('diagram "例" { aws.ecs a url="/a" Url="/b" }');
+  assert.equal(both.find((d) => d.code === 'attribute.unknown')!.fixes![0].action, 'remove');
   // 名前が近くても、秘密の値そのものを表す名前と、ほかの URL は残さない。
   for (const name of [
     'repository_token',

@@ -40,10 +40,10 @@ export function codeInfoNotice(
     ];
   return textCodeNotice(
     writtenTerms([
-      diagram.title,
-      ...resources.flatMap((r) => [r.label, ...namedTexts(r.attributes), ...(r.unresolved ?? [])]),
+      { name: '', text: diagram.title },
+      ...resources.flatMap((r) => namedTexts([r.label, r.attributes, r.unresolved])),
       ...diagram.connections.flatMap((c) => namedTexts(c.attributes)),
-      ...diagram.views.map((v) => v.label ?? ''),
+      ...diagram.views.flatMap((v) => namedTexts(v.label)),
     ]),
   );
 }
@@ -51,10 +51,10 @@ export function codeInfoNotice(
 /** 書き出しに残る構成の文に、資格情報らしいものがあれば知らせる。 */
 export function credentialNotice({ title, resources, connections, views }: Diagram): ShareNotice[] {
   return textCredentialNotice([
-    ['題名', title],
-    ...resources.map((r): [string, unknown] => [`部品 ${r.id}`, r]),
-    ...connections.map((c): [string, unknown] => [`線 ${c.id}`, c]),
-    ...views.map((v): [string, unknown] => [`view ${v.id}`, v]),
+    { kind: '題名', value: title },
+    ...resources.map((r) => ({ kind: '部品', id: r.id, value: r })),
+    ...connections.map((c) => ({ kind: '線', id: c.id, value: c })),
+    ...views.map((v) => ({ kind: 'view', id: v.id, value: v })),
   ]);
 }
 

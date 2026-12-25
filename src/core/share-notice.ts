@@ -1,5 +1,5 @@
 import { codeLikeTerms } from './code-terms.js';
-import { maskCredentials, namedTexts, scanCredentials } from './credentials.js';
+import { maskCredentials, namedTexts, scanNamed, type NamedText } from './credentials.js';
 
 /**
  * 書き出しの知らせの種類。JSON の items[].code に出すので、名前と意味を変えない。
@@ -35,14 +35,19 @@ export interface ShareNotice {
 }
 
 /** 図の中の場所と、そこに書いた値。 */
-export type SharedPlace = [place: string, value: unknown];
+export interface SharedPlace {
+  kind: string;
+  id?: string;
+  value: unknown;
+}
 
 const unique = (items: string[]): string[] => [...new Set(items)];
 /** 図の文から、アドレスかファイル名に見える語を集める。資格情報は写さない。 */
-export const writtenTerms = (texts: string[]): string[] =>
+export const writtenTerms = (texts: NamedText[]): string[] =>
   unique(
-    texts.flatMap((text) => {
-      const masked = maskCredentials(text);
+    texts.flatMap((item) => {
+      const { text } = item;
+      const { masked } = scanNamed(item);
       const terms = codeLikeTerms(masked);
       if (codeLikeTerms(text).length <= terms.length) return terms;
       // ? か # の後ろにある語は、値を出さずに URL で示す。
@@ -67,9 +72,29 @@ const credentialNotice = (places: string[]): ShareNotice => ({
   places,
   text: `注意：パスワードやトークンなどの資格情報らしいものが、図の文に残ります。書き出したものを渡さず、図から消して書き出し直してください。実際の値なら、その値を無効にして作り直してください。場所：${places.join('、')}`,
 });
+/** ほかの語の一部ではなく、語の全体として含むか。 */
+const hasWord = (text: string, word: string): boolean =>
+  text
+    .split(word)
+    .some(
+      (before, i, all) => i + 1 < all.length && !/\w$/.test(before) && !/^\w/.test(all[i + 1]!),
+    );
 export const textCredentialNotice = (shared: SharedPlace[]): ShareNotice[] => {
-  const places = shared.flatMap(([place, value]) =>
-    namedTexts(value).some((text) => scanCredentials(text).found) ? [maskCredentials(place)] : [],
+  const hidden: { text: string; masked: string }[] = [];
+  const found = shared.filter(({ value }) => {
+    const secrets = namedTexts(value).flatMap((item) => {
+      const { masked, found: secret } = scanNamed(item);
+      return secret ? [{ text: item.text, masked }] : [];
+    });
+    hidden.push(...secrets);
+    return secrets.length > 0;
+  });
+  // 値と同じ語を ID にも書いていると、場所から値が分かる。
+  const revealing = (id: string): boolean =>
+    maskCredentials(id) !== id ||
+    hidden.some(({ text, masked }) => hasWord(text, id) && !hasWord(masked, id));
+  const places = found.map(({ kind, id }) =>
+    id === undefined ? kind : revealing(id) ? `${kind}（ID も資格情報と同じ語）` : `${kind} ${id}`,
   );
   return places.length ? [credentialNotice(unique(places))] : [];
 };
