@@ -38,7 +38,7 @@
     "test:icons": "mise run test:icons"
   },
   "dependencies": {
-    "@aws-sdk/client-bedrock-runtime": "3.1161.0",
+    "@aws-sdk/client-bedrock-runtime": "3.1189.0",
     "@mlc-ai/web-llm": "0.2.89",
     "@napi-rs/keyring": "2.1.2",
     "@xyflow/react": "12.12.1",
@@ -50,14 +50,14 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@types/node": "26.6.6",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "ajv": "8.20.0",
     "esbuild": "0.28.2",
     "markdownlint": "0.42.2",
-    "oxfmt": "0.78.0",
+    "oxfmt": "0.82.0",
     "oxlint": "1.92.0",
     "tsx": "4.23.15",
     "vite": "8.3.8"
