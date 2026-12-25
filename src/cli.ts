@@ -42,7 +42,7 @@ import {
 } from './core/inspection.js';
 import { addAgreementAttack, addBoardAttack } from './core/attack-reach.js';
 
-const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID] [--attack true|false]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  reconcile <agreement.infra> --code <model.json> [--code ...] [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n    --attack true は、入口から機密データに届くまでに乗っ取る台数の点検を足します。図の線だけで 1 台以下なら「問題あり」、止めると書かれていない所や分からない所があれば「判断できない」です。既定は false です。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  reconcile: 合意用の図の部品を、code に書いた Terraform のアドレスで、import --out の JSON と照合します。手順（通信・認証・権限）は照合しません。終了コードは 0=差がない、2=差がある（判断できない項目があっても 2）、3=差は見つからないが判断できない項目がある（または照合した部品がない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
+const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID] [--attack true|false]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  reconcile <agreement.infra> --code <model.json> [--code ...] [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false] [--attack true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n    --attack true は、入口から機密データに届くまでに乗っ取る台数の点検を足します。html・svg では --perspective security のときに印と表を出します。図の線だけで 1 台以下なら「問題あり」、止めると書かれていない所や分からない所があれば「判断できない」です。既定は false です。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  reconcile: 合意用の図の部品を、code に書いた Terraform のアドレスで、import --out の JSON と照合します。手順（通信・認証・権限）は照合しません。終了コードは 0=差がない、2=差がある（判断できない項目があっても 2）、3=差は見つからないが判断できない項目がある（または照合した部品がない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
 export async function loadDiagram(path: string): Promise<Diagram> {
   const source = await readFile(path, 'utf8');
@@ -270,8 +270,12 @@ async function main(args: string[]) {
     )
   )
     throw new Error('合意用の書き出し指定は html または svg で使ってください。');
-  if (options['--attack'] !== undefined && command !== 'inspect')
-    throw new Error('--attack は inspect で指定してください。');
+  if (
+    options['--attack'] !== undefined &&
+    command !== 'inspect' &&
+    !(['html', 'svg'].includes(command) && options['--style'] === 'agreement')
+  )
+    throw new Error('--attack は inspect か、html・svg の --style agreement で指定してください。');
   if (command === 'inspect') {
     if (Object.keys(options).some((key) => key !== '--chapter' && key !== '--attack'))
       throw new Error('inspect に指定できるのは --chapter と --attack だけです。');
@@ -336,6 +340,7 @@ async function main(args: string[]) {
       detail: options['--detail'],
       allowFree: options['--allow-free'],
       singlePoints: options['--single-points'],
+      attack: options['--attack'],
       includePrivateSource: options['--include-private-source'],
       notify,
     });

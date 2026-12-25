@@ -1,6 +1,12 @@
 import { boardNodes, type AWSBoard, type BoardKind } from './aws-board.js';
 import { boardFlowGraph } from './aws-board-failure.js';
-import type { CheckResult, InspectionReport } from './inspection.js';
+import {
+  checkStatusLabels,
+  inspectionScopeLine,
+  inspectionSummaryLine,
+  type CheckResult,
+  type InspectionReport,
+} from './inspection.js';
 import type { Agreement, AgreementChapter, AgreementComponent, AgreementStep } from './model.js';
 
 /**
@@ -55,6 +61,15 @@ export interface AttackReach {
   tentative: boolean;
 }
 
+/** 経路を、描いた線の向きの組に分ける。 */
+const routePairs = (route: AttackStep[]) =>
+  route
+    .slice(1)
+    .map((step, i) =>
+      step.via === 'reverse'
+        ? { via: step.via, source: step.id, target: route[i].id }
+        : { via: step.via!, source: route[i].id, target: step.id },
+    );
 /** ID には ':' や '/' を含められるため、区切りに使えない文字でつなぐ。 */
 const pairKey = (source: string, target: string) => `${source}\n${target}`;
 
@@ -267,16 +282,8 @@ export function attackReaches(graph: AttackGraph, whole?: AttackGraph): AttackRe
   const wholeVisits = whole && spread(whole, wholeIndex!, lowest);
 
   /** 経路のとなり合う部品の組。機密データから受ける線は、向きを戻して返す。 */
-  const pairs = (route: AttackStep[]) =>
-    route
-      .slice(1)
-      .map((step, i) =>
-        step.via === 'reverse'
-          ? { via: step.via, source: step.id, target: route[i].id }
-          : { via: step.via!, source: route[i].id, target: step.id },
-      );
   const linesOf = (route: AttackStep[]) =>
-    pairs(route).flatMap((p) =>
+    routePairs(route).flatMap((p) =>
       p.via === 'assumed'
         ? []
         : (index.out.get(p.source) ?? []).filter((l) => l.target === p.target),
@@ -309,7 +316,8 @@ export function attackReaches(graph: AttackGraph, whole?: AttackGraph): AttackRe
         for (const goal of goals) add(id, goal);
     }
     for (const route of routes)
-      for (const pair of pairs(route)) if (pair.via === 'assumed') add(pair.source, pair.target);
+      for (const pair of routePairs(route))
+        if (pair.via === 'assumed') add(pair.source, pair.target);
     return [...missing.values()];
   };
 
@@ -437,6 +445,25 @@ export function attackRouteText(route: AttackStep[], label: (id: string) => stri
     })
     .join('');
 }
+/** 表の 1 行。CLI の 1 行も同じ文から作り、画面と食い違わせない。 */
+export interface AttackRow {
+  target: string;
+  label: string;
+  status: CheckResult['status'];
+  result: string;
+  route: string;
+  unclear: string[];
+}
+const reachText = (reach: AttackReach): string =>
+  reach.status === 'pass'
+    ? '図の設計では 2 台以上'
+    : countText(reach.count, reach.status === 'fail');
+const routeText = (reach: AttackReach, label: (id: string) => string): string =>
+  reach.route.length
+    ? `${attackRouteText(reach.route, label)}${reach.tentative ? '。経路に「許可が必要（仮）」の手順を含む' : ''}`
+    : '';
+const tentativeTrust = (names: string[]): string[] =>
+  names.length ? [`信頼の段階が仮の部品：${names.join('、')}`] : [];
 function reachResult(
   reach: AttackReach,
   id: string,
@@ -445,20 +472,17 @@ function reachResult(
   /** 信頼の段階が仮の、入口と機密データの部品。 */
   tentative: string[] = [],
 ): CheckResult {
-  const route = reach.route.length
-    ? `${attackRouteText(reach.route, label)}${reach.tentative ? '。経路に「許可が必要（仮）」の手順を含む' : ''}`
-    : '';
+  const route = routeText(reach, label);
   return {
     id,
     label: `${label(reach.target)}に届くまでの台数${where}`,
     group: 'other',
     status: reach.status,
     note: [
-      ...(reach.status === 'pass'
-        ? ['図の設計では 2 台以上']
-        : [countText(reach.count, reach.status === 'fail'), ...reach.reasons]),
+      reachText(reach),
+      ...(reach.status === 'pass' ? [] : reach.reasons),
       ...(route ? [`経路：${route}`] : []),
-      ...(tentative.length ? [`信頼の段階が仮の部品：${tentative.join('、')}`] : []),
+      ...tentativeTrust(tentative),
     ].join('。'),
   };
 }
@@ -576,61 +600,191 @@ const withAttack = (
     })),
   ],
 });
+/** 1 つの章の判定。機密データごとの結果と、機密や段階が書かれていないという項目を分けて返す。 */
+function chapterAttack(agreement: Agreement, chapter: AgreementChapter) {
+  const label = (id: string) => agreement.components.find((c) => c.id === id)?.label ?? id;
+  const where = `（章「${chapter.label}」）`;
+  const components = agreement.components.filter((c) => chapter.components.includes(c.id));
+  const missing = (id: string, name: string, note: string): CheckResult => ({
+    id: `${id}:${chapter.id}`,
+    label: `${name}${where}`,
+    group: 'other',
+    status: 'unknown',
+    note,
+  });
+  if (!components.some((c) => trustOf(c) === 'confidential'))
+    return {
+      reaches: [],
+      others: [
+        missing(
+          'attack',
+          '機密データに届くまでの台数',
+          '機密の部品が未定（信頼の段階が「機密」の部品がない）',
+        ),
+      ],
+    };
+  const untrusted = components.filter((c) => trustOf(c) === undefined);
+  return {
+    reaches: agreementAttackReaches(agreement, chapter).map((reach) => {
+      const tentative = components
+        .filter(
+          (c) =>
+            (c.id === reach.target || trustOf(c) === 'external') &&
+            c.facts.some((f) => f.key === 'trustLevel' && f.state === 'tentative'),
+        )
+        .map((c) => c.label);
+      return {
+        reach,
+        result: reachResult(reach, `attack:${chapter.id}:${reach.target}`, where, label, tentative),
+        row: {
+          target: reach.target,
+          label: oneLine(label(reach.target)),
+          status: reach.status,
+          result: reachText(reach),
+          route: oneLine(routeText(reach, label)),
+          unclear: [
+            ...(reach.status === 'pass' ? [] : reach.reasons),
+            ...tentativeTrust(tentative),
+          ].map(oneLine),
+        } satisfies AttackRow,
+      };
+    }),
+    others: untrusted.length
+      ? [
+          missing(
+            'attack-trust',
+            '信頼の段階が書かれていない部品',
+            `${untrusted.map((c) => c.label).join('、')}：入口か機密データかが図にない`,
+          ),
+        ]
+      : [],
+  };
+}
 /** 点検の結果に「乗っ取りの届き方」を足す。選んだときだけ呼び、元の結果は変えない。 */
 export function addAgreementAttack(
   report: InspectionReport,
   agreement: Agreement,
   chapterId?: string,
 ): InspectionReport {
-  const label = (id: string) => agreement.components.find((c) => c.id === id)?.label ?? id;
   const results = agreement.flows
     .flatMap((f) => f.chapters)
     .filter((c) => chapterId === undefined || c.id === chapterId)
     .flatMap((chapter): CheckResult[] => {
-      const where = `（章「${chapter.label}」）`;
-      const components = agreement.components.filter((c) => chapter.components.includes(c.id));
-      if (!components.some((c) => trustOf(c) === 'confidential'))
-        return [
-          {
-            id: `attack:${chapter.id}`,
-            label: `機密データに届くまでの台数${where}`,
-            group: 'other',
-            status: 'unknown',
-            note: '機密の部品が未定（信頼の段階が「機密」の部品がない）',
-          },
-        ];
-      const untrusted = components.filter((c) => trustOf(c) === undefined);
-      return [
-        ...agreementAttackReaches(agreement, chapter).map((reach) =>
-          reachResult(
-            reach,
-            `attack:${chapter.id}:${reach.target}`,
-            where,
-            label,
-            components
-              .filter(
-                (c) =>
-                  (c.id === reach.target || trustOf(c) === 'external') &&
-                  c.facts.some((f) => f.key === 'trustLevel' && f.state === 'tentative'),
-              )
-              .map((c) => c.label),
-          ),
-        ),
-        ...(untrusted.length
-          ? [
-              {
-                id: `attack-trust:${chapter.id}`,
-                label: `信頼の段階が書かれていない部品${where}`,
-                group: 'other' as const,
-                status: 'unknown' as const,
-                note: `${untrusted.map((c) => c.label).join('、')}：入口か機密データかが図にない`,
-              },
-            ]
-          : []),
-      ];
+      const { reaches, others } = chapterAttack(agreement, chapter);
+      return [...reaches.map((r) => r.result), ...others];
     });
   return withAttack(report, agreementAttackUnread, results);
 }
+
+/** 図に付ける印。▲/△ と取り違えないよう、記号も文字も分ける。 */
+export interface AttackMark {
+  kind: 'reached' | 'assumed' | 'foothold';
+  text: string;
+}
+/** 図に線のある、経路の 1 区間。向きは描いた線の向き。 */
+export interface AttackSegment {
+  source: string;
+  target: string;
+}
+export interface AgreementAttackView {
+  report: InspectionReport;
+  rows: AttackRow[];
+  /** 機密や段階が書かれていないなど、機密データごとの行にならない項目。 */
+  others: CheckResult[];
+  /** 機密データの部品がほかの経路の足がかりにもなるときは、印を 2 つ持つ。 */
+  marks: Map<string, AttackMark[]>;
+  segments: AttackSegment[];
+}
+/** 合意用の図の画面と書き出しに使う、1 つの章の結果。 */
+export function agreementAttackView(
+  agreement: Agreement,
+  chapter: AgreementChapter,
+): AgreementAttackView {
+  const { reaches, others } = chapterAttack(agreement, chapter);
+  const marks = new Map<string, AttackMark[]>();
+  for (const { reach } of reaches)
+    if (reach.status !== 'pass')
+      marks.set(reach.target, [
+        reach.status === 'fail'
+          ? { kind: 'reached', text: `◆ ${reachText(reach)}` }
+          : { kind: 'assumed', text: `◇ ${reachText(reach)}` },
+      ]);
+  for (const id of new Set(
+    reaches.flatMap(({ reach }) => reach.route.filter((s) => s.taken).map((s) => s.id)),
+  ))
+    marks.set(id, [
+      ...(marks.get(id) ?? []),
+      { kind: 'foothold', text: '● 乗っ取られると機密に届く' },
+    ]);
+  const segments = new Map<string, AttackSegment>();
+  for (const { reach } of reaches)
+    for (const { via, source, target } of routePairs(reach.route))
+      if (via !== 'assumed') segments.set(pairKey(source, target), { source, target });
+  return {
+    report: withAttack(
+      { mode: '合意用の図', unread: ['IAM の中身', '実際の設定', '通信の成立'], results: [] },
+      agreementAttackUnread,
+      [...reaches.map((r) => r.result), ...others],
+    ),
+    rows: reaches.map((r) => r.row),
+    others: others.map((r) => ({ ...r, label: oneLine(r.label), note: oneLine(r.note ?? '') })),
+    marks,
+    segments: [...segments.values()],
+  };
+}
+
+/** 印の読み方と、図に出せなかった印と線。画面と SVG で同じ文を出す。 */
+export function attackLegend(
+  view: AgreementAttackView,
+  label: (id: string) => string,
+  /** この観点の図に出ている部品か。 */
+  shown: (id: string) => boolean,
+  /** この観点の図に線がある区間か。 */
+  drawn: (segment: AttackSegment) => boolean,
+): string[] {
+  const kinds = new Set([...view.marks.values()].flat().map((m) => m.kind));
+  const outside = [...view.marks].filter(([id]) => !shown(id));
+  const missing = view.segments.filter((s) => !drawn(s));
+  return [
+    inspectionScopeLine(view.report),
+    inspectionSummaryLine(view.report),
+    ...view.others.map((r) => `${checkStatusLabels[r.status]}：${r.label}：${r.note}`),
+    ...(kinds.has('reached')
+      ? ['◆（太枠と左右の太い帯）：図の線だけで、乗っ取りが 1 台以下で届く機密データ']
+      : []),
+    ...(kinds.has('assumed')
+      ? [
+          '◇（太枠と左右の細い線）：止めると書かれていない所は届くとみなすなど、図からは 2 台以上と判断できない機密データ',
+        ]
+      : []),
+    ...(kinds.has('foothold')
+      ? ['●（太枠と左の帯）：表の経路で乗っ取る部品。経路は機密データごとに 1 つだけ示す']
+      : []),
+    ...(view.segments.length > missing.length
+      ? ['太線と大きい矢じり：表の経路のうち、図に描いた線']
+      : []),
+    ...(outside.length
+      ? [
+          `この観点の図に出ていない部品の印：${outside.map(([id, marks]) => `${label(id)}（${marks.map((m) => m.text).join('・')}）`).join('、')}`,
+        ]
+      : []),
+    ...(missing.length
+      ? [
+          `この観点の図に線がない経路：${missing.map((s) => `${label(s.source)} → ${label(s.target)}`).join('、')}`,
+        ]
+      : []),
+  ].map(oneLine);
+}
+export const attackTableHeadings = ['機密データ', '結果', '経路', '分からないところ'] as const;
+export const attackTableNote =
+  '［ ］が乗っ取る部品、← は機密データから受ける線です。図の設計から数えた台数で、実際の通信や権限は確かめていません。';
+/** 表の 1 行のセル。空のままにせず、ないことを書く。 */
+export const attackCells = (row: AttackRow): string[][] => [
+  [row.label],
+  [row.result],
+  [row.route || '示せる経路なし'],
+  row.unclear.length ? row.unclear : ['なし'],
+];
 
 const boardAttackKinds: Partial<Record<BoardKind, AttackKind>> = {
   ecs: 'compute',

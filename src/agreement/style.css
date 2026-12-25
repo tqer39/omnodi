@@ -946,6 +946,36 @@ nav button {
   fill: none;
   stroke-width: 1.5;
 }
+/* 乗っ取りの届き方は、▲/△ の二重枠ではなく、部品の縁の内側の縦の帯で示す。 */
+.node:is(.attack-foothold, .attack-assumed, .attack-reached) > rect {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+.node.attack-reached > rect {
+  stroke: var(--danger);
+  stroke-width: 3.5;
+}
+.node .attack-bar {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 4;
+  stroke-dasharray: none;
+}
+.node.attack-assumed .attack-bar {
+  stroke-width: 1.5;
+}
+.node.attack-reached .attack-bar {
+  stroke: var(--danger);
+}
+.edge.attack-route > path:first-of-type {
+  stroke-width: 4;
+}
+.attack-arrow path {
+  fill: var(--ink);
+}
+.edge.attack-route:not(.active) > path:first-of-type {
+  stroke: var(--ink);
+}
 .inspection-scope {
   margin: 0 12px 8px;
   padding: 4px 8px;
@@ -996,15 +1026,14 @@ nav button {
 }
 
 /* 部品が止まったら影響する流れの表。狭い欄でも 3 列のまま折り返して読む。 */
-.stop-table table {
+:is(.stop-table, .attack-table) table {
   width: 100%;
   max-width: 960px;
   border-collapse: collapse;
   font-size: 14px;
   table-layout: fixed;
 }
-.stop-table th,
-.stop-table td {
+:is(.stop-table, .attack-table) :is(th, td) {
   padding: 6px 8px;
   border: 1px solid var(--line);
   text-align: left;
@@ -1025,4 +1054,50 @@ nav button {
 }
 .stop-table tr.stop td:nth-child(2) {
   font-weight: 700;
+}
+
+.attack-table :is(th, td):first-child {
+  width: 17%;
+}
+.attack-table :is(th, td):nth-child(2) {
+  width: 19%;
+}
+.attack-table :is(th, td) span {
+  display: block;
+}
+.attack-table tr.fail td:nth-child(2) {
+  font-weight: 700;
+}
+@media (max-width: 700px) {
+  /* 操作欄の行を増やして図の枠を低くしないよう、この観点では押せないボタンと入れ替える。 */
+  #single-points:disabled:has(+ #attack-reach) {
+    display: none;
+  }
+  /* 1 文字長い分を余白で補い、入れ替えたボタンと同じ幅にする。 */
+  .toolbar #attack-reach {
+    padding-inline: 4px;
+  }
+  .attack-table :is(table, tbody, tr, th, td) {
+    display: block;
+    width: auto;
+  }
+  .attack-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .attack-table tbody tr {
+    margin-bottom: 8px;
+  }
+  .attack-table tbody :is(th, td):is(:first-child, :nth-child(2), :nth-child(n)) {
+    width: auto;
+  }
+  .attack-table tbody :is(th, td)::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-weight: 400;
+  }
 }

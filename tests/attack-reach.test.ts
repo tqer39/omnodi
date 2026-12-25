@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import {
   addAgreementAttack,
   addBoardAttack,
+  agreementAttackView,
+  attackLegend,
   attackReaches,
   type AttackGraph,
   type AttackKind,
@@ -497,6 +499,7 @@ test('同梱の見本と、必要な「止める」がある普通の構成の�
       ]),
   );
   assert.deepEqual(statuses, {
+    'attack-open': ['unknown', 'fail'],
     attack: ['pass'],
     audience: ['unknown'],
     branch: ['unknown'],
@@ -821,6 +824,66 @@ test('inspect --attack は選んだときだけ点検を足し、終了コード
     ['inspect', board, '--attack'],
     ['validate', board, '--attack', 'true'],
     ['svg', board, '--attack', 'true', '--out', 'unused.svg'],
+    ...[
+      ['network', 'true'],
+      ['security', 'yes'],
+    ].map(([perspective, attack]) => [
+      ...['html', 'examples/agreement-attack.infra', '--style', 'agreement'],
+      ...['--perspective', perspective, '--attack', attack, '--out', 'unused.html'],
+    ]),
   ])
     assert.equal(run(...args).status, 1, args.join(' '));
+});
+
+test('図の印・太線・表は、CLI と同じ判定から作る', () => {
+  const viewOf = (source: string) => {
+    const agreement = parseDSL(source).diagram!.agreement!;
+    const chapter = agreement.flows[0].chapters[0];
+    const view = agreementAttackView(agreement, chapter);
+    const label = (id: string) => agreement.components.find((c) => c.id === id)!.label;
+    const steps = chapter.steps.filter((s) => s.perspective === 'security');
+    const legend = attackLegend(
+      view,
+      label,
+      (id) => steps.some((s) => s.source === id || s.target === id),
+      (p) => steps.some((s) => s.source === p.source && s.target === p.target),
+    ).join('\n');
+    const marks = Object.fromEntries([...view.marks].map(([id, m]) => [id, m.map((x) => x.text)]));
+    return { view, legend, marks };
+  };
+  const open = viewOf(readFileSync('examples/agreement-attack-open.infra', 'utf8'));
+  assert.deepEqual(open.marks, {
+    store: ['◇ 1 台で届くとみなす'],
+    members: ['◆ 1 台で届く'],
+    screen: ['● 乗っ取られると機密に届く'],
+    desk: ['● 乗っ取られると機密に届く'],
+  });
+  // みなした近道（予約の画面 → 予約データ）は、太線にする線に入れない。
+  assert.deepEqual(
+    open.view.segments.map((s) => `${s.source}>${s.target}`),
+    ['visitor>entrance', 'entrance>screen', 'entrance>desk', 'desk>members'],
+  );
+
+  const pass = viewOf(sample);
+  assert.deepEqual(pass.marks, {});
+  assert.deepEqual(
+    pass.view.rows.map((r) => [r.result, r.route, r.unclear]),
+    [['図の設計では 2 台以上', '', []]],
+  );
+
+  // セキュリティの観点の図に出ない部品の印と線は、文で残す。
+  const assumed = viewOf(edited(removed('stopScreen')));
+  assert.match(assumed.legend, /図に出ていない部品の印：予約の画面（● 乗っ取られると機密に届く）/);
+  assert.match(assumed.legend, /図に線がない経路：利用者 → 予約の入口、予約の入口 → 予約の画面/);
+  assert.doesNotMatch(assumed.legend, /太線と大きい矢じり/);
+
+  assert.deepEqual(viewOf(edited(removed('stopVisitor'))).marks, {
+    store: ['◇ 2 台以上とは判断できない'],
+  });
+  assert.deepEqual(viewOf(edited(withStep(step('direct', 'visitor -> store', 'network')))).marks, {
+    store: ['◆ 乗っ取らなくても届く'],
+  });
+  const none = viewOf(edited(['value=confidential', 'value=internal']));
+  assert.deepEqual([none.view.rows, none.marks], [[], {}]);
+  assert.match(none.legend, /機密の部品が未定/);
 });

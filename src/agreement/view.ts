@@ -1,5 +1,5 @@
 import { agreementAnnotations, agreementFactDetail } from '../core/agreement-details.js';
-import { agreementPerspectives } from '../core/model.js';
+import { AgreementChapter, agreementPerspectives } from '../core/model.js';
 import type {
   Agreement,
   AgreementPerspective,
@@ -48,6 +48,8 @@ import {
   inspectionSummaryLine,
 } from '../core/inspection.js';
 import { stopImpactLabels } from '../core/flow-stops.js';
+import { agreementAttackView, type AgreementAttackView } from '../core/attack-reach.js';
+import { attackTableHTML } from './attack-table.js';
 import { agreementStopTable, stopTableHTML } from '../core/stop-table.js';
 
 export interface AgreementViewState {
@@ -63,6 +65,8 @@ export interface AgreementViewState {
   wideSteps?: boolean;
   /** ネットワーク観点で、1 か所で止まる部品に印を付ける。 */
   singlePoints?: boolean;
+  /** セキュリティ観点で、乗っ取りの届き方の印と表を出す。singlePoints とは同時にオンにしない。 */
+  attackReach?: boolean;
   build: boolean;
   free: boolean;
   position: number;
@@ -123,6 +127,15 @@ export function mountAgreement(
   let loop = initial?.loop ?? false;
   let wideSteps = initial?.wideSteps ?? false;
   let singlePoints = initial?.singlePoints ?? false;
+  let attackReach = !singlePoints && (initial?.attackReach ?? false);
+  // 判定は章だけで決まるので、手順を進めるたびに計算し直さない。
+  let attackCache: { chapter: AgreementChapter; view: AgreementAttackView } | undefined;
+  const attackView = (chapter: AgreementChapter): AgreementAttackView => {
+    if (attackCache?.chapter === chapter) return attackCache.view;
+    const view = agreementAttackView(agreement, chapter);
+    attackCache = { chapter, view };
+    return view;
+  };
   let playing = false;
   let hoverIndex: number | undefined, focusIndex: number | undefined;
   let remaining = 3200,
@@ -221,6 +234,9 @@ export function mountAgreement(
     .join('');
   select.disabled = !chapters.length;
   select.value = String(chapterIndex);
+  const attackButton = document.createElement('button');
+  attackButton.id = 'attack-reach';
+  attackButton.title = 'セキュリティの観点で、図の設計だけから判定します';
   const svg = el<SVGSVGElement>('svg');
   const canvas = el<HTMLElement>('.canvas');
   const stop = (): void => {
@@ -449,6 +465,14 @@ export function mountAgreement(
     pointsButton.disabled = perspective !== 'network';
     pointsButton.setAttribute('aria-pressed', String(singlePoints));
     pointsButton.textContent = `止まる部品の印 ${singlePoints ? 'オン' : 'オフ'}`;
+    // ほかの観点の画面を変えないよう、セキュリティの観点のときだけボタンを置く。
+    const attackable = perspective === 'security' && !!currentChapter();
+    attackButton.disabled = !attackable;
+    attackButton.setAttribute('aria-pressed', String(attackReach));
+    attackButton.textContent = `乗っ取りの届き方 ${attackReach ? 'オン' : 'オフ'}`;
+    if (!attackable) attackButton.remove();
+    else if (!attackButton.isConnected) pointsButton.after(attackButton);
+    const attack = attackable && attackReach ? attackView(currentChapter()!) : undefined;
     const inspecting = singlePoints && perspective === 'network' && !!currentChapter();
     const componentLabel = (id: string) =>
       agreement.components.find((c) => c.id === id)?.label ?? id;
@@ -463,11 +487,14 @@ export function mountAgreement(
       ? inspectAgreement(agreement, currentChapter()!.id, points)
       : undefined;
     const scope = el('#inspection-scope');
-    scope.hidden = !inspection;
+    const report = inspection ?? attack?.report;
+    scope.hidden = !report;
     // 図を下へ押し出さないよう、決まった場所には範囲の 1 行だけを置き、件数と印の説明は title に持たせる。
-    scope.textContent = inspection ? inspectionScopeLine(inspection) : '';
+    scope.textContent = report ? inspectionScopeLine(report) : '';
     if (inspection)
       scope.title = `${inspectionSummaryLine(inspection)}。${points?.unknown ? `判断できない：${points.unknown}。` : `二重枠と ${stopImpactLabels.stop.mark}：${stopImpactLabels.stop.text}・太枠と ${stopImpactLabels.partial.mark}：${stopImpactLabels.partial.text}。`}`;
+    else if (attack)
+      scope.title = `${inspectionSummaryLine(attack.report)}。印の説明と表は図の下にあります。`;
     else scope.removeAttribute('title');
     try {
       if (mapError) throw new Error('配置に失敗しました。');
@@ -491,6 +518,7 @@ export function mountAgreement(
       el('.sequence-scroll').replaceChildren();
       delete svg.dataset.branchLegend;
       delete svg.dataset.inspectionLegend;
+      delete svg.dataset.attackLegend;
       delete svg.dataset.redundantLegend;
       delete svg.dataset.sourceLegend;
       renderSource(layout.steps);
@@ -520,6 +548,7 @@ export function mountAgreement(
       reducedMotion: reduced.matches,
       points,
       inspection,
+      attack,
       sourceLegend: sourceShown() ? agreementSourceLegend(agreement, layout.steps) : [],
       minPointFont: pointFontFloor,
     });
@@ -825,7 +854,7 @@ export function mountAgreement(
       .map((text) => `<p class="redundant-note">${escape(text)}</p>`)
       .join('');
     el('.details').innerHTML =
-      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}${stopTable}</section>` : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${redundantNotes}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], withAll([...new Set([...componentKeys, 'product'])], n.component.facts))}</p>`).join('')}</div>` : ''}`;
+      `${inspection ? `<section class="inspection-details" aria-label="止まる部品の点検"><p><strong>${escape(inspectionSummaryLine(inspection))}</strong></p><p>${escape(scope.title)}</p>${inspection.results.map((r) => `<p>${escape(r.label)}：${escape(r.note ?? '')}</p>`).join('')}${stopTable}</section>` : ''}${attack ? attackTableHTML(attack, figure.attackNotes) : ''}<p class="design-note">図に書かれた情報を表示しています。${reduced.matches ? '視差効果を減らす設定：動きなし。' : ''}</p>${redundantNotes}${detailed ? `<div class="component-details">${layout.nodes.map((n) => `<p><strong>${escape(n.component.label)}</strong>　${escape(n.component.role)} ${factList([...n.component.facts, ...(n.component.product ? [{ key: 'product', state: 'confirmed' as const, value: n.component.product }] : [])], withAll([...new Set([...componentKeys, 'product'])], n.component.facts))}</p>`).join('')}</div>` : ''}`;
     const newListKey = `${cachedKey}:${detailed}:${sourceShown()}:${parameterView}:${route.join(',')}`;
     if (listKey !== newListKey) {
       listKey = newListKey;
@@ -1079,8 +1108,15 @@ export function mountAgreement(
   };
   el<HTMLButtonElement>('#single-points').onclick = () => {
     singlePoints = !singlePoints;
+    if (singlePoints) attackReach = false;
     draw(true);
     el<HTMLButtonElement>('#single-points').focus();
+  };
+  attackButton.onclick = () => {
+    attackReach = !attackReach;
+    if (attackReach) singlePoints = false;
+    draw(true);
+    attackButton.focus();
   };
   el<HTMLButtonElement>('#loop').onclick = () => {
     loop = !loop;
@@ -1480,6 +1516,7 @@ export function mountAgreement(
         loop,
         wideSteps,
         ...(singlePoints ? { singlePoints } : {}),
+        ...(attackReach ? { attackReach } : {}),
         build,
         free,
         position,

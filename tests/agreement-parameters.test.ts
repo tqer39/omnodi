@@ -87,7 +87,11 @@ test('既存のサンプルは icon を持たず、DSL の書き出しも往復�
     .filter(
       (f) =>
         f.endsWith('.infra') &&
-        !['agreement-parameters.infra', 'agreement-attack.infra'].includes(f),
+        ![
+          'agreement-parameters.infra',
+          'agreement-attack.infra',
+          'agreement-attack-open.infra',
+        ].includes(f),
     );
   assert.ok(files.length > 20);
   for (const file of files) {
