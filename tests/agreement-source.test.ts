@@ -546,6 +546,29 @@ test('図の文に書いた Terraform のアドレスとファイル名は、除
   }
 });
 
+test('合意用の図の知らせに資格情報を写さず、場所だけを伝える', () => {
+  const { agreement, title } = sample(readFileSync('examples/agreement-order.infra', 'utf8'));
+  const component = agreement!.components.find((c) => c.code)!;
+  component.label = 'postgres://admin:db_pw.SENTINEL@db_host.example.com/x';
+  agreement!.components[0].facts.push({
+    key: 'password',
+    state: 'confirmed',
+    value: 'db_pw.SENTINEL',
+  });
+  const step = agreement!.flows[0].chapters[0].steps[0];
+  step.description = 'https://u:SENTINEL@git.example.com/infra/main.tf?token=SENTINEL を読む';
+  const { notices } = prepareAgreementShare(agreement!, false, title);
+  assert.doesNotMatch(JSON.stringify(notices), /SENTINEL|admin/);
+  assert.match(notices.find((n) => n.code === 'share.removed')!.text, /postgres:\/\/…@db_host/);
+  assert.deepEqual(notices.find((n) => n.code === 'share.text-code')!.terms, [
+    'git.example.com/infra/main.tf',
+  ]);
+  assert.deepEqual(notices.find((n) => n.code === 'share.text-credential')!.places, [
+    ...new Set([`部品 ${agreement!.components[0].id}`, `部品 ${component.id}`]),
+    `手順 ${step.id}`,
+  ]);
+});
+
 test('部品の source は、宣言した source を code と一緒に書いたときだけ使える', () => {
   const at = 'role="受付と確認"';
   assert.deepEqual(codes(source.replace(at, `${at} source=site`)), ['agreement.component.source']);

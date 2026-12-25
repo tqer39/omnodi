@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { agreementDiagnostics } from '../src/core/agreement.js';
 import {
   certainName,
+  isSecretAttribute,
   isSecretName,
   similarNames,
   type DiagnosticFix,
@@ -505,6 +506,65 @@ test('候補が 1 つだけでも、ほかの値を選ぶ道と選ばない道�
   assert.match(reference.text, /合うものがなければ、足りない宣言を足す/);
   const attribute = only('diagram "例" { custom.part a note="メモ" }', 'attribute.unknown');
   assert.match(attribute.text, /なければ変えずに/);
+});
+
+test('repository_url のような名前は、秘密とみなさず repository に直す', () => {
+  const source = (attribute: string) =>
+    readFileSync('examples/agreement-source.infra', 'utf8').replace(
+      ' repository=',
+      ` ${attribute}=`,
+    );
+  for (const name of [
+    'repository_url',
+    'repositoryUrl',
+    'repositry_url',
+    'repo_url',
+    'git_url',
+    'url',
+  ]) {
+    const fix = diagnose(source(name))
+      .flatMap((d) => d.fixes ?? [])
+      .find((f) => f.target === 'attribute')!;
+    assert.deepEqual([fix.action, fix.from, fix.to], ['replace', name, 'repository'], name);
+    assert.doesNotMatch(fix.text, /秘密|meta\./, name);
+  }
+  // 名前が近くても、秘密の値そのものを表す名前と、ほかの URL は残さない。
+  for (const name of [
+    'repository_token',
+    'repository_token_url',
+    'repository_password',
+    'webhook_url',
+    'database_url',
+  ])
+    assert.equal(
+      diagnose(source(name)).find((d) => d.code === 'attribute.unknown')!.fixes![0].action,
+      'remove',
+      name,
+    );
+});
+
+test('秘密の値を表す名前は、使える属性に近くても、残す直し方にしない', () => {
+  const words = [
+    'password',
+    'passwrod',
+    'token',
+    'tokne',
+    'secret',
+    'secrte',
+    'apiKey',
+    'credential',
+    'signature',
+    'pin',
+    'dsn',
+  ];
+  const specs = [
+    resourceAttributes,
+    connectionAttributes,
+    viewAttributes,
+    ...Object.values(agreementStatements).map((s) => s.attributes),
+  ];
+  for (const word of words)
+    for (const spec of specs) assert.ok(isSecretAttribute(word, Object.keys(spec)), word);
 });
 
 test('秘密を表す属性は、fact や meta. に残す案内をせず、消す直し方だけを出す', () => {

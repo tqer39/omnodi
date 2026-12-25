@@ -21,8 +21,8 @@ import {
   withoutSourcePaths,
   type AgreementShareOptions,
 } from './core/agreement-source.js';
-import { codeInfoNotice, withoutCodeInfo } from './core/code-info.js';
-import { shareNoticeLines, type ShareNotice } from './core/share-notice.js';
+import { codeInfoNotice, credentialNotice, withoutCodeInfo } from './core/code-info.js';
+import { mergeNotices, shareNoticeLines, type ShareNotice } from './core/share-notice.js';
 import { checkAgreementSource, parseClones } from './source-check.js';
 import { exportAgreementFile, AgreementSVGUnavailableError } from './export-agreement.js';
 import { readAWSBoard, type AWSBoard } from './core/aws-board.js';
@@ -518,25 +518,25 @@ async function main(args: string[], json: boolean) {
   const redacted =
     isExportFormat(command) && share.excludeAll ? withoutCodeInfo(diagram) : undefined;
   const drawn = redacted?.diagram ?? diagram;
+  const shared =
+    command === 'html' && drawn.agreement
+      ? prepareAgreementShare(drawn.agreement, share, drawn.title)
+      : undefined;
   if (isExportFormat(command)) {
-    const notice = redacted?.notice ?? codeInfoNotice(diagram, command);
-    if (notice.length) notify(notice);
+    const found = mergeNotices([
+      ...(redacted?.notice ?? codeInfoNotice(diagram, command)),
+      ...credentialNotice(drawn),
+      ...(shared?.notices ?? []),
+    ]);
+    if (found.length) notify(found);
   }
   if (command === 'html') {
     if (!options['--out']) throw new Error('--out を指定してください。');
-    if (drawn.agreement) {
-      const { agreement, notices: shown } = prepareAgreementShare(
-        drawn.agreement,
-        share,
-        drawn.title,
-      );
-      if (shown.length) notify(shown);
-      const shared = { ...drawn, agreement };
-      await exportHTML(
-        hasAgreementCodeInfo(drawn.agreement) ? withoutSourcePaths(shared) : shared,
-        options['--out'],
-      );
-    } else await exportHTML(drawn, options['--out']);
+    const page = shared ? { ...drawn, agreement: shared.agreement } : drawn;
+    await exportHTML(
+      drawn.agreement && hasAgreementCodeInfo(drawn.agreement) ? withoutSourcePaths(page) : page,
+      options['--out'],
+    );
     if (json) return print(exportReport(command, input, options['--out'], notices));
     console.log(`HTML を保存しました: ${options['--out']}`);
     return;

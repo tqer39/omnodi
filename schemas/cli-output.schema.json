@@ -1340,6 +1340,7 @@
                     "share.none",
                     "share.text-removed",
                     "share.text-code",
+                    "share.text-credential",
                     "share.agreement-hidden"
                   ]
                 }
@@ -1362,6 +1363,27 @@
                       "details": {
                         "type": "object",
                         "required": ["terms"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "const": "share.text-credential"
+                      }
+                    },
+                    "required": ["code"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["places"]
                       }
                     }
                   }
@@ -1424,6 +1446,7 @@
                     "share.none",
                     "share.text-removed",
                     "share.text-code",
+                    "share.text-credential",
                     "share.agreement-hidden"
                   ]
                 }
@@ -1446,6 +1469,27 @@
                       "details": {
                         "type": "object",
                         "required": ["terms"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "const": "share.text-credential"
+                      }
+                    },
+                    "required": ["code"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["places"]
                       }
                     }
                   }
@@ -1508,6 +1552,7 @@
                     "share.none",
                     "share.text-removed",
                     "share.text-code",
+                    "share.text-credential",
                     "share.agreement-hidden"
                   ]
                 }
@@ -1530,6 +1575,27 @@
                       "details": {
                         "type": "object",
                         "required": ["terms"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "const": "share.text-credential"
+                      }
+                    },
+                    "required": ["code"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["places"]
                       }
                     }
                   }
@@ -1592,6 +1658,7 @@
                     "share.none",
                     "share.text-removed",
                     "share.text-code",
+                    "share.text-credential",
                     "share.agreement-hidden"
                   ]
                 }
@@ -1614,6 +1681,27 @@
                       "details": {
                         "type": "object",
                         "required": ["terms"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "const": "share.text-credential"
+                      }
+                    },
+                    "required": ["code"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["places"]
                       }
                     }
                   }
@@ -1945,6 +2033,13 @@
                 "type": "string"
               },
               "description": "書き出しの知らせ：図の文から見つけた語。"
+            },
+            "places": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "書き出しの知らせ：資格情報らしいものがある、図の中の場所。値は出さない。"
             }
           }
         }

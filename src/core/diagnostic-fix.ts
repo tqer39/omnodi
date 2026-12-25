@@ -433,8 +433,7 @@ export function fixFrom(
 const secretWords =
   /passw(?:or)?d|passphrase|passcode|pwd|secret|token|credential|signature|webhook|(?:api|access|private|secret|signing|encryption|auth|ssh|shared|master|account)keys?|privatepem|conn(?:ection)?str(?:ing)?|sessionid|httpsproxy|httpproxy|bearer|cookie|パスワード|トークン|シークレット|クレデンシャル|秘密|合言葉|暗証|署名|資格情報|認証情報|接続文字列/;
 /** ほかの語の一部にも現れる短い語。区切られた 1 語のときだけ同じとみなす。 */
-const shortSecretWords =
-  /^(?:pass|pins?|pincode|dsns?|ur[il]s?|jdbc|otp|hmac|jwt|sas|pem|pat|salt|creds?)$/;
+const shortSecretWords = /^(?:pass|pins?|pincode|dsns?|jdbc|otp|hmac|jwt|sas|pem|pat|salt|creds?)$/;
 /** 綴り違いを比べる語。 */
 const secretSpellings = [
   'password',
@@ -455,7 +454,7 @@ const secretSpellings = [
   'encryptionkey',
   'connectionstring',
 ];
-const shortSpellings = ['pin', 'dsn', 'pwd', 'url', 'uri'];
+const shortSpellings = ['pin', 'dsn', 'pwd'];
 /** 綴りは近いが、別の意味でよく使う語。 */
 const ordinaryWords = new Set(['dns', 'taken']);
 
@@ -473,16 +472,12 @@ function misspelledSecret(word: string): boolean {
   );
 }
 
-/**
- * 秘密の値を書くための名前か。複数形、語の区切り方、綴りの違いも同じとみなす。
- * URL は、利用者名とパスワードや、知っているだけで使える文字を含み得るので同じ扱いにする。
- * 迷う名前は秘密とみなす。情報は書き直せるが、図に残した秘密は取り消せない。
- */
-export function isSecretName(name: string): boolean {
+/** 秘密の値そのものを表す名前か。 */
+function namesSecret(name: string): boolean {
   // 種類の名前だけを書く、合意用の情報名。
   if (name === 'tokenType') return false;
   const whole = plain(name).replace(/[.:/]/g, '');
-  if (secretWords.test(whole) || /(?:ur[il]|dsn)s?$/.test(whole.replace(/\d+$/, ''))) return true;
+  if (secretWords.test(whole) || /dsns?$/.test(whole.replace(/\d+$/, ''))) return true;
   const words = parts(name.replace(/\d+/g, ' ')).filter(Boolean);
   return words.some(
     (word, i) =>
@@ -491,9 +486,36 @@ export function isSecretName(name: string): boolean {
       (i > 0 && misspelledSecret(words[i - 1]! + word)),
   );
 }
-/** 使える属性の打ち間違いと言い切れる名前は、秘密とみなさず属性名を直す。 */
+/** URL の名前か。資格情報を含み得るが、秘密そのものの名前ではない。 */
+const namesURL = (name: string): boolean =>
+  /ur[il]s?$/.test(plain(name).replace(/[.:/\d]/g, '')) ||
+  parts(name.replace(/\d+/g, ' ')).some((word) => /^(?:ur[il]s?|ulr|rul|uir|rui)$/.test(word));
+/**
+ * 秘密の値を書くための名前か。複数形、語の区切り方、綴りの違いも同じとみなす。
+ * URL は、利用者名とパスワードや、知っているだけで使える文字を含み得るので同じ扱いにする。
+ * 迷う名前は秘密とみなす。情報は書き直せるが、図に残した秘密は取り消せない。
+ */
+export const isSecretName = (name: string): boolean => namesSecret(name) || namesURL(name);
+
+/** 「repository_url」のように、URL を書く属性の名前に url を足しただけの名前なら、その属性。 */
+function urlAttribute(name: string, names: readonly string[]): string | undefined {
+  if (!namesURL(name) || namesSecret(name)) return undefined;
+  const stem = parts(name)
+    .filter((word) => !/^ur[il]s?$/.test(word))
+    .join('_')
+    .replace(/ur[il]s?$/, '');
+  if (names.includes('repository') && !names.includes('url') && /^(?:repo|git)?$/.test(stem))
+    return 'repository';
+  return certainName(
+    stem,
+    names.filter((attribute) => attribute === 'repository' || attribute === 'endpoint'),
+  );
+}
+/** 使える属性の書き間違いと言い切れる名前。秘密の値そのものを表す名前は、近くても返さない。 */
+const intendedAttribute = (name: string, names: readonly string[]): string | undefined =>
+  certainName(name, names) ?? urlAttribute(name, names);
 export const isSecretAttribute = (name: string, names: readonly string[]): boolean =>
-  isSecretName(name) && certainName(name, names) === undefined;
+  isSecretName(name) && intendedAttribute(name, names) === undefined;
 const secretText = (name: string): string =>
   `${name} は秘密を表す名前なので、値をほかの属性・fact・コメントのどこにも移さず、属性ごと消す。実際の値を書いていたら、その値を無効にして作り直す。`;
 
@@ -526,7 +548,11 @@ export function unknownAttributeFix(
       location: place.keys.get(name)!,
       text: secretText(name),
     };
-  const { best, candidates } = matching(name, names, attributeCertainty(name, names, specs));
+  const url = urlAttribute(name, names);
+  const { best, candidates } =
+    url === undefined
+      ? matching(name, names, attributeCertainty(name, names, specs))
+      : { best: url, candidates: [url] };
   const taken = custom !== undefined && place.keys.has(custom + name);
   const own =
     custom !== undefined && !taken && typeof place.values.get(name)?.value === 'string'

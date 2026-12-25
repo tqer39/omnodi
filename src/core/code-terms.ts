@@ -23,7 +23,7 @@ function fileNames(text: string): string[] {
     const near = back(pathCharacter);
     const start = near === match.index ? back(letter) : near;
     end = match.index + match[0].length;
-    // URL に書いた利用者名とパスワードを、知らせやログに写さない。
+    // 「…@」の形で隠した利用者名の後ろだけを読む。
     const name = text.slice(start, end);
     if (start < match.index) found.push(name.slice(name.lastIndexOf('@') + 1));
   }
@@ -48,7 +48,11 @@ export const codeLikeCandidates = (text: string): string[] => [
   ...(text.match(address) ?? []),
   ...fileNames(text),
 ];
-/** 知らせる側の判定。 */
+const wholeAddress = new RegExp(`^(?:${address.source})$`);
+/** 語の全体が、プロバイダー名で始まるアドレスか。 */
+export const isKnownAddress = (text: string): boolean =>
+  wholeAddress.test(text) && provider.test(text);
+/** 知らせる側の判定。資格情報を含み得る文は、maskCredentials で隠してから渡す。 */
 export const codeLikeTerms = (text: string): string[] =>
   codeLikeCandidates(text).filter(
     (term) => !versionedType.test(term) && (provider.test(term) || !otherName.test(term)),
