@@ -1,3 +1,4 @@
+import { iconTypes as iconNames, type IconType } from './icon-types.js';
 import nginx from './saas-nginx.svg';
 import envoyproxy from './saas-envoyproxy.svg';
 import aws_eks from './aws-eks.svg';
@@ -115,7 +116,7 @@ import gcp_cloud from './gcp-cloud.png';
 import azure_app from './azure-app.svg';
 import azure_sql from './azure-sql.svg';
 import azure_storage from './azure-storage.svg';
-const icons: Record<string, string> = {
+const icons: Record<IconType, string> = {
   'aws.eks': aws_eks,
   'aws.vpc-lattice': aws_vpc_lattice,
   'aws.privatelink': aws_privatelink,
@@ -277,10 +278,10 @@ const icons: Record<string, string> = {
   'azure.sql': azure_sql,
   'azure.storage': azure_storage,
 };
-export const getIconTypes = (): string[] => Object.keys(icons).sort();
+export const getIconTypes = (): string[] => [...iconNames];
 export const getIcon = (type: string): string | undefined =>
-  Object.hasOwn(icons, type) ? icons[type] : undefined;
-export const iconTypes = Object.keys(icons).sort();
+  Object.hasOwn(icons, type) ? icons[type as IconType] : undefined;
+export const iconTypes: readonly string[] = iconNames;
 
 export const getIconHomepage = (type: string): string | undefined =>
   type === 'saas.fly' ? 'https://fly.io' : undefined;

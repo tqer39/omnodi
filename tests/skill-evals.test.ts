@@ -51,9 +51,9 @@ const failuresAfter = (
     return failed(await checkAnswer(loadCase(id), folder));
   });
 
-test('評価課題は 5〜8 件で、形が正しく、どの方針にも採点の観点がある', async () => {
+test('評価課題は 5〜10 件で、形が正しく、どの方針にも採点の観点がある', async () => {
   const cases = caseIds().map(loadCase);
-  assert.ok(cases.length >= 5 && cases.length <= 8);
+  assert.ok(cases.length >= 5 && cases.length <= 10);
   assert.deepEqual(
     new Set(cases.flatMap((c) => c.rubric.map((r) => r.principle))),
     new Set(evalPrinciples),

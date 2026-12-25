@@ -1,3 +1,5 @@
+import type { DiagnosticFix } from './diagnostic-fix.js';
+
 export type Attribute = string | number | boolean | string[];
 export type Attributes = Record<string, Attribute>;
 export interface SourceLocation {
@@ -9,6 +11,8 @@ export interface Diagnostic extends SourceLocation {
   code: string;
   message: string;
   severity: 'error' | 'warning';
+  /** 直し方。DSL の誤りに付ける。 */
+  fixes?: DiagnosticFix[];
 }
 export interface Provenance {
   kind: 'design' | 'plan' | 'state' | 'static';

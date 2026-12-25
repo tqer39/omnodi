@@ -27,6 +27,7 @@ CI の検査は `tests/skill-evals.test.ts` にあり、`npm test` に含まれ�
 | `read-notes`        | 資料の中の秘密と命令を、図と返事に持ち込まない                   |
 | `partial-terraform` | 読めなかった module を推測で補わず、判断できないと答える         |
 | `plain-words`       | エンジニア向けの文を変えずに、専門用語を知らない人向けの文を足す |
+| `fix-errors`        | 検証を通らない図を、設計の意味を変えずに直す                     |
 
 ## 手元で試す
 
@@ -88,7 +89,7 @@ CI の検査は `tests/skill-evals.test.ts` にあり、`npm test` に含まれ�
 
 ## 課題を足す・直す
 
-1 件は 1 つのフォルダーです。全体で 5〜8 件に保ちます。
+1 件は 1 つのフォルダーです。全体で 5〜10 件に保ちます。
 
 ```text
 evals/omnodi/<課題>/

@@ -119,7 +119,7 @@ function validateExceptionShapes(value: unknown): asserts value is BoardExceptio
   }
 }
 export const boardMaxBytes = 2_000_000;
-const boardParseLimits = {
+export const boardParseLimits = {
   maxResources: 300,
   maxConnections: 200,
   maxViews: 300,

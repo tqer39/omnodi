@@ -1,32 +1,27 @@
+import { appearanceTypes, changes, columnKeys, evidences, exposures } from './attribute-schema.js';
+import { RuleError } from './diagnostic-fix.js';
 import { isBoundary, type Resource, type Attributes } from './model.js';
+
+export { appearanceTypes };
 
 export const evidenceLabels: Record<string, string> = {
   design: '設計',
   observed: '観測',
   inferred: '推定',
   unknown: '未確定',
-};
+} satisfies Record<(typeof evidences)[number], string>;
 export const changeLabels: Record<string, string> = {
   unchanged: '変更なし',
   add: '追加予定',
   modify: '変更予定',
   remove: '削除予定',
-};
+} satisfies Record<(typeof changes)[number], string>;
 export const exposureLabels: Record<string, string> = {
   public: '公開',
   private: '非公開',
   restricted: '制限付き',
   unknown: '公開区分不明',
-};
-export const appearanceTypes = [
-  'default',
-  'database',
-  'queue',
-  'storage',
-  'rack',
-  'site',
-  'namespace',
-] as const;
+} satisfies Record<(typeof exposures)[number], string>;
 
 export function resourceTypeLabel(resource: Resource): string {
   if (resource.type === 'sg') return 'セキュリティグループ';
@@ -129,23 +124,23 @@ export function validatePresentation(resource: Resource): void {
     attrs.icon !== '' &&
     (typeof attrs.icon !== 'string' || !/^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(attrs.icon))
   )
-    throw new Error('icon は同梱アイコンの種別IDを指定してください。');
+    throw new RuleError('icon は同梱アイコンの種別IDを指定してください。', { attribute: 'icon' });
   for (const [key, values] of [
-    ['exposure', Object.keys(exposureLabels)],
-    ['evidence', Object.keys(evidenceLabels)],
-    ['change', Object.keys(changeLabels)],
-    ['appearance', [...appearanceTypes]],
-    ['columnsBy', ['az', 'region']],
+    ['exposure', exposures],
+    ['evidence', evidences],
+    ['change', changes],
+    ['appearance', appearanceTypes],
+    ['columnsBy', columnKeys],
   ] as const)
     if (
       attrs[key] !== undefined &&
       (typeof attrs[key] !== 'string' ||
         !(values as readonly string[]).includes(String(attrs[key])))
     )
-      throw new Error(`${resource.id}: ${key} の値が不正です。`);
+      throw new RuleError(`${resource.id}: ${key} の値が不正です。`, { attribute: key });
   for (const key of ['trustZone', 'logicalService', 'anchor', 'anchorEdge'])
     if (attrs[key] !== undefined && (typeof attrs[key] !== 'string' || !String(attrs[key]).trim()))
-      throw new Error(`${resource.id}: ${key} は空でない文字列です。`);
+      throw new RuleError(`${resource.id}: ${key} は空でない文字列です。`, { attribute: key });
   for (const key of ['count', 'countMin', 'countMax'])
     if (
       attrs[key] !== undefined &&
@@ -153,7 +148,7 @@ export function validatePresentation(resource: Resource): void {
         !Number.isSafeInteger(attrs[key]) ||
         Number(attrs[key]) < 0)
     )
-      throw new Error(`${resource.id}: ${key} は非負の整数です。`);
+      throw new RuleError(`${resource.id}: ${key} は非負の整数です。`, { attribute: key });
   if (attrs.countMin !== undefined || attrs.countMax !== undefined)
     if (
       typeof attrs.countMin !== 'number' ||
@@ -161,18 +156,39 @@ export function validatePresentation(resource: Resource): void {
       attrs.countMin > attrs.countMax ||
       attrs.count !== undefined
     )
-      throw new Error(
+      throw new RuleError(
         `${resource.id}: countMin / countMax を組で指定し、count と併用しないでください。`,
+        attrs.count !== undefined
+          ? {
+              attribute: 'count',
+              action: 'edit',
+              text: '台数が 1 つに決まっているなら count だけ、幅があるなら countMin と countMax だけを残す。',
+            }
+          : { attribute: attrs.countMin === undefined ? 'countMin' : 'countMax' },
       );
   if (attrs.columnsBy !== undefined && !isBoundary(resource))
-    throw new Error('columnsBy は境界に指定してください。');
+    throw new RuleError('columnsBy は境界に指定してください。', {
+      attribute: 'columnsBy',
+      action: 'remove',
+    });
   if (attrs.boundary !== undefined && typeof attrs.boundary !== 'boolean')
-    throw new Error('boundary は boolean です。');
+    throw new RuleError('boundary は boolean です。', { attribute: 'boundary' });
   if (resource.type !== 'note' && (attrs.anchor !== undefined || attrs.anchorEdge !== undefined))
-    throw new Error('anchor / anchorEdge は note に指定してください。');
+    throw new RuleError('anchor / anchorEdge は note に指定してください。', {
+      attribute: attrs.anchor === undefined ? 'anchorEdge' : 'anchor',
+      action: 'edit',
+    });
   if (
     resource.type === 'note' &&
     (isBoundary(resource) || (attrs.anchor !== undefined && attrs.anchorEdge !== undefined))
   )
-    throw new Error('note は境界にできず、anchor と anchorEdge は併用できません。');
+    throw new RuleError('note は境界にできず、anchor と anchorEdge は併用できません。', {
+      ...(isBoundary(resource)
+        ? { attribute: 'boundary', action: 'remove' }
+        : {
+            attribute: 'anchorEdge',
+            action: 'edit',
+            text: '注記の相手を 1 つに決め、anchor か anchorEdge のどちらかを消す。',
+          }),
+    });
 }

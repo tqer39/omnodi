@@ -190,6 +190,234 @@
             }
           },
           "description": "trace-check：記録したコミットと clone の HEAD。"
+        },
+        "diagrams": {
+          "type": "array",
+          "description": "schema：図の種類ごとの書き方。",
+          "items": {
+            "type": "object",
+            "required": ["id", "description", "checkedBy", "example", "statements", "rules"],
+            "properties": {
+              "id": {
+                "enum": ["agreement", "architecture", "aws-board"]
+              },
+              "description": {
+                "type": "string",
+                "description": "使いどころ。"
+              },
+              "checkedBy": {
+                "enum": ["validate", "inspect"],
+                "description": "一覧に合うかを確かめるコマンド。"
+              },
+              "example": {
+                "type": "string",
+                "description": "そのまま検査を通る .infra。"
+              },
+              "statements": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "syntax", "description", "parent", "attributes"],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "description": "宣言の名前。"
+                    },
+                    "syntax": {
+                      "type": "string",
+                      "description": "書き方。属性は attributes に分ける。"
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "意味。"
+                    },
+                    "parent": {
+                      "type": "string",
+                      "description": "書ける場所。"
+                    },
+                    "attributes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["name", "type", "description"],
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "description": "属性名。meta.* は meta. で始まる自由な名前。"
+                          },
+                          "type": {
+                            "enum": ["string", "number", "boolean", "string[]", "number[]", "any"]
+                          },
+                          "description": {
+                            "type": "string",
+                            "description": "意味。"
+                          },
+                          "required": {
+                            "const": true,
+                            "description": "必ず書く属性にだけ出る。"
+                          },
+                          "values": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "決まった値。配列では各要素の値。"
+                          },
+                          "reference": {
+                            "type": "string",
+                            "description": "値に書く ID や名前の指す先。"
+                          },
+                          "requires": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "一緒に書く属性。"
+                          },
+                          "onlyTypes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "書ける部品の種別。"
+                          },
+                          "rule": {
+                            "type": "string",
+                            "description": "型だけでは表せない条件。"
+                          },
+                          "example": {
+                            "type": "string",
+                            "description": "DSL に書くとおりの値の例。"
+                          }
+                        }
+                      }
+                    },
+                    "rules": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "宣言の決まり。"
+                    }
+                  }
+                }
+              },
+              "types": {
+                "type": "object",
+                "required": ["open", "names"],
+                "properties": {
+                  "open": {
+                    "type": "boolean",
+                    "description": "一覧にない名前も書けるか。"
+                  },
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["name"],
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "種別。"
+                        },
+                        "description": {
+                          "type": "string",
+                          "description": "意味。"
+                        },
+                        "boundary": {
+                          "const": true,
+                          "description": "中に部品を入れられる。"
+                        },
+                        "icon": {
+                          "const": true,
+                          "description": "同じ名前の同梱アイコンがある。"
+                        },
+                        "shape": {
+                          "type": "string",
+                          "description": "省略したときの形。"
+                        },
+                        "zone": {
+                          "type": "string",
+                          "description": "AWS 構成図で置く場所。"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "icons": {
+                "type": "object",
+                "required": ["open", "names"],
+                "properties": {
+                  "open": {
+                    "type": "boolean",
+                    "description": "一覧にない名前も書けるか。"
+                  },
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "facts": {
+                "type": "object",
+                "required": ["open", "names"],
+                "properties": {
+                  "open": {
+                    "type": "boolean",
+                    "description": "一覧にない名前も書けるか。"
+                  },
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["name", "label"],
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "情報名。"
+                        },
+                        "label": {
+                          "type": "string",
+                          "description": "画面での名前。"
+                        },
+                        "open": {
+                          "type": "boolean",
+                          "description": "values にない値も書けるか。"
+                        },
+                        "values": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["name"],
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "description": "値。"
+                              },
+                              "label": {
+                                "type": "string",
+                                "description": "画面での名前。"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "rules": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "図の全体の決まり。"
+              }
+            }
+          }
         }
       }
     }
@@ -324,6 +552,7 @@
           "command": {
             "type": "string",
             "enum": [
+              "schema",
               "validate",
               "inspect",
               "compare",
@@ -336,6 +565,48 @@
               "png",
               "pdf"
             ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "schema"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0]
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "counts": {
+                "type": "object",
+                "required": [],
+                "properties": {}
+              }
+            }
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 0
+          },
+          "details": {
+            "type": "object",
+            "required": ["diagrams"]
           }
         }
       }
@@ -366,8 +637,10 @@
             "properties": {
               "counts": {
                 "type": "object",
-                "required": [],
-                "properties": {}
+                "required": ["warning"],
+                "properties": {
+                  "warning": {}
+                }
               },
               "totals": {
                 "type": "object",
@@ -377,7 +650,35 @@
           },
           "items": {
             "type": "array",
-            "maxItems": 0
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": ["warning"]
+                },
+                "kind": {
+                  "enum": ["diagnostic"]
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "const": "diagnostic"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["code", "fixes"],
+                    "properties": {}
+                  }
+                }
+              ]
+            }
           }
         }
       }
@@ -1256,32 +1557,82 @@
         },
         "code": {
           "type": "string",
-          "description": "診断のコード。import の診断と誤りだけに出る。"
+          "description": "診断のコード。import と validate の診断と、誤りだけに出る。"
         },
-        "location": {
-          "type": "object",
-          "required": ["base", "file"],
-          "properties": {
-            "base": {
-              "enum": ["input", "repository"],
-              "description": "input は渡されたファイル、repository は読み取ったリポジトリの中のファイル。"
-            },
-            "file": {
-              "type": "string"
-            },
-            "line": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "column": {
-              "type": "integer",
-              "minimum": 1
-            },
-            "endLine": {
-              "type": "integer",
-              "minimum": 1
+        "fixes": {
+          "type": "array",
+          "description": "直し方。DSL の誤りと、validate の注意に付く。順に当てはめる。",
+          "items": {
+            "type": "object",
+            "required": ["action", "target", "text"],
+            "properties": {
+              "action": {
+                "enum": ["replace", "add", "remove", "edit"],
+                "description": "replace は from を書き換える。add は足す。remove は消す。edit は、変える文字を機械では決められない。"
+              },
+              "target": {
+                "enum": [
+                  "attribute",
+                  "value",
+                  "reference",
+                  "type",
+                  "keyword",
+                  "id",
+                  "declaration",
+                  "syntax"
+                ],
+                "description": "直す対象。属性、値、ID の参照、部品の種別、宣言の語、ID、宣言の全体、記号など。"
+              },
+              "owner": {
+                "type": "string",
+                "description": "直す宣言の ID。"
+              },
+              "attribute": {
+                "type": "string",
+                "description": "直す属性の名前。"
+              },
+              "from": {
+                "type": "string",
+                "description": "location に書いてあるとおりの文字。引用符も含む。"
+              },
+              "to": {
+                "type": "string",
+                "description": "代わりに書くか足す、DSL の文字。1 つに決まるときだけ出る。"
+              },
+              "candidates": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "綴りの近い順の候補。使える値だけが入る。引用符は含まない。"
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "使える値か名前のすべて。50 個を超えるときは出ない。"
+              },
+              "valueType": {
+                "enum": ["string", "number", "boolean", "string[]", "number[]", "any"],
+                "description": "値の型。"
+              },
+              "example": {
+                "type": "string",
+                "description": "DSL に書くとおりの例。"
+              },
+              "location": {
+                "$ref": "#/$defs/location"
+              },
+              "text": {
+                "type": "string",
+                "description": "表示用の直し方の文。"
+              }
             }
           }
+        },
+        "location": {
+          "$ref": "#/$defs/location"
         },
         "details": {
           "type": "object",
@@ -1432,6 +1783,31 @@
         }
       },
       "description": "欄は後から増えることがある。知らない欄は無視する。"
+    },
+    "location": {
+      "type": "object",
+      "required": ["base", "file"],
+      "properties": {
+        "base": {
+          "enum": ["input", "repository"],
+          "description": "input は渡されたファイル、repository は読み取ったリポジトリの中のファイル。"
+        },
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "column": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "endLine": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
     }
   }
 }
