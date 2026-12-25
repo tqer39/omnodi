@@ -1332,18 +1332,7 @@
                 "kind": {
                   "enum": ["notice"]
                 },
-                "code": {
-                  "enum": [
-                    "share.removed",
-                    "share.nothing-removed",
-                    "share.kept",
-                    "share.none",
-                    "share.text-removed",
-                    "share.text-code",
-                    "share.text-credential",
-                    "share.agreement-hidden"
-                  ]
-                }
+                "code": { "$ref": "#/$defs/shareNoticeCode" }
               },
               "allOf": [
                 {
@@ -1438,18 +1427,7 @@
                 "kind": {
                   "enum": ["notice"]
                 },
-                "code": {
-                  "enum": [
-                    "share.removed",
-                    "share.nothing-removed",
-                    "share.kept",
-                    "share.none",
-                    "share.text-removed",
-                    "share.text-code",
-                    "share.text-credential",
-                    "share.agreement-hidden"
-                  ]
-                }
+                "code": { "$ref": "#/$defs/shareNoticeCode" }
               },
               "allOf": [
                 {
@@ -1544,18 +1522,7 @@
                 "kind": {
                   "enum": ["notice"]
                 },
-                "code": {
-                  "enum": [
-                    "share.removed",
-                    "share.nothing-removed",
-                    "share.kept",
-                    "share.none",
-                    "share.text-removed",
-                    "share.text-code",
-                    "share.text-credential",
-                    "share.agreement-hidden"
-                  ]
-                }
+                "code": { "$ref": "#/$defs/shareNoticeCode" }
               },
               "allOf": [
                 {
@@ -1650,18 +1617,7 @@
                 "kind": {
                   "enum": ["notice"]
                 },
-                "code": {
-                  "enum": [
-                    "share.removed",
-                    "share.nothing-removed",
-                    "share.kept",
-                    "share.none",
-                    "share.text-removed",
-                    "share.text-code",
-                    "share.text-credential",
-                    "share.agreement-hidden"
-                  ]
-                }
+                "code": { "$ref": "#/$defs/shareNoticeCode" }
               },
               "allOf": [
                 {
@@ -1714,6 +1670,20 @@
     }
   ],
   "$defs": {
+    "shareNoticeCode": {
+      "type": "string",
+      "description": "書き出しの知らせの種類。後から増えることがあるため、値を限らない。知らない値は message を読む。",
+      "examples": [
+        "share.removed",
+        "share.nothing-removed",
+        "share.kept",
+        "share.none",
+        "share.text-removed",
+        "share.text-code",
+        "share.text-credential",
+        "share.agreement-hidden"
+      ]
+    },
     "item": {
       "type": "object",
       "required": [
@@ -2032,14 +2002,14 @@
               "items": {
                 "type": "string"
               },
-              "description": "書き出しの知らせ：図の文から見つけた語。"
+              "description": "書き出しの知らせ：図の文から見つけた語。資格情報らしい形を含む文の語や、関数名のように何でも書ける値は入れず、places だけで示す。空のこともある。"
             },
             "places": {
               "type": "array",
               "items": {
                 "type": "string"
               },
-              "description": "書き出しの知らせ：資格情報らしいものがある、図の中の場所。値は出さない。"
+              "description": "書き出しの知らせ：語か資格情報らしいものがある、図の中の場所。ID・属性名・行と列で表し、値は出さない。"
             }
           }
         }

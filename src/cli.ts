@@ -525,7 +525,7 @@ async function main(args: string[], json: boolean) {
   if (isExportFormat(command)) {
     const found = mergeNotices([
       ...(redacted?.notice ?? codeInfoNotice(diagram, command)),
-      ...credentialNotice(drawn),
+      ...credentialNotice(drawn, diagram),
       ...(shared?.notices ?? []),
     ]);
     if (found.length) notify(found);

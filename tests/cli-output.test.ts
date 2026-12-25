@@ -538,13 +538,22 @@ test('書き出しの知らせの種類は、文を読まずに code と details
   assert.deepEqual(codes(report('agreement-order', { includeCode: true })), ['share.kept']);
   const written = report('agreement-order', { includeCode: true }, '/infra/main.tf の図');
   assert.deepEqual(codes(written), ['share.text-code', 'share.kept']);
-  assert.deepEqual(written[0].details, { terms: ['/infra/main.tf'] });
+  assert.deepEqual(written[0].details, { terms: ['/infra/main.tf'], places: ['題名'] });
   // 除いた code と同じ語が題名に残る。
   const { agreement } = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!;
   const code = agreement!.components.flatMap((c) => c.code ?? [])[0];
   const left = report('agreement-order', false, code);
   assert.deepEqual(codes(left), ['share.removed', 'share.text-removed', 'share.none']);
   assert.ok((left[1].details!.terms as string[]).includes(code));
+  // 種類は後から増えるため、Schema は知らない値も拒まない。
+  read(
+    formatReport(
+      'svg',
+      exportReport('svg', 'a.infra', 'a.svg', [
+        { code: 'share.later' as 'share.none', text: '例' },
+      ]),
+    ),
+  );
 
   // 実際の書き出しはビルドした結果が要るため、ブラウザーのテストで行う。
   for (const format of ['html', 'svg', 'png', 'pdf']) {
