@@ -7,7 +7,11 @@ import { parseDSL } from './core/parser.js';
 import { serializeDSL } from './core/serialize.js';
 import type { Diagram } from './core/model.js';
 import { validateDiagram } from './core/validate.js';
-import { importTerraformRepository, TerraformInputError } from './terraform/index.js';
+import {
+  importTerraformRepository,
+  TerraformInputError,
+  type DiagnosticPlaces,
+} from './terraform/index.js';
 import { exportHTML } from './export.js';
 import { previewHandler, PreviewUnavailableError } from './preview.js';
 import {
@@ -30,7 +34,6 @@ import {
   reconcileAgreement,
   reconciliationExitCode,
   reconciliationLines,
-  type Reconciliation,
 } from './core/agreement-reconcile.js';
 import { comparisonExitCode, comparisonLines, type Comparison } from './core/comparison.js';
 import {
@@ -38,11 +41,31 @@ import {
   inspectAgreement,
   inspectionExitCode,
   inspectionLines,
+  notInspectedLine,
   type InspectionReport,
 } from './core/inspection.js';
 import { addAgreementAttack, addBoardAttack } from './core/attack-reach.js';
+import {
+  compareReport,
+  DSLInputError,
+  dslInputError,
+  errorReport,
+  exportReport,
+  failedMessage,
+  FileInputError,
+  formatReport,
+  importReport,
+  inspectReport,
+  isJSONCommand,
+  jsonCommands,
+  reconcileReport,
+  sourceCheckReport,
+  validateReport,
+  type OutputReport,
+  type ReconcileInput,
+} from './cli-output.js';
 
-const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID] [--attack true|false]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  reconcile <agreement.infra> --code <model.json> [--code ...] [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false] [--attack true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n    --attack true は、入口から機密データに届くまでに乗っ取る台数の点検を足します。html・svg では --perspective security のときに印と表を出します。図の線だけで 1 台以下なら「問題あり」、止めると書かれていない所や分からない所があれば「判断できない」です。既定は false です。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  reconcile: 合意用の図の部品を、code に書いた Terraform のアドレスで、import --out の JSON と照合します。手順（通信・認証・権限）は照合しません。終了コードは 0=差がない、2=差がある（判断できない項目があっても 2）、3=差は見つからないが判断できない項目がある（または照合した部品がない）、1=入力の誤り。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
+const help = `Omnodi\n\n  validate <file.infra>\n  inspect <aws-board.json|file.infra> [--chapter ID] [--attack true|false]\n  compare <修正前の aws-board.json|file.infra> <修正後の aws-board.json|file.infra> [--chapter ID] [--with-chapter ID]\n  compare <file.infra> --chapter <修正前の章の ID> --with-chapter <修正後の章の ID>\n  reconcile <agreement.infra> --code <model.json> [--code ...] [--chapter ID]\n  preview <file.infra|model.json> [--port 5180] [--host 127.0.0.1|0.0.0.0]\n  import <repository> [--root .] [--json plan.json] [--out model.json] [--dsl output.infra]\n    読み切れたと言えないときは、標準エラー、--out の diagnostics、--dsl のコメントに診断を出します（終了コードは 0）。存在しない --root と、失敗した plan（errored が true）は入力の誤りとして 1 で終わります。\n  dsl <model.json> --out output.infra\n  trace-check <file.infra|model.json> --clone <source ID>=<clone のパス> [--clone ...]\n    trace に書いた行を、指定したローカルの clone と照合します。終了コードは 0＝すべて一致、2＝未再確認あり、1＝照合できない。\n  html <file.infra|model.json> --out diagram.html\n  svg|png|pdf <file.infra|model.json> --out output [--view id] [--scale 1]\n  html|svg: [--style agreement] [--perspective process|network|authentication|security] [--chapter ID] [--detail simple|full|parameters|source] [--allow-free true|false] [--single-points true|false] [--attack true|false]\n  html|svg: [--include-private-source true|false] 非公開のコードとの対応も含める。既定は false で、公開と指定した source の対応だけを含めます。\n  pdf: [--paper A4|A3] [--orientation landscape|portrait] [--pages fit|tile]\n  inspect: 終了コードは 0=問題なし、2=満たさない項目あり、3=判断できない項目あり（満たさない項目はない）、1=入力の誤り。\n    --attack true は、入口から機密データに届くまでに乗っ取る台数の点検を足します。html・svg では --perspective security のときに印と表を出します。図の線だけで 1 台以下なら「問題あり」、止めると書かれていない所や分からない所があれば「判断できない」です。既定は false です。\n  compare: AWS 構成図の 2 案か、合意用の設計の 2 つの章を比べます。合意用の設計のファイルを 2 つ指定したときは、--chapter の ID の章どうしを比べます。修正後の章の ID が違うときは --with-chapter も指定します。終了コードは 0=悪くなった項目なし、2=悪くなった項目あり、3=判断できない項目あり（悪くなった項目はない）、1=入力の誤り。\n  reconcile: 合意用の図の部品を、code に書いた Terraform のアドレスで、import --out の JSON と照合します。手順（通信・認証・権限）は照合しません。終了コードは 0=差がない、2=差がある（判断できない項目があっても 2）、3=差は見つからないが判断できない項目がある（または照合した部品がない）、1=入力の誤り。\n  --format json: 結果を JSON 1 つで標準出力に出します。誤り（終了コード 1）も JSON です。終了コードは変わりません。対応するのは validate、inspect、compare、reconcile、trace-check、import、dsl、html、svg、png、pdf です。形は docs/cli-json.md と schemas/cli-output.schema.json にあります。\n  agreement: --perspective の明示指定は、その章に手順がある観点に限ります。--chapter 省略時は最初の章を検査します。\n\nTerraform の JSON は terraform show -json で事前に生成してください。\n`;
 
 export async function loadDiagram(path: string): Promise<Diagram> {
   const source = await readFile(path, 'utf8');
@@ -50,11 +73,8 @@ export async function loadDiagram(path: string): Promise<Diagram> {
     return validateDiagram(JSON.parse(source) as unknown);
   }
   const result = parseDSL(source);
-  if (!result.diagram || result.diagnostics.some((d) => d.severity === 'error')) {
-    for (const d of result.diagnostics)
-      console.error(`${path}:${d.line}:${d.column} [${d.code}] ${d.message}`);
-    throw new Error('DSL を修正してください。');
-  }
+  if (!result.diagram || result.diagnostics.some((d) => d.severity === 'error'))
+    throw new DSLInputError(path, result.diagnostics);
   return result.diagram;
 }
 
@@ -131,14 +151,14 @@ async function loadCompareInput(
       );
     return { side: { agreement, chapter } };
   } catch (error) {
-    throw new Error(`${path}：${error instanceof Error ? error.message : '読み込めません。'}`, {
+    throw new FileInputError(path, error instanceof Error ? error.message : '読み込めません。', {
       cause: error,
     });
   }
 }
 const compareUsage =
   'compare には、修正前と修正後のファイルを 1 つずつ指定するか、合意用の設計 1 つに --chapter と --with-chapter で章を 2 つ指定してください。';
-async function compareInputs(args: string[]): Promise<Comparison> {
+async function compareInputs(args: string[]): Promise<{ files: string[]; comparison: Comparison }> {
   const files: string[] = [];
   const chapters: Record<string, string> = {};
   for (let i = 0; i < args.length; i++)
@@ -159,14 +179,16 @@ async function compareInputs(args: string[]): Promise<Comparison> {
   const before = await loadCompareInput(files[0], chapter);
   // 2 つのファイルでは、同じ ID の章どうしを比べる。
   const after = await loadCompareInput(files[1] ?? files[0], withChapter ?? chapter);
-  if ('board' in before && 'board' in after) return compareAWSBoards(before.board, after.board);
-  if ('side' in before && 'side' in after) return compareAgreements(before.side, after.side);
+  if ('board' in before && 'board' in after)
+    return { files, comparison: compareAWSBoards(before.board, after.board) };
+  if ('side' in before && 'side' in after)
+    return { files, comparison: compareAgreements(before.side, after.side) };
   throw new Error('AWS 構成図と合意用の設計は比べられません。');
 }
 
 const reconcileUsage =
   'reconcile には、合意用の設計（.infra）を 1 つと、--code <import --out の JSON> を 1 つ以上指定してください。';
-async function reconcileInputs(args: string[]): Promise<Reconciliation> {
+async function reconcileInputs(args: string[]): Promise<ReconcileInput> {
   const [file, ...rest] = args;
   const codes: string[] = [];
   let chapter: string | undefined;
@@ -179,24 +201,57 @@ async function reconcileInputs(args: string[]): Promise<Reconciliation> {
   }
   if (!codes.length || file.endsWith('.json')) throw new Error(reconcileUsage);
   const { agreement } = await loadDiagram(file);
-  if (!agreement) throw new Error(`${file}：合意用の設計（agreement）がありません。`);
+  if (!agreement) throw new FileInputError(file, '合意用の設計（agreement）がありません。');
   const inputs = [];
   for (const path of codes) {
-    const source = await readFile(path, 'utf8').catch(() => {
-      throw new Error(`${path}：読み込めません。`);
+    const source = await readFile(path, 'utf8').catch((cause: unknown) => {
+      throw new FileInputError(path, '読み込めません。', { cause });
     });
     try {
-      inputs.push(readCodeInput(validateDiagram(JSON.parse(source) as unknown)));
+      inputs.push({
+        file: path,
+        input: readCodeInput(validateDiagram(JSON.parse(source) as unknown)),
+      });
     } catch {
       // 解析の誤りには中身の一部が入る。plan の JSON を渡し間違えても、機密値を出さない。
-      throw new Error(`${path}：${notImportedMessage}`);
+      throw new FileInputError(path, notImportedMessage);
     }
   }
-  return reconcileAgreement(agreement, inputs, chapter);
+  const result = reconcileAgreement(
+    agreement,
+    inputs.map(({ input }) => input),
+    chapter,
+  );
+  return { file, codes: inputs, result };
 }
 
-async function main(args: string[]) {
+class FormatError extends Error {}
+/** どのコマンドでも同じ場所に書けるよう、--format だけを先に取り出す。 */
+function takeFormat(args: string[]): { args: string[]; json: boolean; error?: FormatError } {
+  const rest: string[] = [];
+  const values: (string | undefined)[] = [];
+  let error: FormatError | undefined;
+  for (let i = 0; i < args.length; i++)
+    if (args[i] === '--format') {
+      // ほかの指定の値が抜けたまま、その次の語を値として読ませない。
+      if (args[i - 1]?.startsWith('--'))
+        error = new FormatError(`${args[i - 1]} の値を指定してください。`);
+      values.push(args[++i]);
+    } else rest.push(args[i]);
+  if (values.length > 1 || values.some((v) => v !== 'json' && v !== 'text'))
+    error = new FormatError('--format には json か text を 1 つ指定してください。');
+  // 指定が重なっても、json があれば、受け取る側が読めるよう誤りも JSON で返す。
+  return { args: rest, json: values.includes('json'), ...(error ? { error } : {}) };
+}
+
+async function main(args: string[], json: boolean) {
   const [command, input, ...rest] = args;
+  if (json && !isJSONCommand(command))
+    throw new FormatError(`--format json を使えるコマンドは ${jsonCommands.join('、')} です。`);
+  const print = (report: OutputReport): void => {
+    console.log(formatReport(command, report));
+    process.exitCode = report.exitCode;
+  };
   if (!command || command === '--help' || command === 'help') {
     console.log(help);
     return;
@@ -206,18 +261,22 @@ async function main(args: string[]) {
   if (command === 'trace-check') {
     const clones = parseClones(rest);
     const result = await checkAgreementSource(await loadDiagram(input), clones);
+    if (json) return print(sourceCheckReport(input, result));
     console.log(result.lines.join('\n'));
     if (result.unverified) process.exitCode = 2;
     return;
   }
   if (command === 'compare') {
-    const comparison = await compareInputs([input, ...rest]);
+    const { files, comparison } = await compareInputs([input, ...rest]);
+    if (json) return print(compareReport(files, comparison));
     console.log(comparisonLines(comparison).join('\n'));
     process.exitCode = comparisonExitCode(comparison);
     return;
   }
   if (command === 'reconcile') {
-    const result = await reconcileInputs([input, ...rest]);
+    const reconciled = await reconcileInputs([input, ...rest]);
+    if (json) return print(reconcileReport(reconciled));
+    const { result } = reconciled;
     console.log(reconciliationLines(result).join('\n'));
     process.exitCode = reconciliationExitCode(result);
     return;
@@ -262,7 +321,11 @@ async function main(args: string[]) {
       );
   }
   // 標準出力の既存の形式を変えず、書き込む前に含まれる情報を示す。
-  const notify = (lines: string[]): void => console.error(lines.join('\n'));
+  const notices: string[] = [];
+  const notify = (lines: string[]): void => {
+    if (json) notices.push(...lines);
+    else console.error(lines.join('\n'));
+  };
   if (
     command === 'import' &&
     ['--style', '--perspective', '--chapter', '--detail', '--allow-free', '--single-points'].some(
@@ -283,19 +346,22 @@ async function main(args: string[]) {
     if (attack !== 'true' && attack !== 'false')
       throw new Error('--attack は true または false で指定してください。');
     const report = await inspectFile(input, options['--chapter'], attack === 'true');
+    if (json) return print(inspectReport(input, report));
     for (const line of inspectionLines(report)) console.log(line);
-    if (!report.results.length)
-      console.log('点検した項目がないため、問題なしとは判断していません。');
+    if (!report.results.length) console.log(notInspectedLine);
     process.exitCode = inspectionExitCode(report);
     return;
   }
   if (command === 'import') {
+    const places: DiagnosticPlaces = new Map();
+    const output = options['--out'] ?? 'model.json';
     const diagram = await importTerraformRepository({
       repository: input,
       root: options['--root'],
       json: options['--json'],
+      places,
     });
-    await writeFile(options['--out'] ?? 'model.json', JSON.stringify(diagram, null, 2) + '\n');
+    await writeFile(output, JSON.stringify(diagram, null, 2) + '\n');
     // ファイル名の改行や制御文字で、DSL の宣言やログの行を足させない。
     const notes = diagram.diagnostics.map((d) =>
       `取り込みの診断 [${d.code}] ${d.message}`.replace(/[\p{Cc}\u2028\u2029]/gu, ' '),
@@ -306,14 +372,31 @@ async function main(args: string[]) {
         options['--dsl'],
         notes.map((note) => `# ${note}\n`).join('') + serializeDSL(diagram),
       );
-    if (notes.length) notify(notes);
     const unresolved = diagram.resources.reduce(
       (count, resource) => count + (resource.unresolved?.length ?? 0),
       0,
     );
-    console.log(
-      `${diagram.resources.length} 要素を取り込みました。未解決項目: ${unresolved} 件、診断: ${diagram.diagnostics.length} 件。`,
-    );
+    const message = `${diagram.resources.length} 要素を取り込みました。未解決項目: ${unresolved} 件、診断: ${diagram.diagnostics.length} 件。`;
+    if (json)
+      return print(
+        importReport(
+          [input, ...(options['--json'] ? [options['--json']] : [])],
+          diagram,
+          places,
+          message,
+          {
+            resources: diagram.resources.length,
+            unresolved,
+            diagnostics: diagram.diagnostics.length,
+          },
+          [
+            { format: 'model', file: output },
+            ...(options['--dsl'] ? [{ format: 'dsl', file: options['--dsl'] }] : []),
+          ],
+        ),
+      );
+    if (notes.length) notify(notes);
+    console.log(message);
     return;
   }
   const diagram = await loadDiagram(input);
@@ -344,17 +427,19 @@ async function main(args: string[]) {
       includePrivateSource: options['--include-private-source'],
       notify,
     });
+    if (json) print(exportReport(command, input, options['--out'], notices));
     return;
   }
   if (command === 'validate') {
-    console.log(
-      `DSL は有効です: ${diagram.resources.length} 要素、${diagram.connections.length} 接続。`,
-    );
+    const message = `DSL は有効です: ${diagram.resources.length} 要素、${diagram.connections.length} 接続。`;
+    if (json) return print(validateReport(input, diagram, message));
+    console.log(message);
     return;
   }
   if (command === 'dsl') {
     if (!options['--out']) throw new Error('--out を指定してください。');
     await writeFile(options['--out'], serializeDSL(diagram));
+    if (json) print(exportReport(command, input, options['--out']));
     return;
   }
   if (command === 'html') {
@@ -372,6 +457,7 @@ async function main(args: string[]) {
         options['--out'],
       );
     } else await exportHTML(diagram, options['--out']);
+    if (json) return print(exportReport(command, input, options['--out'], notices));
     console.log(`HTML を保存しました: ${options['--out']}`);
     return;
   }
@@ -395,6 +481,7 @@ async function main(args: string[]) {
       orientation: options['--orientation'] as 'portrait' | 'landscape' | undefined,
       pages: options['--pages'] as 'fit' | 'tile' | undefined,
     });
+    if (json) return print(exportReport(command, input, options['--out']));
     console.log(`${command.toUpperCase()} を保存しました: ${options['--out']}`);
     return;
   }
@@ -431,7 +518,22 @@ async function main(args: string[]) {
   throw new Error(`不明なコマンドです。\n${help}`);
 }
 
-main(process.argv.slice(2)).catch((error: unknown) => {
+const { args, json, error: formatError } = takeFormat(process.argv.slice(2));
+(formatError ? Promise.reject(formatError) : main(args, json)).catch((error: unknown) => {
+  if (json) {
+    const known = isJSONCommand(args[0]) || args[0] === 'preview' ? args[0] : null;
+    console.log(formatReport(known, errorReport(error, args)));
+    process.exitCode = 1;
+    return;
+  }
+  const dsl = dslInputError(error);
+  for (const d of dsl?.diagnostics ?? [])
+    console.error(`${dsl!.file}:${d.line}:${d.column} [${d.code}] ${d.message}`);
+  if (error instanceof FormatError) {
+    console.error(error.message);
+    process.exitCode = 1;
+    return;
+  }
   if (error instanceof TerraformInputError) console.error(error.message);
   if (error instanceof AgreementSVGUnavailableError || error instanceof PreviewUnavailableError) {
     console.error(error.message);
@@ -440,12 +542,12 @@ main(process.argv.slice(2)).catch((error: unknown) => {
   }
   if (
     (['html', 'svg', 'png', 'pdf', 'trace-check', 'inspect', 'compare', 'reconcile'].includes(
-      process.argv[2] ?? '',
+      args[0] ?? '',
     ) ||
       process.argv.includes('--style')) &&
     error instanceof Error
   )
     console.error(error.message);
-  console.error('処理に失敗しました。入力、オプション、出力先を確認してください。');
+  console.error(failedMessage);
   process.exitCode = 1;
 });

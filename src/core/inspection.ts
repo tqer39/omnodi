@@ -1,4 +1,10 @@
-import { boardIssues, boardNodes, type AWSBoard, type BoardRule } from './aws-board.js';
+import {
+  boardIssues,
+  boardNodes,
+  type AWSBoard,
+  type BoardIssue,
+  type BoardRule,
+} from './aws-board.js';
 import { boardSinglePoints, type BoardSinglePoints } from './aws-board-failure.js';
 import {
   splitReadingNote,
@@ -32,6 +38,10 @@ export interface CheckResult {
    * 違反の件数と分ける。
    */
   group: 'violation' | 'other';
+  /** 関係する部品か区画の ID。 */
+  components?: string[];
+  /** CLI の JSON に出す、文にする前の値。 */
+  details?: Record<string, unknown>;
 }
 export interface InspectionReport {
   mode: string;
@@ -55,13 +65,14 @@ export function inspectionSummaryLine(report: InspectionReport, results = report
   const c = inspectionCounts({ ...report, results });
   return `問題あり ${c.fail} 項目・判断できない ${c.unknown} 項目・問題なし ${c.pass} 項目`;
 }
+export const inspectionResultLine = (r: CheckResult): string =>
+  `${checkStatusLabels[r.status]}：${r.label}${r.note ? `（${r.note}）` : ''}`;
+export const notInspectedLine = '点検した項目がないため、問題なしとは判断していません。';
 export function inspectionLines(report: InspectionReport): string[] {
   return [
     inspectionScopeLine(report),
     inspectionSummaryLine(report),
-    ...report.results.map(
-      (r) => `${checkStatusLabels[r.status]}：${r.label}${r.note ? `（${r.note}）` : ''}`,
-    ),
+    ...report.results.map(inspectionResultLine),
   ];
 }
 /** CLI の終了コード。validate の 0/1 とは別に、満たさないと判断できないを分ける。 */
@@ -114,6 +125,13 @@ const impactNote = (
   return [...groups].map(([key, ids]) => `${key}：${ids.join('、')}`).join('／');
 };
 
+const impactDetails = (marks: Map<string, StopImpact>, flows?: Map<string, string[]>) =>
+  [...marks].map(([component, impact]) => ({
+    component,
+    impact,
+    ...(flows?.has(component) ? { flows: flows.get(component) } : {}),
+  }));
+
 /** 図からは判断できない項目。点検と 2 案の比較で、同じ条件と文を使う。 */
 export function outsideServicesCheck(
   board: AWSBoard,
@@ -127,6 +145,7 @@ export function outsideServicesCheck(
     group: 'other',
     status: 'unknown',
     note: `${points.outside.map(label).join('、')}：AZ の配置が図にないため範囲の外`,
+    components: points.outside,
   };
 }
 export function domesticCheck(board: AWSBoard): CheckResult | undefined {
@@ -139,6 +158,14 @@ export function domesticCheck(board: AWSBoard): CheckResult | undefined {
     status: 'unknown',
     note: domestic === 2 ? '決まりがあるかが未定' : '実際のリージョン設定を読まないため範囲の外',
   };
+}
+
+/** 違反の node には「要件」などの部品でない名前も入るため、図にある部品と区画の ID だけを返す。 */
+export function issueComponents(board: AWSBoard, issues: BoardIssue[]): string[] {
+  const ids = new Set(board.diagram.resources.map((r) => r.id));
+  return [
+    ...new Set(issues.map((i) => (ids.has(i.node) ? i.node : i.node.replace(/^immutable-/, '')))),
+  ].filter((id) => ids.has(id));
 }
 
 export function inspectAWSBoard(board: AWSBoard): InspectionReport {
@@ -155,7 +182,13 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
       label: text,
       group: 'violation',
       status: found.length ? 'fail' : 'pass',
-      ...(found.length ? { note: `違反 ${found.length} 件` } : {}),
+      ...(found.length
+        ? {
+            note: `違反 ${found.length} 件`,
+            components: issueComponents(board, found),
+            details: { violations: found.map((i) => i.message) },
+          }
+        : {}),
     };
   };
   const results: CheckResult[] = [];
@@ -171,6 +204,8 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
         ? {
             status: 'fail',
             note: `${impactNote(points.marks, label)}${points.split.size ? `／${splitReadingNote}：${[...points.split].map(label).join('、')}` : ''}`,
+            components: [...points.marks.keys()],
+            details: { impacts: impactDetails(points.marks) },
           }
         : { status: 'pass' }),
   });
@@ -385,8 +420,16 @@ export function inspectAgreement(
         ...(points.unknown
           ? { status: 'unknown' as const, note: points.unknown }
           : points.marks.size
-            ? { status: 'fail' as const, note: impactNote(points.marks, label, points.flows) }
+            ? {
+                status: 'fail' as const,
+                note: impactNote(points.marks, label, points.flows),
+                components: [...points.marks.keys()],
+              }
             : { status: 'pass' as const }),
+        details: {
+          chapter: chapter.id,
+          ...(points.marks.size ? { impacts: impactDetails(points.marks, points.flows) } : {}),
+        },
       },
       // 入口として認めた流れは、終点までたどれなくても黙って消さず、判断できないに数える。
       ...(points.unreached.length && !points.unknown
@@ -397,6 +440,8 @@ export function inspectAgreement(
               group: 'other' as const,
               status: 'unknown' as const,
               note: unreachedNote(points.unreached, label),
+              components: points.unreached,
+              details: { chapter: chapter.id },
             },
           ]
         : []),

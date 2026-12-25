@@ -1,0 +1,376 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import { shownPath } from '../src/cli-output.js';
+
+const schema = JSON.parse(readFileSync('schemas/cli-output.schema.json', 'utf8'));
+const validate = new Ajv2020({ allErrors: true, allowUnionTypes: true }).compile(schema);
+
+interface Item {
+  id: string;
+  kind: string;
+  status: string;
+  message: string;
+  reasons: string[];
+  components: string[];
+  counted: boolean;
+  code?: string;
+  location?: { base: string; file: string; line?: number; column?: number; endLine?: number };
+  details?: Record<string, unknown>;
+}
+interface Output {
+  command: string | null;
+  result: string;
+  exitCode: number;
+  scope: { inputs: string[]; lines: string[]; unread: string[] };
+  summary: { lines: string[]; counts: Record<string, number>; totals: Record<string, number> };
+  items: Item[];
+  outputs: { format: string; file: string }[];
+  details: Record<string, unknown>;
+}
+const run = (args: string[]) =>
+  new Promise<{ status: number; stdout: string; stderr: string }>((done) => {
+    execFile(
+      process.execPath,
+      ['--import', 'tsx', 'src/cli.ts', ...args],
+      { encoding: 'utf8', maxBuffer: 50 * 1024 * 1024 },
+      (error, stdout, stderr) =>
+        done({ status: typeof error?.code === 'number' ? error.code : 0, stdout, stderr }),
+    );
+  });
+// フックから実行された場合も、このリポジトリの GIT_DIR などを引き継がない。
+const gitEnv = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+};
+interface SchemaNode {
+  $ref?: string;
+  items?: SchemaNode;
+  properties?: Record<string, SchemaNode>;
+}
+/** Schema は知らない欄を許すので、書き忘れた欄は別に調べる。 */
+function undocumented(value: unknown, at: SchemaNode, path = ''): string[] {
+  const rule: SchemaNode = at.$ref ? schema.$defs.item : at;
+  if (Array.isArray(value)) return value.flatMap((v) => undocumented(v, rule.items ?? {}, path));
+  const { properties } = rule;
+  if (!value || typeof value !== 'object' || !properties) return [];
+  return Object.entries(value).flatMap(([key, v]) =>
+    Object.hasOwn(properties, key)
+      ? undocumented(v, properties[key], `${path}/${key}`)
+      : [`${path}/${key}`],
+  );
+}
+function read(stdout: string): Output {
+  const output = JSON.parse(stdout) as Output;
+  assert.ok(validate(output), JSON.stringify(validate.errors, null, 2));
+  assert.deepEqual(undocumented(output, schema), []);
+  assert.equal(new Set(output.items.map((i) => i.id)).size, output.items.length);
+  const counts = Object.fromEntries(Object.keys(output.summary.counts).map((s) => [s, 0]));
+  for (const item of output.items) if (item.counted) counts[item.status]++;
+  assert.deepEqual(output.summary.counts, counts);
+  return output;
+}
+/** 指定なしと同じ終了コードで、JSON だけを出す。 */
+async function both(args: string[]) {
+  const [text, json] = await Promise.all([run(args), run([...args, '--format', 'json'])]);
+  assert.equal(json.status, text.status, args.join(' '));
+  assert.equal(json.stderr, '');
+  const output = read(json.stdout);
+  assert.equal(output.exitCode, json.status);
+  return { text, output };
+}
+async function inFolder(work: (folder: string) => Promise<void>) {
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-cli-output-'));
+  try {
+    await work(folder);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+const byId = (output: Output, id: string) => output.items.find((i) => i.id === id)!;
+
+test('見本の validate と inspect は、指定なしと同じ結果を Schema どおりに出す', async () => {
+  const files = ['examples', 'tests/fixtures'].flatMap((folder) =>
+    readdirSync(folder)
+      .filter((name) => /^(?:agreement|aws-board).*\.infra$/.test(name))
+      .map((name) => `${folder}/${name}`),
+  );
+  assert.ok(files.length > 10);
+  const jobs = files.flatMap((file) => [
+    ['validate', file],
+    ['inspect', file, '--attack', 'true'],
+  ]);
+  const work = async () => {
+    for (let args = jobs.pop(); args; args = jobs.pop()) {
+      const { text, output } = await both(args);
+      if (args[0] !== 'inspect' || output.exitCode === 1) continue;
+      assert.deepEqual(text.stdout.trimEnd().split('\n'), [
+        ...output.scope.lines,
+        ...output.summary.lines,
+        ...output.items.map((i) => i.message),
+      ]);
+    }
+  };
+  await Promise.all([work(), work(), work()]);
+});
+
+test('inspect は、部品の ID・止まり方・台数・経路を文とは別に出す', async () => {
+  const file = 'examples/agreement-attack-open.infra';
+  const { output } = await both(['inspect', file, '--attack', 'true']);
+  assert.equal(output.result, 'found');
+  assert.deepEqual(output.scope.inputs, [file]);
+  assert.ok(output.scope.unread.includes('実際の設定'));
+  const single = byId(output, 'single-point:submit');
+  assert.equal(single.status, 'fail');
+  assert.ok(single.components.includes('entrance'));
+  assert.deepEqual((single.details!.impacts as unknown[])[0], {
+    component: 'entrance',
+    impact: 'stop',
+  });
+  const reach = byId(output, 'attack:submit:store');
+  assert.equal(reach.status, 'unknown');
+  assert.equal(reach.details!.count, 1);
+  assert.deepEqual(reach.details!.missingBlocks, [
+    { source: 'screen', target: 'store' },
+    { source: 'desk', target: 'store' },
+  ]);
+  const unread = await both(['inspect', 'examples/agreement-order.infra', '--chapter', 'none']);
+  assert.equal(unread.output.items[0].code, 'cli.input');
+});
+
+test('compare は、終了コードに数える項目と、図の違いを分けて出す', async () => {
+  const boards = ['tests/fixtures/aws-board-2az.infra', 'tests/fixtures/aws-board-3az.infra'];
+  const { output: board } = await both(['compare', ...boards]);
+  assert.deepEqual(board.scope.inputs, boards);
+  assert.ok(board.items.some((i) => i.kind === 'check' && i.counted));
+  const { output } = await both([
+    'compare',
+    'tests/fixtures/agreement-plans.infra',
+    '--chapter',
+    'before',
+    '--with-chapter',
+    'after',
+  ]);
+  const changes = output.items.filter((i) => i.kind === 'change');
+  assert.equal(changes.length, output.summary.totals.changes);
+  assert.ok(changes.length && changes.every((i) => !i.counted));
+  assert.ok(output.items.some((i) => i.kind === 'stop' && !i.counted));
+  const step = changes.find((i) => i.details!.type === 'step')!;
+  assert.ok(step.components.length);
+});
+
+test('import の診断と reconcile の結果を、コード・アドレス・位置とともに出す', async () => {
+  await inFolder(async (folder) => {
+    const repository = join(folder, 'repository');
+    mkdirSync(repository);
+    writeFileSync(
+      join(repository, 'main.tf'),
+      'module "network" {\n  source = "example/network/aws"\n}\nresource "aws_s3_bucket" "logs" {}\n',
+    );
+    const model = join(folder, 'model.json');
+    const { output: imported } = await both(['import', repository, '--out', model]);
+    // 指定なしでは標準エラーに出す診断が、すべて項目になる。
+    assert.deepEqual(
+      imported.items.map((i) => i.code),
+      ['TF_SOURCE', 'TF_STATIC'],
+    );
+    assert.deepEqual(imported.items[0].location, {
+      base: 'repository',
+      file: 'main.tf',
+      line: 1,
+    });
+    assert.deepEqual(imported.items[0].details, { address: 'module.network' });
+    assert.deepEqual(imported.outputs, [{ format: 'model', file: 'model.json' }]);
+
+    const file = 'tests/fixtures/agreement-reconcile.infra';
+    await run([
+      'import',
+      'examples/terraform',
+      '--json',
+      'fixture-plan.json',
+      '--out',
+      model,
+      '--format',
+      'json',
+    ]);
+    const { output } = await both(['reconcile', file, '--code', model]);
+    assert.equal(output.result, 'found');
+    assert.equal(output.summary.counts.unlisted, 2);
+    assert.deepEqual(byId(output, 'code:1:aws_security_group.app').location, {
+      base: 'repository',
+      file: 'main.tf',
+      line: 13,
+    });
+    const store = byId(output, 'component:store');
+    assert.equal(store.status, 'missing');
+    assert.deepEqual(store.details, { code: ['aws_db_instance.main'] });
+    assert.equal(store.location!.file, file);
+    const [line, id] = [readFileSync(file, 'utf8').split('\n')[store.location!.line! - 1], 'store'];
+    assert.match(line, new RegExp(`component ${id} `));
+    assert.equal((output.details.code as { complete: boolean }[])[0].complete, true);
+    assert.ok(!JSON.stringify(output).includes(folder));
+
+    const wrong = await both(['reconcile', file, '--code', join(folder, 'none.json')]);
+    assert.equal(wrong.output.items[0].code, 'cli.file');
+    assert.equal(wrong.output.items[0].location!.file, 'none.json');
+    assert.ok(!JSON.stringify(wrong.output).includes(folder));
+  });
+});
+
+test('trace-check は、手順・行・理由を出す', async () => {
+  await inFolder(async (folder) => {
+    const clone = join(folder, 'clone');
+    mkdirSync(join(clone, 'src'), { recursive: true });
+    writeFileSync(join(clone, 'src/login.ts'), 'export const login = 1;\n');
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=example', '-c', 'user.email=example@example.com', ...args],
+        { cwd: clone, encoding: 'utf8', env: gitEnv },
+      ).trim();
+    git('init', '-q');
+    git('add', 'src/login.ts');
+    git('commit', '-qm', 'first');
+    const input = join(folder, 'design.infra');
+    writeFileSync(
+      input,
+      `diagram "架空の図" { agreement {
+  source site repository="https://git.example.com/sample/site" commit="${git('rev-parse', 'HEAD')}"
+  component user "利用者" role="利用"
+  component web "画面" role="画面"
+  flow f "流れ" { chapter c "章" components=[user, web] {
+    step s user -> web perspective=process action="開く" description="開きます。" intent=allow {
+      trace source=site state=confirmed {
+        call login file="src/login.ts" lines=[1, 1] description="入口"
+      }
+    }
+  } }
+} }
+`,
+    );
+    const { text, output } = await both(['trace-check', input, '--clone', `site=${clone}`]);
+    assert.equal(text.status, 2, text.stderr);
+    const [item] = output.items;
+    assert.equal(item.id, 's/login');
+    assert.equal(item.status, 'unverified');
+    assert.deepEqual(item.components, ['user', 'web']);
+    assert.deepEqual(item.location, {
+      base: 'repository',
+      file: 'src/login.ts',
+      line: 1,
+      endLine: 1,
+    });
+    assert.match(String(item.details!.digest), /^sha256:/);
+    assert.ok(!JSON.stringify(output).includes(folder));
+  });
+});
+
+test('入力の誤りは、診断のコードと位置を持つ JSON で 1 を返す', async () => {
+  await inFolder(async (folder) => {
+    const broken = join(folder, 'broken.infra');
+    writeFileSync(
+      broken,
+      readFileSync('examples/agreement-order.infra', 'utf8').replace(
+        /(step \w+ \w+ -> )\w+/,
+        '$1none',
+      ),
+    );
+    for (const args of [
+      ['validate', broken],
+      ['inspect', broken],
+      ['compare', broken, broken, '--chapter', 'submit'],
+    ]) {
+      const { text, output } = await both(args);
+      assert.equal(output.result, 'error');
+      const shown = text.stderr.split('\n').filter((l) => l.startsWith(`${broken}:`));
+      assert.equal(output.items.length, shown.length);
+      const [item] = output.items;
+      assert.equal(item.code, 'agreement.step.reference');
+      assert.equal(item.location!.file, 'broken.infra');
+      assert.ok(shown[0].startsWith(`${broken}:${item.location!.line}:${item.location!.column} `));
+      assert.ok(!JSON.stringify(output).includes(folder));
+    }
+    // 解析の誤りの文には入力の一部が入るため、出さない。
+    const secret = join(folder, 'plan.json');
+    writeFileSync(secret, 'SENTINEL');
+    for (const args of [
+      ['validate', secret],
+      ['import', folder, '--json', 'plan.json', '--out', join(folder, 'model.json')],
+      ['compare', secret, secret],
+    ]) {
+      const { output } = await both(args);
+      assert.ok(!JSON.stringify(output).includes('SENTINEL'));
+      assert.ok(!JSON.stringify(output).includes(folder));
+    }
+    const missing = await both(['validate', 'none.infra']);
+    assert.equal(missing.output.items[0].code, 'cli.file');
+    assert.deepEqual(missing.output.items[0].location, { base: 'input', file: 'none.infra' });
+  });
+});
+
+test('dsl と html は、書き出したファイルを出す', async () => {
+  await inFolder(async (folder) => {
+    const out = join(folder, 'out.infra');
+    const { output } = await both(['dsl', 'examples/aws.infra', '--out', out]);
+    assert.deepEqual(output.outputs, [{ format: 'dsl', file: 'out.infra' }]);
+    const design = 'examples/agreement-source.infra';
+    const html = await both([
+      'html',
+      design,
+      '--style',
+      'agreement',
+      '--out',
+      join(folder, 'out.html'),
+    ]);
+    assert.equal(html.output.exitCode, 0);
+    assert.ok(html.output.items.length);
+    // 指定なしでは標準エラーに出す知らせを、1 行も落とさない。
+    const notices = html.output.items.flatMap((i) => [i.message, ...i.reasons]);
+    for (const line of html.text.stderr.trimEnd().split('\n'))
+      assert.ok(notices.includes(line.replace(/^- /, '')), line);
+    const failed = await both([
+      'dsl',
+      'examples/aws.infra',
+      '--out',
+      join(folder, 'none', 'out.infra'),
+    ]);
+    assert.equal(failed.output.items[0].code, 'cli.file');
+    assert.ok(!JSON.stringify(failed.output).includes(folder));
+  });
+});
+
+test('--format はどこに書いても同じで、誤った指定は 1 で終わる', async () => {
+  const args = ['validate', 'examples/aws.infra'];
+  const expected = await run([...args, '--format', 'json']);
+  assert.equal((await run(['--format', 'json', ...args])).stdout, expected.stdout);
+  assert.deepEqual(await run([...args, '--format', 'text']), await run(args));
+  const wrong = await run([...args, '--format', 'yaml']);
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stderr, /--format には json か text/);
+  const cases: [string[], string | null][] = [
+    [['--format', 'json', '--format', 'json', ...args], 'validate'],
+    [['inspect', 'examples/aws.infra', '--chapter', '--format', 'json'], 'inspect'],
+    [['preview', 'examples/aws.infra', '--format', 'json'], 'preview'],
+    [['unknown', '--format', 'json'], null],
+    [['--format', 'json'], null],
+  ];
+  await Promise.all(
+    cases.map(async ([bad, command]) => {
+      const result = await run(bad);
+      assert.equal(result.status, 1);
+      assert.equal(result.stderr, '');
+      assert.equal(read(result.stdout).command, command);
+    }),
+  );
+});
+
+test('絶対パスは、作業フォルダーの中なら相対パス、外ならファイル名だけにする', () => {
+  assert.equal(shownPath('../design/a.infra'), '../design/a.infra');
+  assert.equal(shownPath(resolve('examples/aws.infra')), join('examples', 'aws.infra'));
+  assert.equal(shownPath(join(dirname(resolve('.')), 'outside', 'a.infra')), 'a.infra');
+});

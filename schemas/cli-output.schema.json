@@ -1,0 +1,968 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tqer39/omnodi/blob/main/schemas/cli-output.schema.json",
+  "title": "Omnodi CLI の --format json の出力",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "command",
+    "result",
+    "resultLabel",
+    "exitCode",
+    "scope",
+    "summary",
+    "items",
+    "outputs",
+    "details"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1,
+      "description": "形の版。欄を足すだけなら変えない。"
+    },
+    "command": {
+      "type": ["string", "null"],
+      "description": "コマンド名。分からないコマンドの誤りでは null。"
+    },
+    "result": {
+      "enum": ["ok", "found", "undetermined", "error"],
+      "description": "終了コードと同じ意味の結果。0=ok、2=found、3=undetermined、1=error。"
+    },
+    "resultLabel": {
+      "type": "string",
+      "description": "結果の表示用の文。"
+    },
+    "exitCode": {
+      "enum": [0, 1, 2, 3]
+    },
+    "scope": {
+      "type": "object",
+      "required": ["inputs", "lines", "unread"],
+      "properties": {
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "読んだファイルかフォルダー。誤りのときは空。"
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "範囲の表示用の文。"
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "読まなかったもの、確かめていないもの。"
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["lines", "counts", "totals"],
+      "properties": {
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "まとめの表示用の文。"
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "counted が true の項目の、状態ごとの数。"
+        },
+        "totals": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "項目の数ではない、コマンドごとの数。"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["format", "file"],
+        "properties": {
+          "format": {
+            "enum": ["model", "dsl", "html", "svg", "png", "pdf"]
+          },
+          "file": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "details": {
+      "type": "object",
+      "description": "コマンドごとの補足。",
+      "properties": {
+        "code": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "complete"],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": ["plan", "state", "static"]
+              },
+              "commit": {
+                "type": "string"
+              },
+              "complete": {
+                "type": "boolean",
+                "description": "読み切れたと言えるか。"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "reconcile：--code の入力。"
+        },
+        "auxiliary": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "count"],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "description": "reconcile：数えなかった補助の部品。"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "commit"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "head": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "trace-check：記録したコミットと clone の HEAD。"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "const": 0
+          }
+        },
+        "required": ["exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "const": "ok"
+          }
+        },
+        "required": ["result"]
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "const": 1
+          }
+        },
+        "required": ["exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "const": "error"
+          }
+        },
+        "required": ["result"]
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "const": 2
+          }
+        },
+        "required": ["exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "const": "found"
+          }
+        },
+        "required": ["result"]
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "const": 3
+          }
+        },
+        "required": ["exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "const": "undetermined"
+          }
+        },
+        "required": ["result"]
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "const": 1
+          }
+        },
+        "required": ["exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "error"
+                },
+                "status": {
+                  "const": "error"
+                }
+              },
+              "required": ["kind", "status", "code"]
+            }
+          }
+        }
+      },
+      "else": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "validate",
+              "inspect",
+              "compare",
+              "reconcile",
+              "trace-check",
+              "import",
+              "dsl",
+              "html",
+              "svg",
+              "png",
+              "pdf"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "validate"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0]
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "inspect"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0, 2, 3]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": ["fail", "unknown", "pass"]
+                },
+                "kind": {
+                  "enum": ["check", "violation"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "compare"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0, 2, 3]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": [
+                    "worse",
+                    "unknown",
+                    "better",
+                    "excepted",
+                    "same",
+                    "only",
+                    "added",
+                    "removed",
+                    "modified"
+                  ]
+                },
+                "kind": {
+                  "enum": ["check", "stop", "change"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "reconcile"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0, 2, 3]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": ["unlisted", "missing", "differ", "unknown", "same", "present", "outside"]
+                },
+                "kind": {
+                  "enum": ["code", "component"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "trace-check"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0, 2]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": ["matched", "unverified"]
+                },
+                "kind": {
+                  "enum": ["trace"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "import"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": ["warning"]
+                },
+                "kind": {
+                  "enum": ["diagnostic"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "dsl"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0]
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "html"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": ["notice"]
+                },
+                "kind": {
+                  "enum": ["notice"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "svg"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "enum": ["notice"]
+                },
+                "kind": {
+                  "enum": ["notice"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "png"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0]
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "const": "pdf"
+          },
+          "exitCode": {
+            "not": {
+              "const": 1
+            }
+          }
+        },
+        "required": ["command", "exitCode"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "exitCode": {
+            "enum": [0]
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "status",
+        "statusLabel",
+        "label",
+        "message",
+        "reasons",
+        "components",
+        "counted"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "この結果の中で一意な ID。"
+        },
+        "kind": {
+          "enum": [
+            "check",
+            "violation",
+            "stop",
+            "change",
+            "code",
+            "component",
+            "trace",
+            "diagnostic",
+            "notice",
+            "error"
+          ],
+          "description": "項目の種類。"
+        },
+        "status": {
+          "enum": [
+            "fail",
+            "unknown",
+            "pass",
+            "worse",
+            "better",
+            "excepted",
+            "same",
+            "only",
+            "added",
+            "removed",
+            "modified",
+            "unlisted",
+            "missing",
+            "differ",
+            "present",
+            "outside",
+            "matched",
+            "unverified",
+            "warning",
+            "notice",
+            "error"
+          ],
+          "description": "項目の状態。値は変わらない。"
+        },
+        "statusLabel": {
+          "type": "string",
+          "description": "状態の表示用の名前。"
+        },
+        "label": {
+          "type": "string",
+          "description": "項目の表示用の名前。"
+        },
+        "message": {
+          "type": "string",
+          "description": "表示用の 1 行。"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "理由や違いの中身の文。"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "関係する部品か区画の ID。分からなければ空。"
+        },
+        "counted": {
+          "type": "boolean",
+          "description": "summary.counts に数えるか。"
+        },
+        "code": {
+          "type": "string",
+          "description": "診断のコード。import の診断と誤りだけに出る。"
+        },
+        "location": {
+          "type": "object",
+          "required": ["base", "file"],
+          "properties": {
+            "base": {
+              "enum": ["input", "repository"],
+              "description": "input は渡されたファイル、repository は読み取ったリポジトリの中のファイル。"
+            },
+            "file": {
+              "type": "string"
+            },
+            "line": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "column": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "endLine": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "details": {
+          "type": "object",
+          "description": "文にする前の値。どの欄が出るかは kind で決まる。",
+          "properties": {
+            "chapter": {
+              "type": "string",
+              "description": "inspect：点検した章の ID。"
+            },
+            "impacts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["component", "impact"],
+                "properties": {
+                  "component": {
+                    "type": "string"
+                  },
+                  "impact": {
+                    "enum": ["stop", "partial"]
+                  },
+                  "flows": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "影響する流れの入口の部品の ID。"
+                  }
+                }
+              },
+              "description": "inspect：止まると影響する部品。stop は全体停止、partial は一部停止。"
+            },
+            "violations": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "inspect：違反ごとの文。"
+            },
+            "target": {
+              "type": "string",
+              "description": "inspect --attack true：機密データの部品の ID。"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "inspect --attack true：示した経路で乗っ取る台数。経路を示せないときと 2 台以上のときは出ない。"
+            },
+            "route": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["component", "taken"],
+                "properties": {
+                  "component": {
+                    "type": "string"
+                  },
+                  "taken": {
+                    "type": "boolean",
+                    "description": "乗っ取る部品か。"
+                  },
+                  "via": {
+                    "enum": ["line", "reverse", "assumed"],
+                    "description": "前の部品との関係。line は描いた線、reverse は機密データから受ける線、assumed は図に線がなく、届くとみなした区間。"
+                  }
+                }
+              },
+              "description": "inspect --attack true：入口から機密データまでの経路。"
+            },
+            "missingBlocks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["source", "target"],
+                "properties": {
+                  "source": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "inspect --attack true：止めると言い切れる手順がない組。"
+            },
+            "tentative": {
+              "type": "boolean",
+              "description": "inspect --attack true：仮の許可か、仮の信頼の段階に頼っているか。"
+            },
+            "before": {
+              "type": "string",
+              "description": "compare：修正前の結果の文。"
+            },
+            "after": {
+              "type": "string",
+              "description": "compare：修正後の結果の文。"
+            },
+            "type": {
+              "enum": ["part", "line", "step", "frame", "group"],
+              "description": "compare の change：違いの対象。部品・線・手順・枠・SG。"
+            },
+            "beforeId": {
+              "type": "string",
+              "description": "compare の change：修正前の図の ID。追加では出ない。"
+            },
+            "afterId": {
+              "type": "string",
+              "description": "compare の change：修正後の図の ID。削除では出ない。"
+            },
+            "address": {
+              "type": "string",
+              "description": "reconcile の code と import：Terraform のアドレス。"
+            },
+            "input": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "reconcile の code：何番目の --code か（1 から）。"
+            },
+            "code": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "reconcile の component：図の部品に書かれた code。書かれていなければ出ない。"
+            },
+            "source": {
+              "type": "string",
+              "description": "trace-check：source の ID。"
+            },
+            "step": {
+              "type": "string",
+              "description": "trace-check：手順の ID。"
+            },
+            "digest": {
+              "type": "string",
+              "description": "trace-check：記録がないときの、読み直した後に追記する digest。"
+            }
+          }
+        }
+      },
+      "description": "欄は後から増えることがある。知らない欄は無視する。"
+    }
+  }
+}

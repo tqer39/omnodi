@@ -471,6 +471,7 @@ function reachResult(
   label: (id: string) => string,
   /** 信頼の段階が仮の、入口と機密データの部品。 */
   tentative: string[] = [],
+  chapter?: string,
 ): CheckResult {
   const route = routeText(reach, label);
   return {
@@ -484,6 +485,21 @@ function reachResult(
       ...(route ? [`経路：${route}`] : []),
       ...tentativeTrust(tentative),
     ].join('。'),
+    components: [
+      ...new Set([reach.target, ...reach.route.map((s) => s.id), ...reach.missing.flat()]),
+    ],
+    details: {
+      ...(chapter === undefined ? {} : { chapter }),
+      target: reach.target,
+      ...(reach.count === undefined ? {} : { count: reach.count }),
+      route: reach.route.map(({ id, taken, via }) => ({
+        component: id,
+        taken,
+        ...(via ? { via } : {}),
+      })),
+      missingBlocks: reach.missing.map(([source, target]) => ({ source, target })),
+      tentative: reach.tentative || tentative.length > 0,
+    },
   };
 }
 
@@ -605,12 +621,19 @@ function chapterAttack(agreement: Agreement, chapter: AgreementChapter) {
   const label = (id: string) => agreement.components.find((c) => c.id === id)?.label ?? id;
   const where = `（章「${chapter.label}」）`;
   const components = agreement.components.filter((c) => chapter.components.includes(c.id));
-  const missing = (id: string, name: string, note: string): CheckResult => ({
+  const missing = (
+    id: string,
+    name: string,
+    note: string,
+    related: AgreementComponent[] = [],
+  ): CheckResult => ({
     id: `${id}:${chapter.id}`,
     label: `${name}${where}`,
     group: 'other',
     status: 'unknown',
     note,
+    components: related.map((c) => c.id),
+    details: { chapter: chapter.id },
   });
   if (!components.some((c) => trustOf(c) === 'confidential'))
     return {
@@ -635,7 +658,14 @@ function chapterAttack(agreement: Agreement, chapter: AgreementChapter) {
         .map((c) => c.label);
       return {
         reach,
-        result: reachResult(reach, `attack:${chapter.id}:${reach.target}`, where, label, tentative),
+        result: reachResult(
+          reach,
+          `attack:${chapter.id}:${reach.target}`,
+          where,
+          label,
+          tentative,
+          chapter.id,
+        ),
         row: {
           target: reach.target,
           label: oneLine(label(reach.target)),
@@ -655,6 +685,7 @@ function chapterAttack(agreement: Agreement, chapter: AgreementChapter) {
             'attack-trust',
             '信頼の段階が書かれていない部品',
             `${untrusted.map((c) => c.label).join('、')}：入口か機密データかが図にない`,
+            untrusted,
           ),
         ]
       : [],
@@ -847,6 +878,7 @@ export function addBoardAttack(report: InspectionReport, board: AWSBoard): Inspe
               group: 'other' as const,
               status: 'unknown' as const,
               note: `${undecided.map((n) => n.label).join('、')}：機密かどうかが図にない`,
+              components: undecided.map((n) => n.id),
             },
           ]
         : []),

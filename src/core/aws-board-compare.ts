@@ -20,6 +20,7 @@ import { flowOutcomeLabels, splitReadingNote, type FlowOutcome } from './flow-st
 import {
   boardUnread,
   domesticCheck,
+  issueComponents,
   outsideServicesCheck,
   type CheckResult,
 } from './inspection.js';
@@ -48,6 +49,8 @@ interface Entry {
   label: string;
   /** 親の枠の追加・削除だけで分かる枠。片方にしかなくても、別の違いとして数えない。 */
   implied?: true;
+  /** 部品そのものか、線の両端の部品。枠と SG では付けない。 */
+  components?: string[];
   /** 見出しと値。値が違うものだけを変更として示す。 */
   fields: Map<string, string>;
 }
@@ -110,6 +113,7 @@ function boardEntries(board: AWSBoard): Map<string, Entry> {
     entries.set(`part/${partKey(node)}`, {
       type: 'part',
       id: node.id,
+      components: [node.id],
       label: name(node.id),
       fields: new Map([
         ['名前', node.label],
@@ -137,6 +141,7 @@ function boardEntries(board: AWSBoard): Map<string, Entry> {
     entries.set(`line/${edge.source}/${edge.target}`, {
       type: 'line',
       id: edge.id,
+      components: [...new Set([edge.source, edge.target])],
       label: `${name(edge.source)} → ${name(edge.target)}`,
       fields: new Map([['種類', edge.kind], ...attributeFields(edge.attributes, [])]),
     });
@@ -170,6 +175,7 @@ function boardChanges(before: AWSBoard, after: AWSBoard): CompareChange[] {
           label: b.label,
           change: 'modify',
           details,
+          ...(b.components ? { components: b.components } : {}),
         });
     } else {
       const entry = (a ?? b)!;
@@ -180,6 +186,7 @@ function boardChanges(before: AWSBoard, after: AWSBoard): CompareChange[] {
         label: entry.label,
         change: a ? 'remove' : 'add',
         details: entry.fields.has('所属 AZ') ? [`所属 AZ ${entry.fields.get('所属 AZ')}`] : [],
+        ...(entry.components ? { components: entry.components } : {}),
       });
     }
   }
@@ -263,6 +270,18 @@ function issueItem(
       ...excepted.map(([, issue]) => `例外にした違反（図には残っている）：${issue.message}`),
       ...solved.map(([, issue]) => `なくなった違反：${issue.message}`),
     ],
+    components: [
+      ...new Set([
+        ...issueComponents(
+          after,
+          [...added, ...excepted].map(([, issue]) => issue),
+        ),
+        ...issueComponents(
+          before,
+          solved.map(([, issue]) => issue),
+        ),
+      ]),
+    ],
   };
 }
 
@@ -272,7 +291,7 @@ function boardPointItem(before: AWSBoard, after: AWSBoard): CompareItem {
     parts: new Map(
       boardNodes(board).map((n, _, nodes) => [
         partKey(n),
-        { label: labelWithId(nodes, n.id), impact: points[i].marks.get(n.id) },
+        { id: n.id, label: labelWithId(nodes, n.id), impact: points[i].marks.get(n.id) },
       ]),
     ),
     unknown: points[i].unknown,
@@ -435,6 +454,7 @@ function unknownItems(before: AWSBoard, after: AWSBoard): CompareItem[] {
         before: x,
         after: y,
         notes: checks.flatMap((c, i) => (c ? [`${i ? '修正後' : '修正前'}：${c.note}`] : [])),
+        components: [...new Set(checks.flatMap((c) => c?.components ?? []))],
       },
     ];
   };
@@ -454,6 +474,7 @@ export function compareAWSBoards(before: AWSBoard, after: AWSBoard): Comparison 
     `${board.mode === 'wa' ? 'Well-Architected' : 'フリー'}${board.requirements ? '（要件あり）' : ''}`;
   const modes = [mode(before), mode(after)];
   return {
+    unread: boardUnread,
     scope: `比べた範囲：AWS 構成図・${modes[0] === modes[1] ? modes[0] : `修正前 ${modes[0]}・修正後 ${modes[1]}`}／部品・線・枠・SG の違い、違反、1 か所で止まる部品、AZ とリージョンの障害／読まなかったもの：${boardUnread.join('、')}`,
     items: [
       issueItem(before, after, false, (b) => b.mode === 'wa'),

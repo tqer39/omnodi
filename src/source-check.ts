@@ -270,11 +270,42 @@ async function checkItem(
   return { reasons, digest: item.digest ? undefined : actual };
 }
 
+export interface SourceCheckItem {
+  step: string;
+  /** 手順の両端の部品の ID。 */
+  components: string[];
+  source: string;
+  id: string;
+  file: string;
+  lines: [number, number];
+  status: 'matched' | 'unverified';
+  reasons: string[];
+  /** 記録がないときに、該当行を読んだ後に追記する digest。 */
+  digest?: string;
+}
+export interface SourceCheckResult {
+  lines: string[];
+  matched: number;
+  unverified: number;
+  items: SourceCheckItem[];
+  /** head は clone の指定がなければ undefined。 */
+  sources: { id: string; commit: string; head?: string }[];
+}
+export const sourceCheckScope =
+  'ローカルの clone との照合（コードは実行せず、未コミットの変更は見ません）';
+export const sourceCheckSummary = ({ matched, unverified }: SourceCheckResult): string[] => [
+  `一致 ${matched} 件、未再確認 ${unverified} 件。`,
+  '一致は、記録と clone の内容が同じという意味です。説明の正しさは示しません。図の state は変更していません。',
+];
+export const sourceCheckStatusLabels = { matched: '一致', unverified: '未再確認' } as const;
+export const sourceCheckLine = (item: SourceCheckItem): string =>
+  `${sourceCheckStatusLabels[item.status]}：${item.step} / ${item.id} ${item.file}:${item.lines.join('-')}`;
+
 /** 図と clone は変更しない。state の更新は、人が読み直した後の編集に任せる。 */
 export async function checkAgreementSource(
   diagram: Diagram,
   clones: Map<string, string>,
-): Promise<{ lines: string[]; matched: number; unverified: number }> {
+): Promise<SourceCheckResult> {
   const sources = diagram.agreement?.sources ?? [];
   for (const id of clones.keys())
     if (!sources.some((source) => source.id === id))
@@ -284,7 +315,7 @@ export async function checkAgreementSource(
     .flatMap((step) =>
       (step.trace?.items ?? [])
         .filter((item) => item.file && item.lines)
-        .map((item) => ({ step: step.id, source: step.trace!.source!, item })),
+        .map((item) => ({ step, source: step.trace!.source!, item })),
     );
   if (!targets.length) throw new Error('照合する call・check が図にありません。');
 
@@ -293,9 +324,8 @@ export async function checkAgreementSource(
     throw new Error('照合用の一時フォルダーを作れません。一時フォルダーの権限を確かめてください。');
   });
   try {
-    const lines = ['ローカルの clone との照合（コードは実行せず、未コミットの変更は見ません）', ''];
-    let matched = 0;
-    let unverified = 0;
+    const lines = [sourceCheckScope, ''];
+    const result: SourceCheckResult = { lines, matched: 0, unverified: 0, items: [], sources: [] };
     for (const [index, source] of sources.entries()) {
       const own = targets.filter((target) => target.source === source.id);
       const path = clones.get(source.id);
@@ -309,6 +339,11 @@ export async function checkAgreementSource(
               throw new Error(`source ${source.id}：${message}`);
             });
       const hasCommit = !!clone && (await clone.hasCommit(source.commit));
+      result.sources.push({
+        id: source.id,
+        commit: source.commit,
+        ...(clone ? { head: clone.head } : {}),
+      });
       lines.push(
         `source ${source.id}`,
         `  記録したコミット：${source.commit}`,
@@ -316,21 +351,29 @@ export async function checkAgreementSource(
       );
       for (const { step, item } of own) {
         const { reasons, digest } = await checkItem(clone, source.commit, hasCommit, item);
-        if (reasons.length) unverified++;
-        else matched++;
+        const checked: SourceCheckItem = {
+          step: step.id,
+          components: [...new Set([step.source, step.target])],
+          source: source.id,
+          id: item.id!,
+          file: item.file!,
+          lines: item.lines!,
+          status: reasons.length ? 'unverified' : 'matched',
+          reasons,
+          ...(digest ? { digest } : {}),
+        };
+        result[checked.status]++;
+        result.items.push(checked);
         lines.push(
-          `  ${reasons.length ? '未再確認' : '一致'}：${step} / ${item.id} ${item.file}:${item.lines!.join('-')}`,
+          `  ${sourceCheckLine(checked)}`,
           ...reasons.map((reason) => `    - ${reason}`),
           ...(digest ? [`    - 該当行を読んで説明と合えば追記：digest="${digest}"`] : []),
         );
       }
       lines.push('');
     }
-    lines.push(
-      `一致 ${matched} 件、未再確認 ${unverified} 件。`,
-      '一致は、記録と clone の内容が同じという意味です。説明の正しさは示しません。図の state は変更していません。',
-    );
-    return { lines, matched, unverified };
+    lines.push(...sourceCheckSummary(result));
+    return result;
   } finally {
     await rm(temporary, { recursive: true, force: true }).catch(() => {
       throw new Error('照合用の一時フォルダーを消せませんでした。');

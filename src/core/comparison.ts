@@ -19,6 +19,8 @@ export interface CompareItem {
   after: string;
   /** 増えた・減ったものの名前や、判断できない理由。 */
   notes: string[];
+  /** 違いのあった部品か区画の ID。修正前と修正後の両方の ID を含む。 */
+  components?: string[];
 }
 export interface CompareChange {
   type: 'part' | 'line' | 'step' | 'frame' | 'group';
@@ -28,9 +30,13 @@ export interface CompareChange {
   label: string;
   change: 'add' | 'remove' | 'modify';
   details: string[];
+  /** 部品そのものか、線・手順の両端の部品の ID。 */
+  components?: string[];
 }
 export interface Comparison {
   scope: string;
+  /** 比べなかった情報の種類。scope の文にも入る。 */
+  unread: string[];
   items: CompareItem[];
   changes: CompareChange[];
   /**
@@ -76,6 +82,7 @@ export interface MarkedParts {
   parts: Map<
     string,
     {
+      id: string;
       label: string;
       impact?: StopImpact;
       /** 終点をたどれない流れがあり、impact（なければ印なし）より重い可能性が残る。 */
@@ -121,6 +128,7 @@ export function pointItem(a: MarkedParts, b: MarkedParts): CompareItem {
   let worse = false,
     better = false,
     unsure = false;
+  const components = new Set<string>();
   const notes = [...new Set([...a.parts.keys(), ...b.parts.keys()])].flatMap((key) => {
     const [x, y] = [a.parts.get(key), b.parts.get(key)];
     const [from, to] = [impactRange(x), impactRange(y)];
@@ -128,12 +136,14 @@ export function pointItem(a: MarkedParts, b: MarkedParts): CompareItem {
     else if (to.most < from.least) better = true;
     else if (x?.unsure || y?.unsure) unsure = true;
     else return [];
+    for (const part of [x, y]) if (part) components.add(part.id);
     return [`${(y ?? x)!.label}：${x ? text(x) : absentBefore} → ${y ? text(y) : absentAfter}`];
   });
   return {
     ...item,
     status: worse ? 'worse' : unsure ? 'unknown' : better ? 'better' : 'same',
     notes,
+    components: [...components],
   };
 }
 
@@ -151,21 +161,19 @@ export const comparisonSummary = ({ items, stops }: Comparison): string =>
         `${compareStatusLabels[status]} ${items.filter((i) => i.status === status).length} 項目`,
     )
     .join('・');
+export const compareItemLine = (i: CompareItem): string =>
+  `${compareStatusLabels[i.status]}：${i.label}：${i.before} → ${i.after}`;
+export const compareChangeLine = (c: CompareChange): string =>
+  `${changeLabels[c.change]}：${changeTypeLabels[c.type]} ${c.label}${c.details.length ? `（${c.details.join('、')}）` : ''}`;
 export function comparisonLines(comparison: Comparison): string[] {
   const { items, changes, stops } = comparison;
-  const lines = (i: CompareItem) => [
-    `${compareStatusLabels[i.status]}：${i.label}：${i.before} → ${i.after}`,
-    ...i.notes.map((note) => `  ${note}`),
-  ];
+  const lines = (i: CompareItem) => [compareItemLine(i), ...i.notes.map((note) => `  ${note}`)];
   return [
     comparison.scope,
     comparisonSummary(comparison),
     ...items.flatMap(lines),
     ...(stops?.length ? [stopsHeading, ...stops.flatMap(lines).map((line) => `  ${line}`)] : []),
     changes.length ? `図の違い ${changes.length} 件` : '図の違いはありません',
-    ...changes.map(
-      (c) =>
-        `  ${changeLabels[c.change]}：${changeTypeLabels[c.type]} ${c.label}${c.details.length ? `（${c.details.join('、')}）` : ''}`,
-    ),
+    ...changes.map((c) => `  ${compareChangeLine(c)}`),
   ];
 }

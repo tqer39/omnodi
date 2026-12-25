@@ -37,7 +37,7 @@ mise run outputs:diff -- --base v0.3.0 --head origin/main
 | `html`                               | 上の 3 つと、埋め込んだ図のデータ。画面のコードは比べない                 |
 | 合意用の図の画面                     | 章・観点・詳しさ・止まる部品の印ごとの、幅 1280px と 400px の HTML と SVG |
 
-PNG と PDF、`trace-check`、`reconcile`、`preview`、従来の図の画面、流れを書く画面、AWS 構成図の画面、再生やクリックの後の画面は比べません。
+`--format json` の出力、PNG と PDF、`trace-check`、`reconcile`、`preview`、従来の図の画面、流れを書く画面、AWS 構成図の画面、再生やクリックの後の画面は比べません。
 どちらの版も今の `node_modules` でビルドするので、依存の更新による違いも見つけられません。
 
 比べる版は一時フォルダーでビルドし、作業ツリーと `dist/` は変えません。終わると一時フォルダーを消します。
