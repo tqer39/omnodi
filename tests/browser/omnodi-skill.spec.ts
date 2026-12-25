@@ -79,9 +79,26 @@ test('評価課題の手本から実際の CLI で書き出した HTML が検査
     const input = join(folder, 'share.infra');
     const output = join(folder, 'shared.html');
     const source = readFileSync(join(folder, 'design.infra'), 'utf8');
+    const node = (...args: string[]) => execFileSync(process.execPath, args, { encoding: 'utf8' });
+    const write = () =>
+      node(
+        'dist/cli.js',
+        'html',
+        input,
+        '--style',
+        'agreement',
+        '--out',
+        output,
+        '--format',
+        'json',
+      );
+    // 公開の source があると、CLI は非公開の Terraform を指す code も除かない。
+    writeFileSync(input, source);
+    expect(write()).toContain('部品の参照先');
+    expect(readFileSync(output, 'utf8')).toContain('aws_lambda_function.desk');
     writeFileSync(input, source.replace(/ code=\[[^\]]*\]/g, ''));
-    const node = (...args: string[]) => execFileSync(process.execPath, args);
-    node('dist/cli.js', 'html', input, '--style', 'agreement', '--out', output);
+    expect(write()).not.toContain('部品の参照先');
+    expect(readFileSync(output, 'utf8')).not.toContain('aws_lambda_function.desk');
     // 不合格の項目があれば終了コード 2 になり、ここで落ちる。
     node('--import', 'tsx', 'scripts/skill-evals.ts', 'check', 'whole-path', folder);
     await page.goto(pathToFileURL(output).href);

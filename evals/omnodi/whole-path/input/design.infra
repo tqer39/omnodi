@@ -1,5 +1,6 @@
 diagram "架空の本の取り置き" {
   agreement {
+    source app repository="https://git.example.com/sample/library-app" commit="0123456789abcdef0123456789abcdef01234567" visibility=public
     component reader "借りる人" role="利用者"
     component desk "取り置きの受付" role="依頼を受ける窓口" {
       fact zone state=tentative value="アプリ区画"
@@ -7,7 +8,11 @@ diagram "架空の本の取り置き" {
     component ledger "取り置きの台帳" role="保存先"
     flow hold "本を取り置く" {
       chapter submit "取り置きを受け付ける" components=[reader, desk, ledger] {
-        step ask reader -> desk perspective=process action="取り置きを頼む" description="借りる人から受付へ本の番号を HTTPS で送る設計で、番号が誤っているときの応答は未定です。" simpleDescription="借りる人が、取り置きたい本を受付に伝えます。" intent=allow
+        step ask reader -> desk perspective=process action="取り置きを頼む" description="借りる人から受付へ本の番号を HTTPS で送る設計で、番号が誤っているときの応答は未定です。" simpleDescription="借りる人が、取り置きたい本を受付に伝えます。" intent=allow {
+          trace source=app state=confirmed endpoint="POST /holds" {
+            call createHold file="src/holds/create.ts" lines=[12, 30] description="本の番号を受け取り、取り置きを作る"
+          }
+        }
         step write desk -> ledger perspective=process action="台帳に書く" description="受付から台帳へ取り置きの内容を書き込む設計で、書き込めない場合の応答は未定です。" simpleDescription="受付が、取り置きの内容を書き留めます。" intent=allow
         step enter reader -> desk perspective=network action="受付へ届ける" description="借りる人から受付へ HTTPS で接続する設計で、接続できない場合の応答は未定です。" simpleDescription="借りる人からの依頼は、受付に届きます。" intent=allow {
           fact port state=undecided

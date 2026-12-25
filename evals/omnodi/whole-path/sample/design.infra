@@ -1,5 +1,6 @@
 diagram "架空の本の取り置き" {
   agreement {
+    source app repository="https://git.example.com/sample/library-app" commit="0123456789abcdef0123456789abcdef01234567" visibility=public
     component reader "借りる人" role="利用者" code=[]
     component desk "取り置きの受付" role="依頼を受ける窓口" product="AWS Lambda" icon=aws.lambda code=["aws_lambda_function.desk"] {
       fact zone state=tentative value="アプリ区画"
@@ -10,7 +11,11 @@ diagram "架空の本の取り置き" {
     }
     flow hold "本を取り置く" {
       chapter submit "取り置きを受け付ける" components=[reader, desk, ledger, mail] {
-        step ask reader -> desk perspective=process action="取り置きを頼む" description="借りる人から受付へ本の番号を HTTPS で送る設計で、番号が誤っているときの応答は未定です。" simpleDescription="借りる人が、取り置きたい本を受付に伝えます。" intent=allow
+        step ask reader -> desk perspective=process action="取り置きを頼む" description="借りる人から受付へ本の番号を HTTPS で送る設計で、番号が誤っているときの応答は未定です。" simpleDescription="借りる人が、取り置きたい本を受付に伝えます。" intent=allow {
+          trace source=app state=confirmed endpoint="POST /holds" {
+            call createHold file="src/holds/create.ts" lines=[12, 30] description="本の番号を受け取り、取り置きを作る"
+          }
+        }
         step write desk -> ledger perspective=process action="台帳に書く" description="受付から台帳へ取り置きの内容を書き込む設計で、書き込めない場合の応答は未定です。" simpleDescription="受付が、取り置きの内容を書き留めます。" intent=allow
         step request desk -> mail perspective=process action="知らせを頼む" description="受付から外部のメール送信サービスへ、本の用意ができた知らせの送信を頼む設計で、通信方式と送れない場合の扱いは未定です。" simpleDescription="本の用意ができたら、受付が知らせを送るよう頼みます。" intent=allow
         step notify mail -> reader perspective=process action="知らせを届ける" description="外部のメール送信サービスから借りる人へメールを送る設計で、届かない場合の扱いは未定です。" simpleDescription="借りる人に、本の用意ができた知らせが届きます。" intent=allow
