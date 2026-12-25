@@ -26,6 +26,7 @@ export async function exportAgreementFile(
     detail?: string;
     allowFree?: string;
     singlePoints?: string;
+    attack?: string;
     includePrivateSource?: string;
     notify?: (lines: string[]) => void;
   } = {},
@@ -71,6 +72,10 @@ export async function exportAgreementFile(
     throw new Error('止まる部品の印は true/false を指定してください。');
   if (options.singlePoints === 'true' && perspective !== 'network')
     throw new Error('止まる部品の印は --perspective network で指定してください。');
+  if (options.attack && !['true', 'false'].includes(options.attack))
+    throw new Error('--attack は true または false で指定してください。');
+  if (options.attack === 'true' && perspective !== 'security')
+    throw new Error('乗っ取りの届き方は --perspective security で指定してください。');
   const template = await readFile(
     fileURLToPath(new URL('../dist/agreement-template.html', import.meta.url)),
     'utf8',
@@ -101,6 +106,7 @@ export async function exportAgreementFile(
         ...(options.detail === 'source' ? { sourceView: true } : {}),
         ...(options.detail === 'parameters' ? { parameterView: true } : {}),
         ...(options.singlePoints === 'true' ? { singlePoints: true } : {}),
+        ...(options.attack === 'true' ? { attackReach: true } : {}),
         position: 0,
         build: false,
         free: false,

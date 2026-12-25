@@ -4,6 +4,8 @@ import { agreementTextLines } from '../core/agreement-view.js';
 import { isAgreementIconType } from '../core/agreement-icons.js';
 import type { AgreementIconType } from '../core/agreement-icons.js';
 import { agreementIcon } from './icon-store.js';
+import { attackTableNote, type AttackRow } from '../core/attack-reach.js';
+import { drawAttackTable } from './attack-table.js';
 
 declare const __AGREEMENT_TEMPLATE__: string;
 export interface ShareData {
@@ -96,7 +98,18 @@ export function standaloneSVG(svg: SVGSVGElement): string {
   copy.setAttribute('width', String(viewBox.width));
   copy.setAttribute('height', String(viewBox.height));
   // 点検の範囲を先に、分岐の凡例を後に置き、どちらも図の下に足して図そのものは動かさない。
+  const attack = svg.dataset.attackLegend
+    ? (JSON.parse(svg.dataset.attackLegend) as { notes: string[]; rows: AttackRow[] })
+    : undefined;
   const sections = [
+    ...(attack
+      ? [
+          [
+            '乗っ取りの届き方',
+            [...attack.notes, ...(attack.rows.length ? [attackTableNote] : [])],
+          ] as const,
+        ]
+      : []),
     ...(svg.dataset.inspectionLegend
       ? [['点検の範囲と印', JSON.parse(svg.dataset.inspectionLegend) as string[]] as const]
       : []),
@@ -122,12 +135,20 @@ export function standaloneSVG(svg: SVGSVGElement): string {
         )
         .map((text) => ({ text, heading: false })),
     ]);
-    const height = viewBox.height + 64 + rows.length * 22;
+    const color = getComputedStyle(svg.closest('.agreement') ?? svg).color;
+    // 表は最後に置き、文字の行の位置を変えない。
+    const table = attack?.rows.length
+      ? drawAttackTable(
+          attack.rows,
+          { x: 20, y: viewBox.height + 24 + rows.length * 22, width: viewBox.width - 40 },
+          { ink: color, line: getComputedStyle(svg).getPropertyValue('--line') },
+        )
+      : undefined;
+    const height = viewBox.height + 64 + rows.length * 22 + (table?.height ?? 0);
     copy.setAttribute('viewBox', `0 0 ${viewBox.width} ${height}`);
     copy.setAttribute('height', String(height));
     const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
     group.setAttribute('class', 'branch-legend');
-    const color = getComputedStyle(svg.closest('.agreement') ?? svg).color;
     rows.forEach((line, index) => {
       const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       text.setAttribute('x', '20');
@@ -140,6 +161,7 @@ export function standaloneSVG(svg: SVGSVGElement): string {
       group.append(text);
     });
     copy.append(group);
+    if (table) copy.append(table.group);
   }
   const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
   background.setAttribute('width', '100%');

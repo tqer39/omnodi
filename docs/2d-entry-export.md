@@ -44,6 +44,7 @@ mise run cli -- svg examples/agreement-order.infra --style agreement --perspecti
 | `--allow-free`             | `true` / `false`（HTML の自由操作を表示するか）                            | `false`   |
 | `--include-private-source` | `true` / `false`（非公開のコードとの対応を含めるか）                       | `false`   |
 | `--single-points`          | `true` / `false`（ネットワークの観点で止まる部品の印と点検の範囲を出すか） | `false`   |
+| `--attack`                 | `true` / `false`（セキュリティの観点で乗っ取りの届き方の印と表を出すか）   | `false`   |
 
 点検だけを行う `inspect` と、印の詳しい意味は [止まる部品・障害の筋書き・点検の範囲](2d-inspection.md) を参照してください。
 

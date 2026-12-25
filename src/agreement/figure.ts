@@ -31,6 +31,7 @@ import {
   tentative,
 } from '../core/agreement-view.js';
 import type { AgreementNode } from '../core/agreement-view.js';
+import { attackLegend, type AgreementAttackView, type AttackMark } from '../core/attack-reach.js';
 import { stopImpactLabels } from '../core/flow-stops.js';
 import {
   inspectionScopeLine,
@@ -74,6 +75,8 @@ const pointNoteGap = 16 + 0.5 / 2 + 5 / 2;
  * 9 は「変更・▲ 止まると」と「全体停止」に分かれる幅。
  */
 const narrowPointColumns = [6, 9];
+/** 乗っ取りの届き方の文は長いので、行数が増えないよう、広い幅から順に試す。 */
+const attackPointColumns = [11, 10, 9, 8, 7, 6];
 /** 部品の中の名前・補助行・設定値の行の間。 */
 const nodeTextGap = 2;
 /** 図に描く箱。1 台あれば動く組をまとめた箱は、入っている部品と箱に書く文を持つ。 */
@@ -107,6 +110,17 @@ function shownNodes(layout: ReturnType<typeof layoutAgreement>, merge: boolean):
       },
     ];
   });
+}
+/**
+ * 乗っ取りの届き方の枠。▲/△ の二重枠と取り違えないよう、部品の左右の縁の内側に縦の帯を描く。
+ * 足がかりは左だけ、機密データは左右。文字と「仮」の札には重ねない。
+ */
+function attackBars(n: ShownNode, kinds: AttackMark['kind'][]): string {
+  const target = kinds.some((k) => k !== 'foothold');
+  const left = target || kinds.includes('foothold');
+  const bar = (x: number) =>
+    `<path class="attack-bar" d="M ${x} ${n.y + 7} V ${n.y + n.height - 7}"/>`;
+  return `${left ? bar(n.x + 5) : ''}${target ? bar(n.x + n.width - 5) : ''}`;
 }
 type AgreementLayout = ReturnType<typeof layoutAgreement>;
 /** 同じ線に重ねて描く手順。indexes は手順の番号 − 1。 */
@@ -161,6 +175,8 @@ export interface AgreementFigureInput {
   reducedMotion: boolean;
   points?: AgreementPoints;
   inspection?: InspectionReport;
+  /** 乗っ取りの届き方。points とは同時に渡さない。 */
+  attack?: AgreementAttackView;
   sourceLegend: string[];
   /** 印の注記の文字の大きさの下限。 */
   minPointFont: number;
@@ -176,6 +192,8 @@ export interface AgreementFigure {
   overflowDetails: Parameters<typeof agreementAnnotations>[1];
   /** 図に置けなかった注記があるか。 */
   missing: boolean;
+  /** 乗っ取りの届き方の凡例。図に出せなかった印と線も含む。 */
+  attackNotes: string[];
   /** 印の注記の文字の大きさ。印がなければ 0。 */
   pointFont: number;
 }
@@ -253,6 +271,7 @@ export function drawAgreementFigure(
     reducedMotion,
     points,
     inspection,
+    attack,
     sourceLegend,
     minPointFont,
     idPrefix = '',
@@ -297,7 +316,7 @@ export function drawAgreementFigure(
     };
     return { group, heading: agreementHeading(group) };
   });
-  let content = `<title id="${idPrefix}map-title">${escape(perspectiveLabels[perspective])}</title><desc id="${idPrefix}map-description">${escape([...headings.map(({ group }) => group.label), description || 'この観点のステップはありません。', ...nodes.flatMap((n) => (n.note ? [`${n.component.label}：${n.note}`] : []))].join('。'))}</desc><defs><marker id="${idPrefix}arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker></defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
+  let content = `<title id="${idPrefix}map-title">${escape(perspectiveLabels[perspective])}</title><desc id="${idPrefix}map-description">${escape([...headings.map(({ group }) => group.label), description || 'この観点のステップはありません。', ...nodes.flatMap((n) => (n.note ? [`${n.component.label}：${n.note}`] : []))].join('。'))}</desc><defs><marker id="${idPrefix}arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker>${attack ? `<marker id="${idPrefix}attack-arrow" class="attack-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" orient="auto"><path d="M0 0 L10 5 L0 10 Z"/></marker>` : ''}</defs><g class="world" transform="translate(${camera.x} ${camera.y}) scale(${camera.scale})">`;
   content += layout.groups
     .map(
       (g) =>
@@ -357,6 +376,9 @@ export function drawAgreementFigure(
               y < line.badge.y + line.badge.height + 10
             ),
         );
+      const onRoute =
+        s.intent === 'allow' &&
+        !!attack?.segments.some((p) => p.source === s.source && p.target === s.target);
       const directionArrow =
         active && reducedMotion && s.intent === 'block' && arrowSegment
           ? (() => {
@@ -372,7 +394,7 @@ export function drawAgreementFigure(
       const label = active ? String(position) : overviewLabel;
       const badgeWidth = agreementStepBadgeWidth(active ? [position - 1] : shownIndexes);
       const badge = `<rect class="step-badge" x="${line.x - badgeWidth / 2}" y="${line.y - 11}" width="${badgeWidth}" height="22" rx="11"/><text x="${line.x}" y="${line.y + 4}">${label}</text>${status ? `<text class="provisional ${line.boundary ? 'stop-status' : ''}" x="${line.x}" y="${line.y + 27}">仮</text>` : ''}`;
-      return `<g class="edge ${status} ${s.intent === 'block' ? 'blocked' : ''} ${active ? 'active' : step ? 'unrelated' : ''}" data-step="${escape(s.id)}" data-current-step="${active ? escape(step.id) : ''}" data-status-side="${line.statusTop ? 'top' : 'bottom'}" data-source="${escape(s.source)}" data-target="${escape(s.target)}" ${hidden ? 'visibility="hidden"' : ''}><title>ステップ ${all}${status ? '、仮の情報あり' : ''}</title><path d="${line.d}" ${s.intent === 'block' ? '' : `marker-end="url(#${idPrefix}arrow)"`}/>${active && !reducedMotion ? `<g mask="url(#${idPrefix}flow-mask)"><circle class="flow-dot" r="4" aria-hidden="true"><animateMotion dur="1.6s" repeatCount="indefinite" path="${line.d}" ${s.intent === 'block' ? 'keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"' : ''}/></circle></g>` : ''}${directionArrow}${s.intent === 'block' ? `<path class="stop-mark" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}${line.leader ? `<path class="badge-leader" d="${line.leader.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ')}"/><circle class="badge-anchor" cx="${line.leader[0].x}" cy="${line.leader[0].y}" r="3"/>` : ''}${badge}</g>`;
+      return `<g class="edge ${status} ${s.intent === 'block' ? 'blocked' : ''} ${active ? 'active' : step ? 'unrelated' : ''}${onRoute ? ' attack-route' : ''}" data-step="${escape(s.id)}" data-current-step="${active ? escape(step.id) : ''}" data-status-side="${line.statusTop ? 'top' : 'bottom'}" data-source="${escape(s.source)}" data-target="${escape(s.target)}" ${hidden ? 'visibility="hidden"' : ''}><title>ステップ ${all}${status ? '、仮の情報あり' : ''}${onRoute ? '、乗っ取りの経路' : ''}</title><path d="${line.d}" ${s.intent === 'block' ? '' : `marker-end="url(#${idPrefix}${onRoute ? 'attack-arrow' : 'arrow'})"`}/>${active && !reducedMotion ? `<g mask="url(#${idPrefix}flow-mask)"><circle class="flow-dot" r="4" aria-hidden="true"><animateMotion dur="1.6s" repeatCount="indefinite" path="${line.d}" ${s.intent === 'block' ? 'keyPoints="0;1;1" keyTimes="0;0.8;1" calcMode="linear"' : ''}/></circle></g>` : ''}${directionArrow}${s.intent === 'block' ? `<path class="stop-mark" d="M ${line.endX - 7} ${line.endY - 7} l14 14 m0 -14 l-14 14"/>` : ''}${line.leader ? `<path class="badge-leader" d="${line.leader.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ')}"/><circle class="badge-anchor" cx="${line.leader[0].x}" cy="${line.leader[0].y}" r="3"/>` : ''}${badge}</g>`;
     })
     .join('');
   const edgeKeys = agreementEdgeKeys(perspective);
@@ -496,6 +518,7 @@ export function drawAgreementFigure(
       marks?.get(id)?.text,
       impact &&
         `${stopImpactLabels[impact].mark} ${stopImpactLabels[impact].text}${stopFlowSuffix(points!.flows?.get(id), componentLabel)}`,
+      ...(attack?.marks.get(id) ?? []).map((m) => m.text),
     ].filter(Boolean);
     return `${texts.join('・')}${named ? `：${label}` : ''}`;
   };
@@ -510,7 +533,11 @@ export function drawAgreementFigure(
   const font = Math.max(14, Math.ceil(14 / Math.min(1, scale * camera.scale)), minPointFont);
   for (const n of layout.nodes) {
     const { id } = n.component;
-    if (!(points?.marks.has(id) || marks?.has(id)) || (build && !visible(id))) continue;
+    if (
+      !(points?.marks.has(id) || marks?.has(id) || attack?.marks.has(id)) ||
+      (build && !visible(id))
+    )
+      continue;
     pointFont = font;
     requests.push({
       fontSize: font,
@@ -589,15 +616,15 @@ export function drawAgreementFigure(
         .map((r) => r.point!),
     ]);
   let distant = distantPoints();
-  // 比べる画面では、部品の上へ入る線の横にも置けるよう、離れた注記だけを狭く折り返して置き直す。
-  // 編集画面と書き出しの置き方は変えない。
-  if (marks) {
+  // 比べる画面と乗っ取りの届き方では、部品の上へ入る線の横にも置けるよう、離れた注記だけを狭く折り返して置き直す。
+  // ▲/△ と印のない図の置き方は変えない。
+  if (marks || attack) {
     for (const id of distant) {
       const request = requests.find((r) => r.point === id)!;
       const node = layout.nodes.find((n) => n.component.id === id)!;
       const { anchor } = request;
       const usual = annotations;
-      const fits = narrowPointColumns.some((columns) => {
+      const fits = (attack ? attackPointColumns : narrowPointColumns).some((columns) => {
         const height = wrap(request.text, columns).length * (font + 4) + 8;
         request.columns = columns;
         request.anchor = { x: anchor.x, y: node.y - pointNoteGap - height / 2 };
@@ -622,7 +649,7 @@ export function drawAgreementFigure(
       if (r.point !== undefined && distant.has(r.point)) r.text = pointText(r.point, true);
     annotations = place();
     // 部品名を足して長くなった注記が、部品の隣の場所を奪ったときは、隣に置ける注記から先に置く。
-    if (marks && [...distantPoints()].some((id) => !distant.has(id))) {
+    if ((marks || attack) && [...distantPoints()].some((id) => !distant.has(id))) {
       requests.sort((a, b) => Number(distant.has(a.point!)) - Number(distant.has(b.point!)));
       annotations = place();
     }
@@ -672,12 +699,21 @@ export function drawAgreementFigure(
       const subFont = 14;
       const impact = points?.marks.get(c.id);
       const mark = marks?.get(c.id);
-      const nodeTitle = `<title>${escape(c.label)}${n.note ? `：${escape(n.note)}（${escape(n.members.map((m) => m.component.label).join('、'))}）` : ''}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${mark ? `：${escape(mark.text)}` : ''}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && has(step.target) ? '（通信を止める先）' : ''}</title>`;
-      const nodeClass = `node${impact ? ` single-point ${impact}` : ''} ${provisional ? 'tentative' : ''} ${n.members.some((m) => active.has(m.component.id)) ? 'active' : step && !has(step.target) ? 'unrelated' : ''} ${step?.intent === 'block' && has(step.target) ? 'blocked-target' : ''}`;
+      const attacked = n.members.flatMap((m) =>
+        (attack?.marks.get(m.component.id) ?? []).map((a) => ({
+          kind: a.kind,
+          text: n.note ? `${a.text}（${m.component.label}）` : a.text,
+        })),
+      );
+      const nodeTitle = `<title>${escape(c.label)}${n.note ? `：${escape(n.note)}（${escape(n.members.map((m) => m.component.label).join('、'))}）` : ''}${impact ? `：${escape(stopImpactLabels[impact].detail + stopFlowSuffix(points!.flows?.get(c.id), componentLabel))}` : ''}${mark ? `：${escape(mark.text)}` : ''}${attacked.map((a) => `：${escape(a.text)}`).join('')}${provisional ? '（仮の情報あり）' : ''}${step?.intent === 'block' && has(step.target) ? '（通信を止める先）' : ''}</title>`;
+      const nodeClass = `node${impact ? ` single-point ${impact}` : ''}${[...new Set(attacked.map((a) => ` attack-${a.kind}`))].join('')} ${provisional ? 'tentative' : ''} ${n.members.some((m) => active.has(m.component.id)) ? 'active' : step && !has(step.target) ? 'unrelated' : ''} ${step?.intent === 'block' && has(step.target) ? 'blocked-target' : ''}`;
       const nodeInner =
         impact === 'stop'
           ? `<rect class="single-point-inner" x="${n.x + 4}" y="${n.y + 4}" width="${n.width - 8}" height="${n.height - 8}" rx="4"/>`
-          : '';
+          : attackBars(
+              n,
+              attacked.map((a) => a.kind),
+            );
       // くわしくで 1 台ずつに分かれる位置を、箱の左右の縁に短い線で示す。
       const seams = n.note
         ? n.members
@@ -754,6 +790,19 @@ export function drawAgreementFigure(
           ]),
     ]);
   else delete svg.dataset.inspectionLegend;
+  const attackNotes = attack
+    ? attackLegend(
+        attack,
+        componentLabel,
+        (id) => layout.nodes.some((n) => n.component.id === id),
+        ({ source, target }) =>
+          layout.steps.some(
+            (s) => s.intent === 'allow' && s.source === source && s.target === target,
+          ),
+      )
+    : [];
+  if (attack) svg.dataset.attackLegend = JSON.stringify({ notes: attackNotes, rows: attack.rows });
+  else delete svg.dataset.attackLegend;
   // まとめられない配置では、理由を添えて 1 台ずつ示す。
   const redundantLegend = (detailed ? [] : (layout.redundant ?? [])).map((group) => {
     const done = nodes.some((n) => n.note && n.component.id === group.members[0]);
@@ -819,6 +868,7 @@ export function drawAgreementFigure(
     visible,
     redundantLegend,
     overflowDetails,
+    attackNotes,
     missing: requests.some((r) => !annotations.some((a) => a.id === r.id)),
     pointFont,
   };

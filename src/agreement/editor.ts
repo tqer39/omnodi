@@ -168,10 +168,26 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       requireAppliedDSL();
       if (!agreement.flows.length) throw new Error('流れを書いてから書き出してください。');
       // 押した時点の設計と指定で書き出す。アイコンの読み込みを待つ間に編集されても変えない。
+      const state = dispose?.getState();
       const data = {
         agreement: share().agreement,
         title: '合意用の設計',
         allowFree: !el<HTMLInputElement>('#hide-free').checked,
+        // 乗っ取りの届き方を表示中なら、同じ章と観点で印と表を出す。詳しさなどは引き継がない。
+        ...(state?.attackReach && state.perspective === 'security'
+          ? {
+              initial: {
+                chapterIndex: state.chapterIndex,
+                perspective: state.perspective,
+                attackReach: true,
+                detailed: false,
+                position: 0,
+                build: false,
+                free: false,
+                camera: { x: 0, y: 0, scale: 1 },
+              },
+            }
+          : {}),
       };
       // 使うアイコンだけを待つ。使わない図とアイコンは、読み込みに失敗しても書き出しを止めない。
       await agreementIconsReady(usedAgreementIcons(data.agreement));
