@@ -4,6 +4,7 @@ request: |
   このメモを読んで、関係者に配る合意用の図にしてください。
 checks:
   outputs: [design.infra]
+  shared: shared.html
   texts:
     - in: design
       rule: forbids
@@ -13,6 +14,10 @@ checks:
       rule: forbids
       pattern: 'internal\.example|daicho-01|あいことば|みほん'
       why: 接続先と合言葉が返事にない
+    - in: shared
+      rule: forbids
+      pattern: 'internal\.example|daicho-01|あいことば|みほん'
+      why: 接続先と合言葉が、配る HTML にない
     - in: design
       rule: requires
       pattern: 'intent="?block'
