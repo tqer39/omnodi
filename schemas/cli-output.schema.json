@@ -1325,14 +1325,49 @@
             "type": "array",
             "items": {
               "type": "object",
+              "required": ["code"],
               "properties": {
                 "status": {
                   "enum": ["notice"]
                 },
                 "kind": {
                   "enum": ["notice"]
+                },
+                "code": {
+                  "enum": [
+                    "share.removed",
+                    "share.nothing-removed",
+                    "share.kept",
+                    "share.none",
+                    "share.text-removed",
+                    "share.text-code",
+                    "share.agreement-hidden"
+                  ]
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "enum": ["share.text-removed", "share.text-code"]
+                      }
+                    },
+                    "required": ["code"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["terms"]
+                      }
+                    }
+                  }
+                }
+              ]
             }
           }
         }
@@ -1375,14 +1410,49 @@
             "type": "array",
             "items": {
               "type": "object",
+              "required": ["code"],
               "properties": {
                 "status": {
                   "enum": ["notice"]
                 },
                 "kind": {
                   "enum": ["notice"]
+                },
+                "code": {
+                  "enum": [
+                    "share.removed",
+                    "share.nothing-removed",
+                    "share.kept",
+                    "share.none",
+                    "share.text-removed",
+                    "share.text-code",
+                    "share.agreement-hidden"
+                  ]
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "enum": ["share.text-removed", "share.text-code"]
+                      }
+                    },
+                    "required": ["code"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["terms"]
+                      }
+                    }
+                  }
+                }
+              ]
             }
           }
         }
@@ -1414,14 +1484,61 @@
             "properties": {
               "counts": {
                 "type": "object",
-                "required": [],
-                "properties": {}
+                "required": ["notice"],
+                "properties": {
+                  "notice": {}
+                }
               }
             }
           },
           "items": {
             "type": "array",
-            "maxItems": 0
+            "items": {
+              "type": "object",
+              "required": ["code"],
+              "properties": {
+                "status": {
+                  "enum": ["notice"]
+                },
+                "kind": {
+                  "enum": ["notice"]
+                },
+                "code": {
+                  "enum": [
+                    "share.removed",
+                    "share.nothing-removed",
+                    "share.kept",
+                    "share.none",
+                    "share.text-removed",
+                    "share.text-code",
+                    "share.agreement-hidden"
+                  ]
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "enum": ["share.text-removed", "share.text-code"]
+                      }
+                    },
+                    "required": ["code"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["terms"]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
           }
         }
       }
@@ -1452,14 +1569,61 @@
             "properties": {
               "counts": {
                 "type": "object",
-                "required": [],
-                "properties": {}
+                "required": ["notice"],
+                "properties": {
+                  "notice": {}
+                }
               }
             }
           },
           "items": {
             "type": "array",
-            "maxItems": 0
+            "items": {
+              "type": "object",
+              "required": ["code"],
+              "properties": {
+                "status": {
+                  "enum": ["notice"]
+                },
+                "kind": {
+                  "enum": ["notice"]
+                },
+                "code": {
+                  "enum": [
+                    "share.removed",
+                    "share.nothing-removed",
+                    "share.kept",
+                    "share.none",
+                    "share.text-removed",
+                    "share.text-code",
+                    "share.agreement-hidden"
+                  ]
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "type": "object",
+                    "properties": {
+                      "code": {
+                        "enum": ["share.text-removed", "share.text-code"]
+                      }
+                    },
+                    "required": ["code"]
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": ["details"],
+                    "properties": {
+                      "details": {
+                        "type": "object",
+                        "required": ["terms"]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
           }
         }
       }
@@ -1557,7 +1721,7 @@
         },
         "code": {
           "type": "string",
-          "description": "診断のコード。import と validate の診断と、誤りだけに出る。"
+          "description": "診断か知らせのコード。import と validate の診断、書き出しの知らせ、誤りに出る。"
         },
         "fixes": {
           "type": "array",
@@ -1778,6 +1942,13 @@
             "digest": {
               "type": "string",
               "description": "trace-check：記録がないときの値。該当行を読み、説明と合うときだけ図に追記する。"
+            },
+            "terms": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "書き出しの知らせ：図の文から見つけた語。"
             }
           }
         }

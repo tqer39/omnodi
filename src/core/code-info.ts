@@ -1,6 +1,7 @@
 import { resourceAttributes } from './attribute-schema.js';
-import { codeLikeTerms } from './code-terms.js';
+import { codeLikeCandidates, codeLikeTerms } from './code-terms.js';
 import type { Attribute, Attributes, Connection, Diagram, Resource } from './model.js';
+import type { ShareNotice } from './share-notice.js';
 
 /** 取り込んだ要素の ID は、アドレスを 16 進数にしただけなので、元に戻せる。 */
 const encodedId = /^tf_(?:[0-9a-f]{2})+$/;
@@ -17,17 +18,23 @@ const located = ({ provenance, attributes }: Resource): boolean =>
   locationKeys.some((key) => provenance?.[key] !== undefined || attributes[key] !== undefined);
 
 /** 書き出しに入るコードの情報を、書き出しの種類に合わせて知らせる。 */
-export function codeInfoNotice(diagram: Diagram, format: 'html' | 'svg' | 'png' | 'pdf'): string[] {
+export function codeInfoNotice(
+  diagram: Diagram,
+  format: 'html' | 'svg' | 'png' | 'pdf',
+): ShareNotice[] {
   const { resources } = diagram;
   const imported = resources.filter(
     (resource) =>
       (format === 'html' && located(resource)) ||
       (['html', 'svg'].includes(format) && encodedId.test(resource.id)) ||
-      (located(resource) && codeLikeTerms(resource.label).length > 0),
+      (located(resource) && codeLikeCandidates(resource.label).length > 0),
   );
   if (imported.length)
     return [
-      `注意：Terraform などの取り込み元の情報（${format === 'html' ? 'アドレス・ファイル名・行など' : 'アドレス'}）が ${imported.length} 要素に残ります。コードを見てよい人にだけ渡してください。共有するときは --exclude-code-info true を付けると除けます。`,
+      {
+        code: 'share.kept',
+        text: `注意：Terraform などの取り込み元の情報（${format === 'html' ? 'アドレス・ファイル名・行など' : 'アドレス'}）が ${imported.length} 要素に残ります。コードを見てよい人にだけ渡してください。共有するときは --exclude-code-info true を付けると除けます。`,
+      },
     ];
   const texts = [
     diagram.title,
@@ -38,7 +45,11 @@ export function codeInfoNotice(diagram: Diagram, format: 'html' | 'svg' | 'png' 
   const terms = [...new Set(texts.flatMap(codeLikeTerms))];
   return terms.length
     ? [
-        `注意：Terraform のアドレスかファイル名に見える語が図にあります。共有してよいか確かめてください：${terms.join('、')}`,
+        {
+          code: 'share.text-code',
+          terms,
+          text: `注意：Terraform のアドレスかファイル名に見える語が図にあります。共有してよいか確かめてください：${terms.join('、')}`,
+        },
       ]
     : [];
 }
@@ -47,7 +58,7 @@ export function codeInfoNotice(diagram: Diagram, format: 'html' | 'svg' | 'png' 
  * 取り込んだ構成から、コードの場所と名前をすべて除く。元の図は変えない。
  * 知らない欄を残さないよう、書き出す欄を選んで組み立てる。
  */
-export function withoutCodeInfo(diagram: Diagram): { diagram: Diagram; notice: string[] } {
+export function withoutCodeInfo(diagram: Diagram): { diagram: Diagram; notice: ShareNotice[] } {
   const known = new Set<string>();
   for (const { provenance, attributes } of diagram.resources)
     for (const key of locationKeys)
@@ -66,7 +77,7 @@ export function withoutCodeInfo(diagram: Diagram): { diagram: Diagram; notice: s
   // 「.」や「env」のような短い値は普通の文にも現れるため、文の一部としては探さない。
   const parts = [...known].filter((term) => term.length >= 4);
   const revealing = (text: string): boolean =>
-    codeLikeTerms(text).length > 0 ||
+    codeLikeCandidates(text).length > 0 ||
     /tf_[0-9a-f]{8}/.test(text) ||
     known.has(text) ||
     parts.some((term) => text.includes(term));
@@ -186,8 +197,11 @@ export function withoutCodeInfo(diagram: Diagram): { diagram: Diagram; notice: s
     },
     notice: [
       count
-        ? `取り込み元の情報（アドレス・ファイル名・行・リポジトリ・コミット）を ${count} 要素から取り除きます。表示名がアドレスの部品は、種別と番号で表します。種別、CIDR やアカウント ID などの設定値、手で書いた文は残ります。`
-        : '取り除く取り込み元の情報はありませんでした。',
+        ? {
+            code: 'share.removed',
+            text: `取り込み元の情報（アドレス・ファイル名・行・リポジトリ・コミット）を ${count} 要素から取り除きます。表示名がアドレスの部品は、種別と番号で表します。種別、CIDR やアカウント ID などの設定値、手で書いた文は残ります。`,
+          }
+        : { code: 'share.nothing-removed', text: '取り除く取り込み元の情報はありませんでした。' },
     ],
   };
 }

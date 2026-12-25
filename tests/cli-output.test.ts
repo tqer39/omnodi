@@ -311,7 +311,12 @@ test('import は、途中で失敗しても、残ったファイルだけを out
 });
 
 test('同じ ID が並んでも、元からある番号付きの ID とも重ならない', () => {
-  const report = exportReport('html', 'a.infra', 'a.html', ['a', 'b', 'c', 'd']);
+  const report = exportReport(
+    'html',
+    'a.infra',
+    'a.html',
+    ['a', 'b', 'c', 'd'].map((text) => ({ code: 'share.kept', text })),
+  );
   ['x', 'x#2', 'x', 'x'].forEach((id, i) => (report.items[i].id = id));
   assert.deepEqual(
     read(formatReport('html', report)).items.map((i) => i.id),
@@ -510,9 +515,9 @@ test('書き出しの知らせは、見出しごとにまとめて Schema どお
   const { agreement, title } = parseDSL(
     readFileSync('examples/agreement-source.infra', 'utf8'),
   ).diagram!;
-  const { notice } = prepareAgreementShare(agreement!, true, title);
+  const { notice, notices } = prepareAgreementShare(agreement!, true, title);
   assert.ok(notice.some((line) => line.startsWith('- ')));
-  const output = read(formatReport('html', exportReport('html', 'a.infra', 'a.html', notice)));
+  const output = read(formatReport('html', exportReport('html', 'a.infra', 'a.html', notices)));
   assert.deepEqual(output.outputs, [{ format: 'html', file: 'a.html' }]);
   // message だけを読んでも、reasons だけを読んでも、含まれる値が分かる。
   const messages = output.items.map((i) => i.message).join('\n');
@@ -520,6 +525,47 @@ test('書き出しの知らせは、見出しごとにまとめて Schema どお
   const reasons = output.items.flatMap((i) => i.reasons);
   for (const line of notice.filter((l) => l.startsWith('- ')))
     assert.ok(reasons.includes(line.slice(2)), line);
+});
+
+test('書き出しの知らせの種類は、文を読まずに code と details.terms で見分けられる', async () => {
+  const report = (name: string, share: Parameters<typeof prepareAgreementShare>[1], title = '') => {
+    const { agreement } = parseDSL(readFileSync(`examples/${name}.infra`, 'utf8')).diagram!;
+    const { notices } = prepareAgreementShare(agreement!, share, title);
+    return read(formatReport('html', exportReport('html', 'a.infra', 'a.html', notices))).items;
+  };
+  const codes = (items: { code?: string }[]) => items.map((i) => i.code);
+  assert.deepEqual(codes(report('agreement-order', false)), ['share.removed', 'share.none']);
+  assert.deepEqual(codes(report('agreement-order', { includeCode: true })), ['share.kept']);
+  const written = report('agreement-order', { includeCode: true }, '/infra/main.tf の図');
+  assert.deepEqual(codes(written), ['share.text-code', 'share.kept']);
+  assert.deepEqual(written[0].details, { terms: ['/infra/main.tf'] });
+  // 除いた code と同じ語が題名に残る。
+  const { agreement } = parseDSL(readFileSync('examples/agreement-order.infra', 'utf8')).diagram!;
+  const code = agreement!.components.flatMap((c) => c.code ?? [])[0];
+  const left = report('agreement-order', false, code);
+  assert.deepEqual(codes(left), ['share.removed', 'share.text-removed', 'share.none']);
+  assert.ok((left[1].details!.terms as string[]).includes(code));
+
+  await inFolder(async (folder) => {
+    const input = join(folder, 'a.infra');
+    writeFileSync(input, 'diagram "例" { aws.ec2 api "root.aws_instance.worker" }');
+    for (const format of ['svg', 'png', 'pdf']) {
+      const base = [format, input, '--out', join(folder, `a.${format}`)];
+      const { output } = await both(base);
+      assert.deepEqual(output.summary.counts, { notice: 1 });
+      assert.deepEqual(codes(output.items), ['share.text-code']);
+      assert.deepEqual(output.items[0].details, { terms: ['aws_instance.worker'] });
+      const redacted = await both([...base, '--exclude-code-info', 'true']);
+      assert.deepEqual(codes(redacted.output.items), ['share.removed']);
+    }
+    const mixed = readFileSync('examples/agreement-order.infra', 'utf8').replace(
+      /\{/,
+      '{\n  aws.ec2 api "受付"',
+    );
+    writeFileSync(input, mixed);
+    const { output } = await both(['svg', input, '--out', join(folder, 'b.svg')]);
+    assert.deepEqual(codes(output.items), ['share.agreement-hidden']);
+  });
 });
 
 test('dsl は、書き出したファイルを出す', async () => {

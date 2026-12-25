@@ -22,6 +22,7 @@ import {
   type AgreementShareOptions,
 } from './core/agreement-source.js';
 import { codeInfoNotice, withoutCodeInfo } from './core/code-info.js';
+import { shareNoticeLines, type ShareNotice } from './core/share-notice.js';
 import { checkAgreementSource, parseClones } from './source-check.js';
 import { exportAgreementFile, AgreementSVGUnavailableError } from './export-agreement.js';
 import { readAWSBoard, type AWSBoard } from './core/aws-board.js';
@@ -369,10 +370,10 @@ async function main(args: string[], json: boolean) {
       '--exclude-code-info true は、--include-code true・--include-private-source true と一緒に指定できません。',
     );
   // 標準出力の既存の形式を変えず、書き込む前に含まれる情報を示す。
-  const notices: string[] = [];
-  const notify = (lines: string[]): void => {
-    if (json) notices.push(...lines);
-    else console.error(lines.join('\n'));
+  const notices: ShareNotice[] = [];
+  const notify = (added: ShareNotice[]): void => {
+    if (json) notices.push(...added);
+    else console.error(shareNoticeLines(added).join('\n'));
   };
   if (
     command === 'import' &&
@@ -451,7 +452,7 @@ async function main(args: string[], json: boolean) {
           written,
         ),
       );
-    if (notes.length) notify(notes);
+    if (notes.length) console.error(notes.join('\n'));
     console.log(message);
     return;
   }
@@ -508,7 +509,10 @@ async function main(args: string[], json: boolean) {
         `合意用の図は、--style agreement を付けないと中身のない図になります。html か svg に --style agreement を指定してください。${command === 'png' || command === 'pdf' ? `${command} には対応していません。印刷は、書き出した HTML をブラウザーで開いて行います。` : ''}`,
       );
     notify([
-      '注意：このファイルの合意用の図は、この書き出しでは表示されません。見せるには html か svg に --style agreement を指定してください。',
+      {
+        code: 'share.agreement-hidden',
+        text: '注意：このファイルの合意用の図は、この書き出しでは表示されません。見せるには html か svg に --style agreement を指定してください。',
+      },
     ]);
   }
   const redacted =
@@ -521,8 +525,12 @@ async function main(args: string[], json: boolean) {
   if (command === 'html') {
     if (!options['--out']) throw new Error('--out を指定してください。');
     if (drawn.agreement) {
-      const { agreement, notice } = prepareAgreementShare(drawn.agreement, share, drawn.title);
-      if (notice.length) notify(notice);
+      const { agreement, notices: shown } = prepareAgreementShare(
+        drawn.agreement,
+        share,
+        drawn.title,
+      );
+      if (shown.length) notify(shown);
       const shared = { ...drawn, agreement };
       await exportHTML(
         hasAgreementCodeInfo(drawn.agreement) ? withoutSourcePaths(shared) : shared,

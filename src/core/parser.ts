@@ -19,7 +19,7 @@ import { iconTypes } from '../assets/icon-types.js';
 import { traceItemNames } from './agreement-source.js';
 import {
   fixFrom,
-  isSecretName,
+  isSecretAttribute,
   keywordFix,
   RuleError,
   similarNames,
@@ -64,6 +64,9 @@ const attributeSpecs: Record<'resource' | 'edge' | 'view' | 'diagram', Attribute
   view: viewAttributes,
   diagram: diagramAttributes,
 };
+/** 読み込み時に計算すると、表を使わない共有 HTML にも表が入る。 */
+const knownAttributes = (): string[] =>
+  Object.values(attributeSpecs).flatMap((specs) => Object.keys(specs));
 const matchesType = (spec: AttributeSpec | undefined, value: Attribute): boolean =>
   spec?.type === 'string[]' ? Array.isArray(value) : typeof value === (spec?.type ?? 'string');
 const oneOf = (spec: AttributeSpec | undefined, value: Attribute): boolean =>
@@ -415,7 +418,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
             target: 'attribute',
             attribute: key.value,
             location: positionOf(key),
-            text: isSecretName(key.value)
+            text: isSecretAttribute(key.value, knownAttributes())
               ? `${positions.get(key.value)!.line} 行目にも ${key.value} がある。秘密を表す名前なので、値を残さず両方とも消す。`
               : `${positions.get(key.value)!.line} 行目にも ${key.value} がある。どちらかを消す。`,
           },
@@ -474,7 +477,10 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
         report(
           token,
           'attribute.unknown',
-          isSecretName(key)
+          isSecretAttribute(
+            key,
+            Object.keys(usable()).filter((name) => !place.keys.has(name)),
+          )
             ? `未知の属性 ${key} です。秘密を表す名前なので、値を残さず消してください。`
             : `未知の属性 ${key} です。拡張テキスト属性には meta. 接頭辞を使用してください。`,
           [

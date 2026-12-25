@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { agreementDiagnostics } from '../src/core/agreement.js';
-import { certainName, similarNames, type DiagnosticFix } from '../src/core/diagnostic-fix.js';
+import {
+  certainName,
+  isSecretName,
+  similarNames,
+  type DiagnosticFix,
+} from '../src/core/diagnostic-fix.js';
 import { iconTypes } from '../src/assets/icon-types.js';
 import {
   agreementStatements,
@@ -512,6 +517,14 @@ test('秘密を表す属性は、fact や meta. に残す案内をせず、消�
     'token',
     'apiKey',
     'private-key',
+    'passwrod',
+    'webhook_url',
+    'dsn',
+    'signature',
+    'pin',
+    'databaseUri',
+    'api_kye',
+    'tokne',
   ];
   for (const name of names)
     for (const source of [
@@ -539,4 +552,10 @@ test('秘密を表す属性は、fact や meta. に残す案内をせず、消�
   // 秘密ではない情報には、今までどおり残し方を案内する。
   const [kept] = diagnose(agreement(step).replace('role="窓口"', 'role="窓口" tokenType="JWT"'));
   assert.match(kept.fixes![0].text, /fact tokenType/);
+  for (const name of ['note', 'dns', 'pipeline', 'keyword', 'design', 'team', 'signals'])
+    assert.equal(isSecretName(name), false, name);
+  // url は使える属性なので、書き間違いなら名前を直す。
+  assert.equal(only('diagram "例" { aws.ecs a Url="/orders" }', 'attribute.unknown').to, 'url');
+  const urls = diagnose('diagram "例" { aws.ecs a url="/a" url="/b" }');
+  assert.match(urls[0].fixes![0].text, /どちらかを消す/);
 });

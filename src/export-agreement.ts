@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { agreementPerspectives } from './core/model.js';
+import type { ShareNotice } from './core/share-notice.js';
 import type { Diagram, AgreementPerspective } from './core/model.js';
 import {
   hasAgreementTrace,
@@ -26,7 +27,7 @@ export async function exportAgreementFile(
     singlePoints?: string;
     attack?: string;
     share?: AgreementShareOptions;
-    notify?: (lines: string[]) => void;
+    notify?: (notices: ShareNotice[]) => void;
   } = {},
 ): Promise<void> {
   if (!diagram.agreement) throw new Error('合意用の設計を指定してください。');
@@ -109,7 +110,7 @@ export async function exportAgreementFile(
     },
     (type) => (Object.hasOwn(icons, type) ? icons[type] : undefined),
   );
-  if (share.notice.length) options.notify?.(share.notice);
+  if (share.notices.length) options.notify?.(share.notices);
   if (format === 'html') {
     await writeFile(output, html);
     return;

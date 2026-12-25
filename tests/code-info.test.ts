@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { codeInfoNotice, withoutCodeInfo } from '../src/core/code-info.js';
-import { codeLikeTerms } from '../src/core/code-terms.js';
+import { codeLikeCandidates, codeLikeTerms } from '../src/core/code-terms.js';
 import type { Diagram } from '../src/core/model.js';
 import { parseDSL } from '../src/core/parser.js';
 import { exportSVG } from '../src/core/static-svg.js';
@@ -39,7 +39,8 @@ test('取り込んだ構成図から、アドレス・ファイル名・行・ID
         JSON.stringify({ ...shared, diagnostics: [] }),
       ),
     );
-    assert.match(notice[0], new RegExp(`${diagram.resources.length} 要素から取り除きます`));
+    assert.equal(notice[0].code, 'share.removed');
+    assert.match(notice[0].text, new RegExp(`${diagram.resources.length} 要素から取り除きます`));
     // 図として成り立ち、部品・線・所属・読み切れていないことは変わらない。
     validateDiagram(structuredClone(shared));
     const shape = ({ resources, connections, diagnostics }: Diagram) => ({
@@ -106,7 +107,8 @@ test('手で書いた図は、参照と表示を変えずに残す', () => {
   note memo "補足" anchorEdge=main
 }`);
   const { diagram: shared, notice } = withoutCodeInfo(diagram!);
-  assert.match(notice[0], /ありませんでした/);
+  assert.equal(notice[0].code, 'share.nothing-removed');
+  assert.match(notice[0].text, /ありませんでした/);
   validateDiagram(structuredClone(shared));
   const plain = ({ id, type, label, parentId }: Diagram['resources'][number]) => [
     id,
@@ -121,23 +123,70 @@ test('手で書いた図は、参照と表示を変えずに残す', () => {
 test('除かずに書き出すときは、書き出しの種類ごとに残る情報を知らせる', async () => {
   const diagram = await load();
   assert.match(
-    codeInfoNotice(diagram, 'html')[0],
+    codeInfoNotice(diagram, 'html')[0].text,
     /アドレス・ファイル名・行など.*--exclude-code-info/,
   );
-  for (const format of ['svg', 'png', 'pdf'] as const)
-    assert.match(codeInfoNotice(diagram, format)[0], /11 要素に残ります/);
+  for (const format of ['svg', 'png', 'pdf'] as const) {
+    const [kept] = codeInfoNotice(diagram, format);
+    assert.equal(kept.code, 'share.kept');
+    assert.match(kept.text, /11 要素に残ります/);
+  }
   // 表示名を直せば、画像には残らない。HTML のデータには残る。
   diagram.resources.forEach((r, i) => (r.label = `部品 ${i}`));
   assert.deepEqual(codeInfoNotice(diagram, 'png'), []);
   assert.equal(codeInfoNotice(diagram, 'svg').length, 1);
   assert.equal(codeInfoNotice(diagram, 'html').length, 1);
   const { diagram: written } = parseDSL('diagram "例" { aws.ec2 api "aws_instance.worker" }');
-  assert.match(codeInfoNotice(written!, 'svg')[0], /aws_instance\.worker/);
+  const [found] = codeInfoNotice(written!, 'svg');
+  assert.equal(found.code, 'share.text-code');
+  assert.deepEqual(found.terms, ['aws_instance.worker']);
+  assert.match(found.text, /aws_instance\.worker/);
+});
+
+test('図の文のアドレスとファイル名は、前に何が付いていても拾う', () => {
+  for (const [text, ...terms] of [
+    ['/infra/main.tf', '/infra/main.tf'],
+    ['詳細は/srv/example/infra/main.tfを見る', '/srv/example/infra/main.tf'],
+    [
+      'https://git.example.com/shop/infra/blob/main/main.tf#L3',
+      'https://git.example.com/shop/infra/blob/main/main.tf',
+    ],
+    ['C:\\infra\\main.tf', 'C:\\infra\\main.tf'],
+    ['~/infra/prod.auto.tfvars.json', '~/infra/prod.auto.tfvars.json'],
+    ['/構成/本番.tf', '本番.tf'],
+    ['a.tf と b.tfstate.backup', 'a.tf', 'b.tfstate'],
+    ['root.aws_s3_bucket.x', 'aws_s3_bucket.x'],
+    ['root.module.shop.aws_s3_bucket.x', 'module.shop.aws_s3_bucket.x'],
+    ['prod-aws_instance.web', 'aws_instance.web'],
+    // 一覧にないプロバイダーの種別も拾う。
+    ['example_thing.main', 'example_thing.main'],
+    // ほかの名前と同じ形でも、プロバイダー名で始まれば知らせる。
+    ['random_id.value', 'random_id.value'],
+    ['aws_lambda_function.py', 'aws_lambda_function.py'],
+    ['aws_lb.main.internal', 'aws_lb.main.internal'],
+    // 外す形の後ろにアドレスが続くときも、隠さない。
+    ['api_gateway.example.com.aws_lb.main', 'api_gateway.example.com.aws_lb.main'],
+  ])
+    assert.deepEqual(codeLikeTerms(text), terms, text);
+});
+
+test('アドレスではないと分かる名前は知らせず、除くときは広く扱う', () => {
+  for (const text of [
+    'user_id.value',
+    'api_gateway.example.com',
+    'config_file.yaml',
+    'my_module.py',
+    'type.googleapis.com/envoy.http_connection_manager.v3.HttpConnectionManager',
+    'aws.lambda',
+    '拡張子は .tf',
+  ])
+    assert.deepEqual(codeLikeTerms(text), [], text);
+  assert.deepEqual(codeLikeCandidates('my_module.py'), ['my_module.py']);
 });
 
 test('アドレスらしい語の判定は、長い文でもすぐ終わる', () => {
   const start = performance.now();
-  for (const part of ['a', 'a_', 'a.', 'a/', 'module.a.', 'a_b.c'])
+  for (const part of ['a', 'a_', 'a.', 'a/', 'module.a.', 'a_b.c', 'a_b.c[', '.tf', '構成.tf'])
     codeLikeTerms(part.repeat(20_000));
   assert.ok(performance.now() - start < 2000);
 });
