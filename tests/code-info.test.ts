@@ -334,6 +334,221 @@ test('参照や方式の名前で始まっても、後ろに直書きした値�
   }
 });
 
+/** 大文字・小文字・数字が混ざった、架空の値。秘密の検査が本物と間違えないよう、分けて書く。 */
+const mixed = ['Zq9xK2', 'vLp7Rt'].join('');
+const written = [mixed, 'SENTINEL'];
+const findsAll = (forms: ((value: string) => string)[], values = written): void => {
+  for (const form of forms)
+    for (const value of values) {
+      const text = form(value);
+      const { masked, found } = scanCredentials(text);
+      assert.equal(found, true, text);
+      assert.ok(!masked.includes(value), `${text} => ${masked}`);
+    }
+};
+test('参照の後ろに直書きした値は、普通の語に見えても見つける', () => {
+  findsAll(
+    [
+      (v) => `token: process.env.API_TOKEN || "${v}"`,
+      (v) => `token: process.env.API_TOKEN ?? '${v}'`,
+      (v) => `token: process.env.API_TOKEN ?? \`${v}\``,
+      (v) => `password = var.db != "" ? var.db : "${v}"`,
+      (v) => `password = var.env == "prod" ? var.a : "${v}"`,
+      (v) => `password = var.env == "prod" ? "${v}" : var.b`,
+      (v) => `password = var.a if var.b else "${v}"`,
+      (v) => `password = var.a or "${v}"`,
+      (v) => `password = process.env.A && "${v}"`,
+      (v) => `password=$DB_PASSWORD || "${v}"`,
+      (v) => `password = var.a + "${v}"`,
+      (v) => `password = required ? var.a : "${v}"`,
+    ],
+    [...written, 'changeme', 'hunter2'],
+  );
+  findsAll([
+    (v) => `token: process.env.A || ${v}`,
+    (v) => `password = var.a ? ${v} : var.b`,
+    (v) => `token: refresh ${v}`,
+    (v) => `token: refresh "${v}"`,
+    (v) => `password: required "${v}"`,
+  ]);
+  // 1 つの式に値が 2 つあれば、どちらも隠す。
+  const { masked } = scanCredentials(`password = var.a == "prod" ? "${mixed}" : "SENTINEL"`);
+  assert.equal(masked, 'password = var.a == "prod" ? "…" : "…"');
+});
+
+test('シェルの既定値・GitHub Actions の式・代入の演算子・途中のコメントの後ろの値を見つける', () => {
+  findsAll(
+    [
+      (v) => `password=\${PW:-${v}}`,
+      (v) => `password=\${PW:=${v}}`,
+      (v) => `password=\${PW:-"${v}"}`,
+      (v) => `password=\${PW:-\${OTHER:-${v}}}`,
+      (v) => `app --password \${PW:-${v}}`,
+      (v) => `postgres://u:\${X:-${v}}@h/x`,
+      (v) => `token: \${{ secrets.A || '${v}' }}`,
+      (v) => `token: \${{secrets.A||'${v}'}}`,
+      (v) => `Authorization: Bearer \${{ secrets.A || '${v}' }}`,
+      (v) => `password ||= "${v}"`,
+      (v) => `password ??= "${v}"`,
+      (v) => `password = var.a ||= "${v}"`,
+      (v) => `password = var.a | "${v}"`,
+      (v) => `password = os.getenv("DB", "${v}")`,
+      (v) => `password = os.environ.get("DB", default="${v}")`,
+      (v) => `password = var.a\n\n  || "${v}"`,
+      (v) => `password = var.a ||\n\n  "${v}"`,
+      (v) => `password = var.a // 既定\n  || "${v}"`,
+      (v) => `password = var.a # 既定\n  ? var.a\n  # それ以外\n  : "${v}"`,
+      (v) => `password = var.a /* 既定 */ || /* 値 */ "${v}"`,
+    ],
+    [...written, 'changeme'],
+  );
+  findsAll([(v) => `password = var.a, "${v}"`]);
+});
+
+test('代入ではない書き方とエンコードした書き方の値を見つける', () => {
+  findsAll([
+    (v) => `password := "${v}"`,
+    (v) => `password is ${v}`,
+    (v) => `password is "${v}"`,
+    (v) => `POSTGRES_PASSWORD ${v}`,
+    (v) => `ENV POSTGRES_PASSWORD ${v}`,
+    (v) => `<password>${v}</password>`,
+    (v) => `<db:password type="text">${v}</db:password>`,
+    (v) => `Cookie: session=${v}`,
+    (v) => `Set-Cookie: theme=dark; session=${v}; Path=/`,
+    (v) => `Authorization: ${v}`,
+    (v) => `password%3D${v}`,
+    (v) => `password%3d${v}%26a%3Db`,
+    (v) => `{\\"password\\":\\"${v}\\"}`,
+    (v) => `{\\"password\\": \\"${v}\\"}`,
+    (v) => `token: process.env.A || \\"${v}\\"`,
+  ]);
+  findsAll(
+    [
+      (v) => `password := "${v}"`,
+      (v) => `ENV POSTGRES_PASSWORD ${v}`,
+      (v) => `<password>${v}</password>`,
+      (v) => `password%3D${v}`,
+    ],
+    ['changeme'],
+  );
+});
+
+/** かっこや関数呼び出しを含む式。 */
+const grouped: ((value: string) => string)[] = [
+  (v) => `(var.a || "${v}")`,
+  (v) => `((var.a) || ("${v}"))`,
+  (v) => `(var.a ? var.b : "${v}")`,
+  (v) => `env("DB") || "${v}"`,
+  (v) => `getSecret("DB") || "${v}"`,
+  (v) => `process.env.A.trim() || "${v}"`,
+  (v) => `cfg["DB"] || "${v}"`,
+  (v) => `coalesce(var.a, "${v}")`,
+];
+test('かっこや関数呼び出しを含む式の値も隠し、同じ語の ID を伏せる', () => {
+  findsAll(
+    grouped.map((form) => (v) => `password = ${form(v)}`),
+    [...written, 'changeme'],
+  );
+  for (const form of grouped)
+    for (const value of written) {
+      const id = `c_${value}`;
+      const placed = placeTexts([
+        { kind: '部品', id, value: { label: `password = ${form(value)}` } },
+      ]);
+      assert.equal(placed.shows(id), false, form(value));
+      const [notice] = textCredentialNotice(placed);
+      assert.ok(notice && !JSON.stringify(notice).includes(value), form(value));
+    }
+});
+
+test('普通の語・比較の相手・参照だけの式は、資格情報とみなさない', () => {
+  for (const text of [
+    'credential: OIDC AssumeRoleWithWebIdentity',
+    'signature: sha256 X-Hub-Signature-256',
+    'token: optional DynamoDB',
+    'secret: required Secrets-Manager',
+    'password: bcrypt cost12',
+    'token: refresh TTL=3600',
+    'credentials: include SameSite=Lax',
+    'signature: HMAC-SHA256 + "timestamp"',
+    'password: required if "production"',
+    'password = var.env == "prod" ? var.a : var.b',
+    'password = var.env == "PRODUCTION" ? var.a : var.b',
+    'password = "production" == var.env ? var.a : var.b',
+    'password = ("production" == var.env) ? var.a : var.b',
+    'password = var.a || (var.b)',
+    'token: env.A || env.B.trim()',
+    'password = (var.a || var.b)',
+    'password = coalesce(var.a, var.b)',
+    'password = env("DB_PASSWORD")',
+    'password=${PW:-}',
+    'password=${PW:-$OTHER}',
+    'password=${PW:-${OTHER}}',
+    'password=${PW:-none}',
+    'token: ${{ secrets.A || secrets.B }}',
+    "token: ${{ secrets.A || '' }}",
+    'password = var.a // "administrator"',
+    '{"token":"${A}","region":"ap-northeast-1"}',
+    'secret: required AWS_SECRETS_MANAGER',
+    'token: optional EC2/S3/RDS',
+    'signature: HMAC-SHA256 RS256/ES256',
+    'password := var.a',
+    'password is required',
+    'the token is expired',
+    'secret is stored in Secrets Manager',
+    'POSTGRES_PASSWORD is required',
+    'ENV POSTGRES_PASSWORD $PW',
+    '<password>${PW}</password>',
+    '<token>optional</token>',
+    'Cookie: SameSite=Lax',
+    'Set-Cookie: session=<id>; Path=/; Max-Age=3600',
+    'Authorization: OAuth2',
+    'Authorization: Cognito',
+    'password%3Drequired',
+    'arn%3Aaws%3Asecretsmanager%3Aap%3A1%3Asecret%3Adb-AbCdEf',
+    '{\\"password\\":\\"${PW}\\"}',
+  ]) {
+    assert.equal(scanCredentials(text).found, false, text);
+    assert.equal(maskCredentials(text), text);
+  }
+  // 属性の名前が password でも、同じように読む。
+  for (const text of [
+    'var.env == "prod" ? var.a : var.b',
+    'var.a || (var.b)',
+    'env.A || env.B.trim()',
+  ])
+    assert.equal(scanNamed({ name: 'password', text }).found, false, text);
+});
+
+test('資格情報の多い図でも、伏せる処理は部品の数にほぼ比例した時間で終わる', () => {
+  const measure = (count: number): number => {
+    const parts = Array.from({ length: count }, (_, i) => ({
+      kind: '部品',
+      id: `shop_api_${i}`,
+      value: { label: `shop api ${i} password=${mixed}${i}` },
+    }));
+    // 遅い CI の揺れを除くため、いちばん速い回を比べる。
+    return Math.min(
+      ...[0, 1, 2].map(() => {
+        const start = performance.now();
+        const [notice] = textCredentialNotice(
+          placeTexts(
+            parts,
+            parts.map((part) => part.value),
+          ),
+        );
+        assert.equal(notice.places!.length, count);
+        return performance.now() - start;
+      }),
+    );
+  };
+  measure(500);
+  const [small, large] = [measure(500), measure(4000)];
+  // 部品が 8 倍のとき、比例なら約 8 倍、二乗なら約 64 倍かかる。
+  assert.ok(large < small * 24, `${small}ms → ${large}ms`);
+});
+
 test('参照・方式の名前・ポートなどは、資格情報とみなさない', () => {
   for (const text of [
     'password = var.db_password',
@@ -520,6 +735,19 @@ test('アドレスらしい語の判定は、長い文でもすぐ終わる', ()
     'SG.a',
     'eyJ',
     'pass={',
+    'password=',
+    'password=${A:-',
+    'password=coalesce(',
+    'token: ${{ ',
+    'token: $A /*',
+    'token: $A #',
+    'password is ',
+    'A_PASSWORD ',
+    '<password>',
+    'cookie: ',
+    'cookie: a=b;',
+    'password%3D',
+    'password\\"',
     '$a',
     '1',
     '.tf',

@@ -4,6 +4,7 @@
  */
 import { isKnownAddress } from './code-terms.js';
 import type { SourceLocation } from './model.js';
+import { looksBareSecret, looksRandom, looksSecret } from './secret-words.js';
 
 /** つながった ASCII 文字。URL は日本語の文とつながって書かれることがある。パスワードには引用符も入り得る。 */
 const ascii = /[!-~]+/g;
@@ -17,9 +18,14 @@ const secretName =
  * {db_password} のように中が情報の名前のときだけ記号とみなす。
  */
 const stand = `\\$\\{[^}\\s]{0,100}\\}|\\*+|<[^>\\s]{0,100}>|\\{\\{\\s{0,3}[^}\\s]{0,100}\\s{0,3}\\}\\}|\\{(?:\\w{1,30}[_-])?(?:${secretName})\\}`;
-/** 「:」の直後は、ARN の secret:名前 のような識別子なので除く。記号の後ろには、次の代入が続き得る。 */
+/** JSON を文字列に入れた \" と、URL などのエンコードも、引用符とみなす。 */
+const quote = `(?:\\\\{0,3}["']|%22|&quot;)?`;
+const equals = `(?:(?:\\|\\||\\?\\?|&&|[?+:])?=|[:：＝]|%3[AD])`;
+/** 「:」の直後は、ARN の secret:名前 のような識別子なので除く。 */
+const assignment = `(?<!:|%3A)(?:${secretName})${quote}\\s{0,3}${equals}(?!//)(?:\\s|%20){0,3}(?:[|>][+-]?\\s{1,20})?${quote}`;
+/** 記号の後ろには、次の代入が続き得る。 */
 const assigned = new RegExp(
-  `(?<!:)((?:${secretName})["']?\\s{0,3}[=:：＝](?!//)\\s{0,3}(?:[|>][+-]?\\s{1,20})?["']?)((?:${stand})(?![\\w$*{<])|\\$\\w+(?![!-~])|\\$\\w+(?=[;,&"'\`)}\\]/@|])|\\{[^}\\n]{1,200}\\}|[!-~]{4,})`,
+  `(${assignment})((?:${stand})(?![\\w$*{<])|\\$\\w+(?![!-~])|\\$\\w+(?=[;,&"'\`)}\\]/@|\\\\])|\\{[^}\\n]{1,200}\\}|[!-~]{4,})`,
   'gi',
 );
 /** 「--password 値」のように、空白で区切って渡す書き方。 */
@@ -80,60 +86,287 @@ const placeholder = new RegExp(
 );
 /** シェルの変数。$ で始まる値と区別するため、大文字だけか、$db_password のような名前に限る。 */
 const variable =
-  /^\$(?:[A-Z_][A-Z0-9_]*|(?:[a-z0-9]+_)*(?:password|passwd|pass|pwd|secret|token|key))[;,&"'`)}\]]*$/;
-/** Terraform やコードの参照。値ではなく、値の置き場所を指す。 */
-const reference =
-  /^(?:var|local|module|data|each|self|secrets|env|process\.env|import\.meta\.env|os\.environ)(?:\.[A-Za-z_][\w-]*|\[["']?[\w.-]*["']?\])+[;,"'`)}\]]*$/;
-const isStand = (value: string): boolean =>
-  placeholder.test(value) || variable.test(value) || reference.test(value) || isKnownAddress(value);
+  /^\$(?:[A-Z_][A-Z0-9_]*|(?:[a-z0-9]+_)*(?:password|passwd|pass|pwd|secret|token|key))[;,&"'`)}\]\\]*$/;
+const isSymbol = (value: string): boolean =>
+  placeholder.test(value) || variable.test(value) || isKnownAddress(value);
+/** シェルの既定値。${PW:-値} の値は、書いたとおりに使われる。 */
+const shellDefault = /^\$\{\w{1,100}:[-=+](\$\{.*\}|.*?)\}?["'`]?$/;
+const isStand = (value: string): boolean => {
+  // 既定値の中にも既定値を書ける。深い入れ子は、値とみなす。
+  for (let depth = 0; depth < 5; depth++) {
+    const fallback = shellDefault.exec(value)?.[1];
+    if (fallback === undefined)
+      return isSymbol(value) || (value.length < 2000 && readExpression(value, 0).onlyReferences);
+    if (fallback.length < 4) return true;
+    value = fallback;
+  }
+  return false;
+};
 
-/** 参照の後ろに続く「|| "値"」や「!= "" ? 参照 : "値"」の、演算子と、引用符で囲んだ値か、空白までの語。 */
-const operand =
-  /\s{0,20}(\|\||\?\?|&&|[=!]==?|[<>]=?|[?:+]|(?:or|and|if|else)(?!\w))\s{0,20}(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`((?:[^`\\]|\\.)*)`|([!-~]+))/iy;
+/** 式を読むための語。どれも、読み始める位置から読む。 */
+const gap = /(?:\s{1,200}|\/\/[^\n]{0,2000}|#[^\n]{0,2000}|\/\*[\s\S]{0,2000}?\*\/){0,20}/y;
+const string =
+  /\\{1,3}(["'])([^"'\\]{0,2000})\\{1,3}\1|"((?:[^"\\]|\\.){0,4000})"|'((?:[^'\\]|\\.){0,4000})'|`((?:[^`\\]|\\.){0,4000})`/sy;
+const defaultStart = /\$\{\w{1,100}:[-=+]/y;
+const defaultValue = /["']?([^}\n]{0,500})/y;
+const symbol = /\$\{[\w.-]{1,100}\}|\$?\{\{\s{0,3}[\w.-]{1,100}\s{0,3}\}\}/y;
+const open = /\$?\{\{|\$\{|\(/y;
+const close = /\)|\}\}?/y;
+const member = `(?:\\??\\.[A-Za-z_$][\\w$-]{0,100}|\\[["']?[\\w.-]{0,100}["']?\\])`;
+/** Terraform やコードの参照。値ではなく、値の置き場所を指す。 */
+const root =
+  '(?:var|local|module|data|each|self|secrets|env|ENV|process\\.env|import\\.meta\\.env|Deno\\.env|os\\.environ)';
+const reference = new RegExp(
+  `(?:${root}${member}{1,20}|\\$(?:[A-Z_][A-Z0-9_]*|(?:[a-z0-9]{1,30}_){0,5}(?:password|passwd|pass|pwd|secret|token|key)))(?=$|[\\s,;)}\\]"'\`|&?:=<>+\\\\]|!=)`,
+  'y',
+);
+const call = new RegExp(`([A-Za-z_$][\\w$]{0,100}${member}{0,20})\\(`, 'y');
+/** 参照とは限らない名前。cfg["名前"] など。 */
+const path = new RegExp(`[A-Za-z_$][\\w$]{0,100}${member}{1,20}(?=$|[\\s,;)}])`, 'y');
+const postfix = new RegExp(`${member}{1,20}(\\()?`, 'y');
+const referenceCall = new RegExp(`^(?:${root}${member}{1,20}|(?:os\\.|System\\.)?getenv|env)$`);
+/** 「env("名前", "値")」のように、2 つ目から後ろに既定値を取る関数。 */
+const getter = /(?:^|\.)(?:getenv|env|get|fetch|getOrDefault|getProperty|lookup)$/;
+/** どの引数も、そのまま値になる関数。 */
+const passing =
+  /(?:^|\.)(?:coalesce|try|nvl|ifnull|default|string|str|tostring|trimspace|sensitive|nonsensitive)$/i;
+const operator = /\|\|=?|\?\?=?|&&=?|[=!]==?|[<>]=?|[?:+|,]|(?:or|and|if|else)(?!\w)/iy;
+const comparison = /^(?:[=!]==?|[<>]=?|if)$/i;
 /** 「token: refresh 値」のように、方式の名前の後ろに続く語。 */
 const following = /\s{1,3}(?:"([^"\n]{4,200})"|'([^'\n]{4,200})'|([\w$+/.~-][!-~]{3,}))/y;
-/** 引用符のない語は、普通の英単語・略語・情報の名前・別の代入なら、値とみなさない。 */
-const isPlainWord = (word: string): boolean =>
-  /^(?:[A-Za-z][a-z]*(?:[-'/][a-z]+)*|[A-Z]{2,6})[.,:;)!?]*$/.test(word) ||
-  /^[a-z]+=./.test(word) ||
-  (/^[a-z_-]+$/.test(word) && secretField.test(word)) ||
-  word.includes('://');
-/** 参照か方式の名前で始まる代入で、その後ろに直書きした値の範囲。 */
-function writtenLiterals(text: string): [number, number][] {
-  const ranges: [number, number][] = [];
-  const add = (end: number, value: string): void => {
-    ranges.push([end - value.length, end]);
+/** 上限がないと、「password=」が空白なしで続く長い文で、終わりまで何度も読む。 */
+const word = /[!-~]{1,4000}/y;
+const closers = new Set(',;)}]"\'`\\');
+/** 語の後ろに付いた閉じる記号を除いた長さ。正規表現で除くと、記号が続く長い文で遅くなる。 */
+const bareLength = (value: string): number => {
+  let length = value.length;
+  while (length > 0 && closers.has(value[length - 1]!)) length--;
+  return length;
+};
+
+/** 「"prod" == var.env ? …」の左側。代入する値ではなく、比較の相手。 */
+const compared = /\s{1,3}[=!]==?\s/y;
+const isCompared = (value: string, text: string, end: number): boolean => {
+  compared.lastIndex = end;
+  return /["']$/.test(value) && compared.test(text) && !looksRandom(value);
+};
+
+type Range = [from: number, to: number];
+/**
+ * 代入の右側の式を読み、直書きした値の範囲を返す。
+ * 「||」の後ろのように値を置く所では、引用符で囲んだ語をすべて値とみなす。
+ * 比較の相手や方式の名前の後ろのように、説明とも読める所では、秘密らしい語だけを値とみなす。
+ */
+function readExpression(
+  text: string,
+  start: number,
+): { literals: Range[]; onlyReferences: boolean } {
+  const literals: Range[] = [];
+  /** 開いたかっこ。関数呼び出しなら、その名前。 */
+  const opened: string[] = [];
+  let at = start;
+  let sign = '';
+  /** 参照や記号で始まる式か。そうでなければ、方式の名前などの普通の語で始まる文。 */
+  let code: boolean | undefined;
+  let references = 0;
+  let known = true;
+  let operand = true;
+  let named: RegExpExecArray | null;
+  const take = (pattern: RegExp): RegExpExecArray | null => {
+    pattern.lastIndex = at;
+    const match = pattern.exec(text);
+    if (match) at = pattern.lastIndex;
+    return match;
   };
-  for (const pattern of [assigned, authorization])
-    for (const match of text.matchAll(pattern)) {
-      const value = match[2]!;
-      if (!isStand(value)) continue;
-      let at = match.index + match[0].length;
-      if (/^[\w-]+$/.test(value)) {
-        following.lastIndex = at;
-        const next = following.exec(text);
-        const quoted = next?.[1] ?? next?.[2];
-        const word = quoted ?? next?.[3];
-        if (word && !isStand(word) && (quoted || !isPlainWord(word))) {
-          add(following.lastIndex - (quoted ? 1 : 0), word);
-          continue;
+  const enter = (name: string): void => {
+    opened.push(name);
+    if (referenceCall.test(name)) references++;
+    else if (!passing.test(name)) known = false;
+    sign = passing.test(name) ? '||' : 'argument';
+  };
+  const isLiteral = (value: string, quoted: boolean): boolean => {
+    if (value.length < 4 || isSymbol(value)) return false;
+    const name = opened.at(-1);
+    if (sign === 'argument' || comparison.test(sign)) return quoted && looksRandom(value);
+    if (sign === ',' && !(name && (getter.test(name) || passing.test(name))))
+      return looksSecret(value);
+    if (/^(?:\|\||\?\?)=?$|^,$/.test(sign)) return quoted || looksBareSecret(value);
+    if (!quoted) return (/^[?:]$/.test(sign) && code ? looksBareSecret : looksSecret)(value);
+    return sign === '' || code === true || looksSecret(value);
+  };
+  const add = (value: string, from: number, quoted: boolean): void => {
+    if (!isLiteral(value, quoted)) return;
+    literals.push([from, from + value.length]);
+    known = false;
+  };
+  // 式は短い。上限がないと、演算子が続く長い文で同じ所を何度も読む。
+  for (let count = 0; count < 80; count++) {
+    take(gap);
+    if (at >= text.length) break;
+    if (!operand) {
+      if (opened.length && take(close)) {
+        opened.pop();
+        const next = take(postfix);
+        if (next?.[1]) {
+          opened.push('');
+          sign = 'argument';
+          operand = true;
         }
+        continue;
       }
-      // 式は短い。上限がないと、演算子が続く長い文で同じ所を何度も読む。
-      for (let count = 0; count < 20; count++) {
-        operand.lastIndex = at;
-        const next = operand.exec(text);
-        if (!next) break;
-        at = operand.lastIndex;
-        const quoted = next[2] ?? next[3] ?? next[4];
-        const word = quoted ?? next[5]!;
-        if (word.length < 4 || isStand(word)) continue;
-        // 引用符のない語は、値を選ぶ演算子の後ろだけを見る。「&& command」は、次のコマンド。
-        if (quoted !== undefined || (/^(?:\|\||\?\??|:)$/.test(next[1]!) && !isPlainWord(word)))
-          add(at - (quoted === undefined ? 0 : 1), word);
-        break;
+      // 引数のない呼び出しと、最後の「,」の後ろには、語がない。
+      const next = take(operator);
+      if (!next) break;
+      sign = next[0].toLowerCase();
+      // 「"prod" == var.env」の左側も、比較の相手。
+      const last = literals.at(-1);
+      if (comparison.test(sign) && last && /^["'`\s]*$/.test(text.slice(last[1], next.index)))
+        if (!looksRandom(text.slice(...last))) literals.pop();
+      operand = true;
+      // 「required ? …」は、方式の名前で始まっていても式。
+      if (sign === '?') code = true;
+      if (sign === ',') {
+        take(gap);
+        // 次の項目の名前なら、この値の式は終わっている。関数の名前付きの引数は、値だけを読む。
+        const key = /(?:\\?["'])?[\w.-]{1,100}(?:\\?["'])?\s{0,3}[=:](?!=)\s{0,3}/y;
+        if (take(key) && !opened.at(-1)) break;
+      }
+      continue;
+    }
+    operand = false;
+    if (take(defaultStart)) {
+      opened.push('');
+      code ??= true;
+      references++;
+      sign = '||';
+      if (text[at] === '$') {
+        operand = true;
+        continue;
+      }
+      const raw = take(defaultValue)![1]!;
+      const value = raw.slice(0, bareLength(raw));
+      add(value, at - raw.length, true);
+    } else if (take(symbol)) {
+      code ??= true;
+      references++;
+    } else if (take(open)) {
+      opened.push('');
+      code ??= true;
+      operand = true;
+    } else {
+      const quoted = take(string);
+      if (quoted) {
+        const value = quoted[2] ?? quoted[3] ?? quoted[4] ?? quoted[5]!;
+        const mark = quoted[2] === undefined ? 1 : quoted[0].indexOf(quoted[1]!) + 1;
+        code ??= true;
+        add(value, quoted.index + mark, true);
+        continue;
+      }
+      const called = take(call);
+      if (called) {
+        code ??= true;
+        enter(called[1]!);
+        operand = true;
+        if (text[at] === ')') operand = false;
+        continue;
+      }
+      if (take(reference)) {
+        code ??= true;
+        references++;
+      } else if (code === undefined && (named = take(path))) {
+        code = true;
+        if (isSymbol(named[0])) references++;
+        else known = false;
+      } else {
+        const from = at;
+        const whole = take(word)?.[0];
+        if (!whole) break;
+        const value = whole.slice(0, bareLength(whole));
+        if (!value) {
+          at = from;
+          operand = false;
+          if (opened.length) continue;
+          break;
+        }
+        at = from + value.length;
+        const first = code === undefined;
+        code ??= !/^[\w-]+$/.test(value);
+        if (!isSymbol(value) || !code) known = false;
+        else references++;
+        if (first || (opened.length && sign === '')) {
+          const next = code ? null : take(following);
+          const phrase = next?.[1] ?? next?.[2];
+          const after = phrase ?? next?.[3];
+          if (after && isSymbol(value) && !isSymbol(after) && looksSecret(after)) {
+            const end = at - (phrase === undefined ? 0 : 1);
+            literals.push([end - after.length, end]);
+            break;
+          }
+          at = from + value.length;
+        } else add(value, from, false);
       }
     }
+    // 代入の直後の引用符は読み飛ばしているため、最初の語の後ろに閉じる引用符が残る。
+    if (literals.length === 0 && !opened.length) take(/\\{0,3}["'`]/y);
+  }
+  return {
+    literals,
+    onlyReferences: known && references > 0 && bareLength(text.slice(at)) === 0,
+  };
+}
+
+/** 式が始まり得る所。「Bearer」などの方式は読み飛ばす。 */
+const expressionStart = new RegExp(
+  `${assignment}|(?<![a-z])authorization${quote}\\s{0,3}(?:[=:：＝]|%3[AD])(?:\\s|%20){0,3}${quote}(?:(?:bearer|basic|token|digest|apikey|api-key|bot|negotiate)\\s{1,3})?|(?<![\\w-])--?(?:[a-z0-9]{1,30}[_-]){0,5}(?:${secretName})\\s{1,3}["']?|(?<![a-z])(?:bearer|basic)\\s{1,3}(?=\\$)`,
+  'gi',
+);
+/** 「password is 値」と「POSTGRES_PASSWORD 値」。説明の文とも読めるため、秘密らしい語だけを値とみなす。 */
+const stated = new RegExp(
+  `(?:(?:${secretName})["']?\\s{1,3}is|(?<![\\w-])[a-z]\\w{0,60}_(?:${secretName}))\\s{1,3}["'\`]?([!-~]{4,})`,
+  'gi',
+);
+/** Dockerfile の「ENV 名前 値」。行の残りが 1 語なら、普通の語でも値になる。 */
+const dockerEnv = new RegExp(
+  `^[ \\t]{0,20}ENV[ \\t]{1,3}\\w{0,60}(?:${secretName})[ \\t]{1,3}["']?([!-~]{4,})[ \\t]{0,20}$`,
+  'gim',
+);
+const element = new RegExp(
+  `<(?:[\\w-]{1,30}:)?[\\w.-]{0,60}(?:${secretName})(?:\\s[^<>]{0,200})?>\\s{0,20}([!-;=-~](?:[ -;=-~]{2,500})[!-;=-~])\\s{0,20}</`,
+  'gi',
+);
+const shortAuthorization = new RegExp(
+  `(?<![a-z])authorization${quote}\\s{0,3}(?:[=:：＝]|%3[AD])(?:\\s|%20){0,3}${quote}([!-~]{4,})`,
+  'gi',
+);
+const cookie = /(?<![a-z])cookie["']?\s{0,3}[:=]\s{0,3}["']?([ -~]{4,4000})/gi;
+const cookiePair = /(?:^|;)\s{0,3}([\w.-]{1,100})=([^;\s"']{4,})/g;
+const sessionName = /sess|sid$|auth|jwt|csrf|xsrf|remember/i;
+
+/** 代入の式の途中や、代入ではない書き方で、直書きした値の範囲。 */
+function writtenLiterals(text: string): Range[] {
+  const ranges: Range[] = [];
+  for (const match of text.matchAll(expressionStart))
+    ranges.push(...readExpression(text, match.index + match[0].length).literals);
+  const read = (pattern: RegExp, isValue: (value: string) => boolean): void => {
+    for (const match of text.matchAll(pattern)) {
+      const value = match[1]!;
+      const from = match.index + match[0].lastIndexOf(value);
+      if (!isStand(value) && isValue(value)) ranges.push([from, from + value.length]);
+    }
+  };
+  read(stated, looksSecret);
+  read(shortAuthorization, looksSecret);
+  read(dockerEnv, () => true);
+  read(element, () => true);
+  for (const match of text.matchAll(cookie)) {
+    const from = match.index + match[0].length - match[1]!.length;
+    for (const pair of match[1]!.matchAll(cookiePair)) {
+      const [whole, name, value] = pair as unknown as [string, string, string];
+      const end = from + pair.index + whole.length;
+      if (!isStand(value) && (sessionName.test(name) ? looksBareSecret : looksSecret)(value))
+        ranges.push([end - value.length, end]);
+    }
+  }
   return ranges.sort(([a], [b]) => a - b);
 }
 
@@ -194,8 +427,8 @@ export function scanCredentials(text: string): { masked: string; found: boolean 
   let end = 0;
   for (const [from, to] of writtenLiterals(text)) {
     found = true;
-    if (from < end) continue;
-    shown += `${text.slice(end, from)}…`;
+    if (to <= end) continue;
+    shown += from < end ? '' : `${text.slice(end, from)}…`;
     end = to;
   }
   const masked = (shown + text.slice(end))
@@ -207,7 +440,9 @@ export function scanCredentials(text: string): { masked: string; found: boolean 
     .replace(authorization, (whole, name: string, value: string) =>
       hide(whole, name, value.replace(/^[a-z-]+\s+/i, '')),
     )
-    .replace(assigned, hide)
+    .replace(assigned, (whole, name: string, value: string, at: number, all: string) =>
+      isCompared(value, all, at + whole.length) ? whole : hide(whole, name, value),
+    )
     .replace(option, hide)
     .replace(client, hide)
     .replace(shortOption, hide)
