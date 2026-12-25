@@ -1,11 +1,11 @@
 import { resourceAttributes } from './attribute-schema.js';
 import { codeLikeCandidates } from './code-terms.js';
-import { namedTexts } from './credentials.js';
 import type { Attribute, Attributes, Connection, Diagram, Resource } from './model.js';
 import {
+  placeTexts,
   textCodeNotice,
   textCredentialNotice,
-  writtenTerms,
+  type PlacedTexts,
   type ShareNotice,
 } from './share-notice.js';
 
@@ -18,6 +18,31 @@ const knownType = /^(?:aws|awscc|google|azurerm|azuread|kubernetes)_/;
 
 const located = ({ provenance, attributes }: Resource): boolean =>
   locationKeys.some((key) => provenance?.[key] !== undefined || attributes[key] !== undefined);
+
+/** 図に書いた文と場所。コードの情報を除いた図には位置がないので、元の図の同じ順の要素から読む。 */
+const placed = (
+  { title, resources, connections, views }: Diagram,
+  original: Diagram,
+): PlacedTexts =>
+  placeTexts(
+    [
+      { kind: '題名', value: title },
+      ...resources.map((r, i) => ({
+        kind: '部品',
+        id: r.id,
+        value: r,
+        at: original.resources[i]?.location,
+      })),
+      ...connections.map((c, i) => ({
+        kind: '線',
+        id: c.id,
+        value: c,
+        at: original.connections[i]?.location,
+      })),
+      ...views.map((v) => ({ kind: 'view', id: v.id, value: v })),
+    ],
+    original,
+  );
 
 /** 書き出しに入るコードの情報を、書き出しの種類に合わせて知らせる。 */
 export function codeInfoNotice(
@@ -38,25 +63,18 @@ export function codeInfoNotice(
         text: `注意：Terraform などの取り込み元の情報（${format === 'html' ? 'アドレス・ファイル名・行など' : 'アドレス'}）が ${imported.length} 要素に残ります。コードを見てよい人にだけ渡してください。共有するときは --exclude-code-info true を付けると除けます。`,
       },
     ];
+  const all = placed(diagram, diagram);
+  // 種別や ID など、手で書いた文ではない欄は見ない。
+  const written = ['label', 'attributes', 'unresolved'];
   return textCodeNotice(
-    writtenTerms([
-      { name: '', text: diagram.title },
-      ...resources.flatMap((r) => namedTexts([r.label, r.attributes, r.unresolved])),
-      ...diagram.connections.flatMap((c) => namedTexts(c.attributes)),
-      ...diagram.views.flatMap((v) => namedTexts(v.label)),
-    ]),
+    all.texts.filter(({ path }) => !path.length || written.includes(path[0]!)),
+    all,
   );
 }
 
 /** 書き出しに残る構成の文に、資格情報らしいものがあれば知らせる。 */
-export function credentialNotice({ title, resources, connections, views }: Diagram): ShareNotice[] {
-  return textCredentialNotice([
-    { kind: '題名', value: title },
-    ...resources.map((r) => ({ kind: '部品', id: r.id, value: r })),
-    ...connections.map((c) => ({ kind: '線', id: c.id, value: c })),
-    ...views.map((v) => ({ kind: 'view', id: v.id, value: v })),
-  ]);
-}
+export const credentialNotice = (diagram: Diagram, original = diagram): ShareNotice[] =>
+  textCredentialNotice(placed(diagram, original));
 
 /**
  * 取り込んだ構成から、コードの場所と名前をすべて除く。元の図は変えない。

@@ -10,8 +10,9 @@ import {
 } from '../src/core/credentials.js';
 import {
   mergeNotices,
+  placeTexts,
+  textCodeNotice,
   textCredentialNotice,
-  writtenTerms as termsOf,
 } from '../src/core/share-notice.js';
 import type { Diagram } from '../src/core/model.js';
 import { parseDSL } from '../src/core/parser.js';
@@ -189,27 +190,30 @@ test('図の文のアドレスとファイル名は、前に何が付いてい�
 
 /** 秘密の検査が本物と間違えないよう、URL などには組み立てて入れる。 */
 const fake = 'db_pw.SENTINEL';
-const writtenTerms = (texts: string[]) => termsOf(texts.map((text) => ({ name: '', text })));
+const writtenTerms = (texts: string[]) => {
+  const placed = placeTexts([{ kind: '題名', value: texts }]);
+  return textCodeNotice(placed.texts, placed).flatMap((n) => n.terms!);
+};
 test('資格情報は、語の形や書き方によらず、知らせに写さず、あることだけを伝える', () => {
-  for (const [text, ...terms] of [
+  for (const [text] of [
     [`postgres://admin:${fake}@db_host.example.com/x`],
     [`接続先はpostgres://admin:${fake}@db/xです`],
     [`admin:${fake}@db:5432`],
     // パスワードに / ? , @ をそのまま書いたもの。
-    [`https://u:p/${fake}@h/main.tf`, 'h/main.tf'],
+    [`https://u:p/${fake}@h/main.tf`],
     [`https://u:p?${fake}@h/x`],
     [`https://u:p,${fake}@h/x`],
     [`https://u:p@${fake}@h/x`],
     [`https://a.example/x,https://u:${fake}@h/x`],
-    ['https://SENTINEL@git.example.com/infra/main.tf', 'git.example.com/infra/main.tf'],
-    [`https://h.example/x?token=${fake}`, 'https://h.example/x?…'],
+    ['https://SENTINEL@git.example.com/infra/main.tf'],
+    [`https://h.example/x?token=${fake}`],
     [`jdbc:sqlserver://h;user=a;password=${fake}`],
     [`password=${fake}`],
     [`https://u:it's${fake}@h/x`],
     [`https://u:say"${fake}@h/x`],
     [`password=\${PASS};token=${fake}`],
     // ? より後ろの @ を、ホストの区切りとみなさない。
-    [`https://u:p@h/x?payload=a@${fake}/private#infra/main.tf`, 'https://…@h/x?…'],
+    [`https://u:p@h/x?payload=a@${fake}/private#infra/main.tf`],
     [`https://u:${fake}@[::1]/x`],
     [`パスワード：${fake}`],
     [`Authorization: Bearer ${fake}0123456789`],
@@ -218,13 +222,15 @@ test('資格情報は、語の形や書き方によらず、知らせに写さ�
     const { masked, found } = scanCredentials(text);
     assert.equal(found, true, text);
     assert.doesNotMatch(masked, /SENTINEL/, text);
-    assert.deepEqual(writtenTerms([text]), terms, text);
+    // 同じ文のアドレスも写さない。
+    assert.deepEqual(writtenTerms([`${text} aws_lb.main`]), [], text);
   }
-  // クエリは、資格情報らしくなくても写さない。語があることは URL で伝える。
-  assert.deepEqual(writtenTerms(['aws_lb.main https://h.example/x?file=infra/main.tf']), [
-    'aws_lb.main',
-    'https://h.example/x?…',
+  // クエリは、資格情報らしくなくても写さない。語があることは場所で伝える。
+  const query = placeTexts([
+    { kind: '題名', value: 'aws_lb.main https://h.example/x?file=infra/main.tf' },
   ]);
+  const [notice] = textCodeNotice(query.texts, query);
+  assert.deepEqual([notice.terms, notice.places], [[], ['題名']]);
 });
 
 test('資格情報ではない書き方は、知らせない', () => {
@@ -254,6 +260,123 @@ test('資格情報ではない書き方は、知らせない', () => {
   );
 });
 
+/** 本物の形の文字列をファイルに残さないよう、接頭辞と本体を分けて書く。 */
+const body = 'SENTINEL'.repeat(4);
+const pem = (kind: string) => `-----${kind} ${'PRIVATE'} KEY-----`;
+test('接続文字列・コマンド・トークンの接頭辞・鍵の本体を、書き方によらず見つける', () => {
+  for (const text of [
+    `Server=h;Uid=app;Pwd={${fake}};`,
+    'Server=h;Pwd={SENTINEL a;b}',
+    'password={SENTINEL/main.tf token}',
+    `db_pass=${fake}`,
+    `DB_PASS: ${fake}`,
+    `userpass=${fake}`,
+    `dbPass=${fake}`,
+    `pw=${fake}`,
+    `authorization: bearer ${fake}`,
+    `AUTHORIZATION: BEARER ${fake}`,
+    `Authorization: Basic ${body}`,
+    `Authorization: token ${fake}`,
+    `{"Authorization": "Bearer ${fake}"}`,
+    `bearer ${body}`,
+    `app --password ${fake}`,
+    `app --db-password '${fake}'`,
+    `app --api-key ${fake}`,
+    `mysql -uapp -p${fake} shop`,
+    `app -p${fake}`,
+    `sshpass -p ${fake} ssh h`,
+    `redis-cli -a ${fake}`,
+    `curl ${'-u'} user:${fake} https://h.example/x`,
+    `curl ${'-u'} user:sentinel https://h.example/x`,
+    `curl ${'--user'} "user:${fake}" https://h.example/x`,
+    'password=$ecretSENTINEL',
+    'password=$ECRET!SENTINEL',
+    'postgres://app:$ecretSENTINEL@db/x',
+    `${'sk'}_live_${body}`,
+    `${'rk'}_test_${body}`,
+    `${'npm'}_${body}SENT`,
+    `${'eyJ'}${body}.${body}.${body}`,
+    `${'SG'}.${body}.${body}`,
+    `https://${'discord'}.com/api/webhooks/1234/${body}`,
+    `https://${'hooks.slack'}.com/workflows/${body}`,
+    `"private_key": "${pem('BEGIN')}\\n${body}\\n${pem('END')}\\n"`,
+    `"private_key": "${pem('BEGIN')}\n${body}"`,
+    `private_key: |\n  ${body}`,
+    `鍵は ${pem('BEGIN')}\nProc-Type: 4,ENCRYPTED\n\n${body}`,
+    `鍵は ${'MII'}${body}${body}\n${body}`,
+    'password=var.db_password;token=SENTINEL',
+  ]) {
+    const { masked, found } = scanCredentials(text);
+    assert.equal(found, true, text);
+    assert.deepEqual(writtenTerms([`${text}\naws_lb.main`]), [], text);
+    if (!text.includes('{SENTINEL a')) assert.doesNotMatch(masked, /SENTINEL|sentinel/, text);
+  }
+});
+
+test('参照や方式の名前で始まっても、後ろに直書きした値を見つける', () => {
+  for (const text of [
+    'token: process.env.API_TOKEN || "SENTINEL"',
+    "token: process.env.API_TOKEN ?? 'SENTINEL a'",
+    'token: process.env.API_TOKEN || SENTINEL9',
+    'password = var.db != "" ? var.db : "SENTINEL"',
+    'password = var.db != null\n  ? var.db\n  : "SENTINEL"',
+    'password = var.a ? var.b : var.c ? local.d : "SENTINEL"',
+    'password = os.environ["DB"] or "SENTINEL"',
+    'password=$DB_PASSWORD || "SENTINEL"',
+    'Authorization: process.env.API_TOKEN || "SENTINEL"',
+    'token: refresh SENTINEL',
+    'token: refresh db_pw.SENTINEL',
+    'token: refresh "SENTINEL"',
+  ]) {
+    const { masked, found } = scanCredentials(text);
+    assert.equal(found, true, text);
+    assert.doesNotMatch(masked, /SENTINEL/, text);
+  }
+});
+
+test('参照・方式の名前・ポートなどは、資格情報とみなさない', () => {
+  for (const text of [
+    'password = var.db_password',
+    'password = local.db.password',
+    'password = data.vault.db["password"]',
+    'password = module.db.password',
+    'token: process.env.API_TOKEN',
+    'token: process.env["API_TOKEN"],',
+    'token: ${{ secrets.API_TOKEN }}',
+    'token: {{ token }}',
+    'パスワード：bcrypt で保存',
+    'signature: HMAC-SHA256',
+    'credentials: include',
+    'credential: OIDC',
+    'token: refresh',
+    'password=$DB_PASSWORD',
+    'password="$db_password"',
+    'Pwd={password};',
+    'Authorization: Bearer ${TOKEN}',
+    'Authorization: Bearer <token>',
+    'authorization: AWS_IAM',
+    'Bearer トークンを付ける',
+    'app --password "$DB_PASSWORD"',
+    'app --password オプション',
+    'docker run -p8080:80 -u 1000:1000 nginx',
+    'docker run -u node:node -path',
+    'bypass=enabled',
+    'password = var.db != "" ? var.db : local.db_password',
+    'token: process.env.API_TOKEN || process.env.OLD_TOKEN',
+    'token: process.env.API_TOKEN || ""',
+    'password = var.db_password, user = "administrator"',
+    'password = var.db_password\nname = "administrator"',
+    'TOKEN=$API_TOKEN && deploy.sh --force',
+    'token: refresh token rotation',
+    'token: refresh on-demand',
+    'credentials: include, mode: "same-site"',
+    'password: bcrypt cost=12',
+  ]) {
+    assert.equal(scanCredentials(text).found, false, text);
+    assert.equal(maskCredentials(text), text);
+  }
+});
+
 test('構成の図に残る資格情報は、値を出さずに場所を知らせる', () => {
   const { diagram } = parseDSL(`diagram "例" {
   aws.ec2 api "受付" meta.password="${fake}"
@@ -266,18 +389,62 @@ test('構成の図に残る資格情報は、値を出さずに場所を知ら�
     notices.map((n) => n.code),
     ['share.text-credential'],
   );
-  assert.deepEqual(notices[0].places, ['部品 api', '部品 db', '線 main']);
+  assert.deepEqual(notices[0].places, [
+    '部品 api の meta.password（2 行 3 列）',
+    '部品 db の label（3 行 3 列）',
+    '線 main の label（5 行 3 列）',
+  ]);
   // 値の型によらず、名前で分かる。
   for (const value of [fake, [fake], 12345678]) {
     const [item] = namedTexts({ key: 'password', value }).filter((t) => t.name === 'password');
     assert.equal(scanNamed(item).found, true, String(value));
   }
   // ID に同じ語を書いていても、場所から値が分からない。
-  const [same] = textCredentialNotice([
-    { kind: '部品', id: 'SENTINEL', value: { id: 'SENTINEL', label: 'password=SENTINEL' } },
-  ]);
-  assert.deepEqual(same.places, ['部品（ID も資格情報と同じ語）']);
+  const [same] = textCredentialNotice(
+    placeTexts([
+      {
+        kind: '部品',
+        id: 'SENTINEL',
+        value: { id: 'SENTINEL', label: 'password=SENTINEL' },
+        at: { line: 4, column: 3 },
+      },
+    ]),
+  );
+  assert.doesNotMatch(JSON.stringify(same), /SENTINEL/);
+  assert.match(same.places![0], /^部品（.*ID は伏せています）の? ?.*label（4 行 3 列）$/);
   assert.doesNotMatch(JSON.stringify(notices), /SENTINEL/);
+});
+
+test('属性名や ID の一部に書いた資格情報と同じ語も、場所に写さない', () => {
+  const { diagram } = parseDSL(`diagram "例" {
+  aws.ec2 b "受付" meta.SENTINEL="password=SENTINEL"
+  aws.ec2 c_SENTINEL "受付"
+  aws.ec2 d-SENTINEL-1 "受付" meta.note="token=SENTINEL"
+  aws.ec2 db_main "受付" meta.password="my-password-${fake}"
+}`);
+  const [notice] = credentialNotice(diagram!);
+  assert.doesNotMatch(JSON.stringify(notice), /SENTINEL/);
+  assert.equal(notice.places![0], '部品 b の meta.…（2 行 3 列）');
+  assert.match(notice.places![1], /ID は伏せています.*meta\.note（4 行 3 列）/);
+  // 情報の名前は、値に含まれていても値を表さない。
+  assert.equal(notice.places![2], '部品 db_main の meta.password（5 行 3 列）');
+  const { shows } = placeTexts([
+    { kind: '部品', id: 'b', value: { label: 'password=a_SENTINEL' } },
+  ]);
+  assert.deepEqual(['c_SENTINEL', 'c_a_SENTINEL', 'c_main'].map(shows), [false, false, true]);
+});
+
+test('位置の形でない location は、場所に写さず、文として調べる', () => {
+  const [notice] = textCredentialNotice(
+    placeTexts([
+      {
+        kind: 'view',
+        id: 'main',
+        value: { label: '例', location: { line: 'password=SENTINEL', column: 1 } },
+      },
+    ]),
+  );
+  assert.deepEqual(notice.places, ['view main の location.line']);
 });
 
 test('構成と合意用の図の両方に語があっても、同じ種類の知らせは 1 件にまとめる', () => {
@@ -287,9 +454,9 @@ test('構成と合意用の図の両方に語があっても、同じ種類の�
     ...more,
   });
   const merged = mergeNotices([
-    notice('share.text-code', { terms: ['aws_lb.a', 'b.tf'] }),
+    notice('share.text-code', { terms: ['aws_lb.a', 'b.tf'], places: ['題名'] }),
     notice('share.text-credential', { places: ['題名', '部品 a'] }),
-    notice('share.text-code', { terms: ['b.tf', 'aws_lb.c'] }),
+    notice('share.text-code', { terms: ['b.tf', 'aws_lb.c'], places: ['部品 a'] }),
     notice('share.text-credential', { places: ['題名', '手順 b'] }),
   ]);
   assert.deepEqual(
@@ -299,7 +466,7 @@ test('構成と合意用の図の両方に語があっても、同じ種類の�
       ['題名', '部品 a', '手順 b'],
     ],
   );
-  assert.match(merged[0].text, /aws_lb\.a、b\.tf、aws_lb\.c$/);
+  assert.match(merged[0].text, /aws_lb\.a、b\.tf、aws_lb\.c。場所：題名、部品 a$/);
 });
 
 test('アドレスではないと分かる名前は知らせず、除くときは広く扱う', () => {
@@ -317,7 +484,7 @@ test('アドレスではないと分かる名前は知らせず、除くとき�
 });
 
 test('アドレスらしい語の判定は、長い文でもすぐ終わる', () => {
-  const start = performance.now();
+  // 遅い CI でも結果が変わらないよう、合計ではなく形ごとに測る。同じ所を何度も読む式は、1 つの形で数秒かかる。
   for (const part of [
     'a',
     'a_',
@@ -332,12 +499,35 @@ test('アドレスらしい語の判定は、長い文でもすぐ終わる', ()
     '?a=',
     'https://a@',
     'https://a?a_b.c',
+    '-----BEGIN ' + 'PRIVATE KEY-----',
+    '-p',
+    ' -p',
+    '-u a:',
+    'mysql ',
+    'token: refresh ',
+    'token: $A || ',
+    'token : ',
+    'token: $A || "',
+    'token=$A ',
+    'mysql -p',
+    'curl -u ',
+    '--a-',
+    '--password ',
+    'authorization: ',
+    'bearer ',
+    'db_',
+    'MII',
+    'SG.a',
+    'eyJ',
+    'pass={',
+    '$a',
     '1',
     '.tf',
     '構成.tf',
   ]) {
+    const start = performance.now();
     codeLikeTerms(part.repeat(20_000));
     writtenTerms([part.repeat(20_000)]);
+    assert.ok(performance.now() - start < 1000, part);
   }
-  assert.ok(performance.now() - start < 2000);
 });

@@ -161,7 +161,7 @@ node dist/cli.js html /path/to/design.infra --style agreement --out /path/to/sha
 
 渡す前に、次を確かめる。
 
-1. `items` を `code` で見分けて、すべて読む。`share.removed` は除いたもの、`share.kept` は残したもの、`share.text-code` と `share.text-removed` は図の文に残る語で、語は `details.terms` にある。`share.text-credential` が出たら渡さず、`details.places` の資格情報を図から消して書き出し直す。`share.kept` は、見せてよいと確かめたものだけかを見る。図の文に残る語は、同じ綴りが残っているだけのこともある。見せてよい普通の言葉なら残す。非公開の名前、アドレス、ファイル名なら、図の文を言い換えて書き出し直す。迷えば利用者に聞く。
+1. `items` を `code` で見分けて、すべて読む。`share.removed` は除いたもの、`share.kept` は残したもの、`share.text-code` と `share.text-removed` は図の文に残る語で、場所は `details.places`、語は `details.terms` にある。語を伏せたときは `details.terms` が空なので、場所を見る。`share.text-credential` が出たら渡さず、`details.places` の資格情報を図から消して書き出し直す。`share.kept` は、見せてよいと確かめたものだけかを見る。図の文に残る語は、同じ綴りが残っているだけのこともある。見せてよい普通の言葉なら残す。非公開の名前、アドレス、ファイル名なら、図の文を言い換えて書き出し直す。迷えば利用者に聞く。
 2. **コードが非公開か、公開か分からないとき**：何も足さずに書き出す。公開と書いていない `trace` と、部品の `code` は除かれる。`--include-private-source true` と `--include-code true` は付けない。元の `.infra` と `model.json` は、コードを見てよい人にだけ渡す。取り込んだ構成図を見せるなら、`--exclude-code-info true` を付けて書き出す。
 3. **Terraform を読んだとき**：取り込んだすべてのアドレスと `.tf` のファイル名で、渡すファイルを検索する。`terms.txt` が空なら検索できていない。最後の `grep` が何も出さなければ（終了コード 1）渡してよい。1 つでも出たら渡さず、図の文を直すか、余分な指定を外す。コードを公開してよいと確かめた図では、残してよいものだけかを見る。
 

@@ -1,5 +1,6 @@
 import { codeLikeTerms } from './code-terms.js';
-import { maskCredentials, namedTexts, scanNamed, type NamedText } from './credentials.js';
+import { maskCredentials, namedTexts, scanNamed } from './credentials.js';
+import type { SourceLocation } from './model.js';
 
 /**
  * 書き出しの知らせの種類。JSON の items[].code に出すので、名前と意味を変えない。
@@ -28,50 +29,39 @@ export interface ShareNotice {
   text: string;
   /** 見出しの下に並べる中身。 */
   lines?: string[];
-  /** 図の文から見つけた語。 */
+  /** 図の文から見つけた語。資格情報らしい形と一緒に書かれた語は入れない。 */
   terms?: string[];
-  /** 図の中の場所。 */
+  /** 図の中の場所。ID・属性名・行と列だけで表す。 */
   places?: string[];
 }
 
-/** 図の中の場所と、そこに書いた値。 */
+/** 図の中の要素と、そこに書いた値。 */
 export interface SharedPlace {
   kind: string;
   id?: string;
   value: unknown;
+  at?: SourceLocation;
+}
+/** 図に書いた文と、文を写さずに示す場所。 */
+export interface PlacedText {
+  text: string;
+  /** 値までの欄の名前。 */
+  path: string[];
+  place: string;
+  /** 資格情報らしいものがあるか。 */
+  secret: boolean;
+  /** 資格情報らしい所と、URL の ? より後ろを隠した文。text と同じなら、語を抜き出して見せられる。 */
+  masked: string;
+}
+export interface PlacedTexts {
+  texts: PlacedText[];
+  /** ID か、資格情報らしい語なら、伏せたことと位置。 */
+  name: (id: string, at?: SourceLocation) => string;
+  /** 知らせに写してよい語か。 */
+  shows: (word: string) => boolean;
 }
 
 const unique = (items: string[]): string[] => [...new Set(items)];
-/** 図の文から、アドレスかファイル名に見える語を集める。資格情報は写さない。 */
-export const writtenTerms = (texts: NamedText[]): string[] =>
-  unique(
-    texts.flatMap((item) => {
-      const { text } = item;
-      const { masked } = scanNamed(item);
-      const terms = codeLikeTerms(masked);
-      if (codeLikeTerms(text).length <= terms.length) return terms;
-      // ? か # の後ろにある語は、値を出さずに URL で示す。
-      const urls = (masked.match(/[…!#-&(-;=?-_a-~]+/g) ?? []).filter(
-        (part) => part.includes('://') && /[?#]…/.test(part),
-      );
-      return [...terms, ...urls.map((part) => part.slice(part.search(/[a-z][a-z0-9+.-]*:\/\//i)))];
-    }),
-  );
-export const textCodeNotice = (terms: string[]): ShareNotice[] =>
-  terms.length
-    ? [
-        {
-          code: 'share.text-code',
-          terms,
-          text: `注意：Terraform のアドレスかファイル名に見える語が、図の文に残ります。図の文は取り除かないので、共有してよいか確かめてください：${terms.join('、')}`,
-        },
-      ]
-    : [];
-const credentialNotice = (places: string[]): ShareNotice => ({
-  code: 'share.text-credential',
-  places,
-  text: `注意：パスワードやトークンなどの資格情報らしいものが、図の文に残ります。書き出したものを渡さず、図から消して書き出し直してください。実際の値なら、その値を無効にして作り直してください。場所：${places.join('、')}`,
-});
 /** ほかの語の一部ではなく、語の全体として含むか。 */
 const hasWord = (text: string, word: string): boolean =>
   text
@@ -79,27 +69,134 @@ const hasWord = (text: string, word: string): boolean =>
     .some(
       (before, i, all) => i + 1 < all.length && !/\w$/.test(before) && !/^\w/.test(all[i + 1]!),
     );
-export const textCredentialNotice = (shared: SharedPlace[]): ShareNotice[] => {
-  const hidden: { text: string; masked: string }[] = [];
-  const found = shared.filter(({ value }) => {
-    const secrets = namedTexts(value).flatMap((item) => {
-      const { masked, found: secret } = scanNamed(item);
-      return secret ? [{ text: item.text, masked }] : [];
-    });
-    hidden.push(...secrets);
-    return secrets.length > 0;
-  });
-  // 値と同じ語を ID にも書いていると、場所から値が分かる。
-  const revealing = (id: string): boolean =>
-    maskCredentials(id) !== id ||
-    hidden.some(({ text, masked }) => hasWord(text, id) && !hasWord(masked, id));
-  const places = found.map(({ kind, id }) =>
-    id === undefined ? kind : revealing(id) ? `${kind}（ID も資格情報と同じ語）` : `${kind} ${id}`,
+/** 区切りの記号と _ で分けた、連続する部分。「c_値」と「meta.値」の「値」も含む。 */
+const partsOf = (word: string): string[] => {
+  const words = [...word.matchAll(/[A-Za-z0-9]+/g)];
+  return words.flatMap((first, i) =>
+    words.slice(i, i + 10).map((last) => word.slice(first.index, last.index + last[0].length)),
   );
-  return places.length ? [credentialNotice(unique(places))] : [];
+};
+const hasPart = (text: string, part: string): boolean =>
+  text.includes(part) &&
+  text
+    .split(part)
+    .some(
+      (before, i, all) =>
+        i + 1 < all.length && !/[A-Za-z0-9]$/.test(before) && !/^[A-Za-z0-9]/.test(all[i + 1]!),
+    );
+const position = (at: SourceLocation | undefined): string =>
+  at ? `${at.line} 行 ${at.column} 列` : '';
+const containers = ['attributes', 'items', 'sources', 'facts'];
+
+/**
+ * 利用者が書いた文は、知らせに写さない。どこにあるかを ID・属性名・行と列で示す。
+ * context は書き出す前の図。書き出しから除いた値と同じ語も、ID として写さないために読む。
+ */
+export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedTexts {
+  const found = shared.flatMap((owner) =>
+    namedTexts(owner.value).map((item) => ({ owner, item, ...scanNamed(item) })),
+  );
+  const hidden = [
+    ...found,
+    ...namedTexts(context).map((item) => ({ item, ...scanNamed(item) })),
+  ].filter((f) => f.found);
+  // 値と同じ語を ID や属性名にも書いていると、場所から値が分かる。
+  const checked = new Map<string, boolean>();
+  const shows = (word: string): boolean => {
+    let shown = checked.get(word);
+    if (shown === undefined) {
+      const parts = hidden.length ? partsOf(word) : [];
+      shown =
+        maskCredentials(word) === word &&
+        !hidden.some(
+          ({ item, masked }) =>
+            (hasWord(item.text, word) && !hasWord(masked, word)) ||
+            parts.some(
+              (text) =>
+                hasPart(item.text, text) &&
+                !hasPart(masked, text) &&
+                // 「password」のような情報の名前と短い部分は、値と同じでも値を表さない。
+                scanNamed({ name: 'password', text }).found,
+            ),
+        );
+      checked.set(word, shown);
+    }
+    return shown;
+  };
+  const name = (id: string, at?: SourceLocation): string =>
+    shows(id)
+      ? id
+      : `（資格情報と同じ語か形のため、ID は伏せています${at ? `。${position(at)}` : ''}）`;
+  const attribute = (path: string[]): string => {
+    if (path.includes('facts')) return ' の fact';
+    const names = path.filter((key) => !containers.includes(key));
+    return names.length
+      ? ` の ${names.map((key) => (shows(key) ? key : key.startsWith('meta.') ? 'meta.…' : '…')).join('.')}`
+      : '';
+  };
+  return {
+    texts: found.map(({ owner, item, masked, found: secret }) => {
+      const at = position(item.at ?? owner.at);
+      const id = owner.id === undefined ? '' : shows(owner.id) ? ` ${owner.id}` : name(owner.id);
+      return {
+        text: item.text,
+        path: item.path,
+        place: `${owner.kind}${id}${attribute(item.path)}${at ? `（${at}）` : ''}`,
+        secret,
+        masked,
+      };
+    }),
+    name,
+    shows,
+  };
+}
+
+/** 語を含む文の場所と、写してよい語。 */
+export const wordNotice = (
+  code: 'share.text-code' | 'share.text-removed',
+  terms: string[],
+  places: string[],
+): ShareNotice[] => {
+  if (!places.length) return [];
+  const head =
+    code === 'share.text-code'
+      ? 'Terraform のアドレスかファイル名に見える語が、図の文に残ります。図の文は取り除かないので、共有してよいか確かめてください'
+      : '取り除いた対応と同じ語が、図の題名・部品・手順の文に残ります。共有してよいか確かめてください';
+  const words = terms.length ? `：${terms.join('、')}` : '';
+  return [{ code, terms, places, text: `注意：${head}${words}。場所：${places.join('、')}` }];
+};
+export const textCodeNotice = (
+  texts: PlacedText[],
+  { shows }: PlacedTexts,
+  /** ほかの知らせに出した語。 */
+  known: ReadonlySet<string> = new Set(),
+): ShareNotice[] => {
+  const found = texts.flatMap((item) => {
+    // 語が資格情報の一部にしかなければ、資格情報の知らせだけにする。
+    const terms = codeLikeTerms(item.secret ? item.masked : item.text).filter(
+      (term) => !known.has(term),
+    );
+    return terms.length ? [{ item, terms }] : [];
+  });
+  return wordNotice(
+    'share.text-code',
+    unique(
+      found.flatMap(({ item, terms }) => (item.masked === item.text ? terms.filter(shows) : [])),
+    ),
+    unique(found.map(({ item }) => item.place)),
+  );
+};
+const credentialNotice = (places: string[]): ShareNotice => ({
+  code: 'share.text-credential',
+  places,
+  text: `注意：パスワードやトークンなどの資格情報らしいものが、図の文に残ります。書き出したものを渡さず、図から消して書き出し直してください。実際の値なら、その値を無効にして作り直してください。場所：${places.join('、')}`,
+});
+export const textCredentialNotice = ({ texts }: PlacedTexts): ShareNotice[] => {
+  const places = unique(texts.filter((t) => t.secret).map((t) => t.place));
+  return places.length ? [credentialNotice(places)] : [];
 };
 
-/** 部品名やコードの文に書かれた資格情報を、知らせに写さない。 */
+/** ここまでで写していないはずの資格情報を、念のため隠す。 */
 export const maskNotice = (notice: ShareNotice): ShareNotice => ({
   ...notice,
   text: maskCredentials(notice.text),
@@ -109,15 +206,15 @@ export const maskNotice = (notice: ShareNotice): ShareNotice => ({
 
 /** 構成と合意用の図の両方から出た同じ種類の知らせを、1 件にまとめる。 */
 export function mergeNotices(notices: ShareNotice[]): ShareNotice[] {
-  const all = (code: ShareNoticeCode) => notices.filter((notice) => notice.code === code);
   return notices.flatMap((notice) => {
-    const same = all(notice.code);
-    if (same.length < 2 || (!notice.terms && !notice.places)) return [notice];
+    const { code } = notice;
+    if (code !== 'share.text-code' && code !== 'share.text-credential') return [notice];
+    const same = notices.filter((other) => other.code === code);
     if (same[0] !== notice) return [];
-    if (notice.places) return [credentialNotice(unique(same.flatMap((n) => n.places ?? [])))];
-    return notice.code === 'share.text-code'
-      ? textCodeNotice(unique(same.flatMap((n) => n.terms ?? [])))
-      : [notice];
+    const places = unique(same.flatMap((n) => n.places ?? []));
+    return code === 'share.text-credential'
+      ? [credentialNotice(places)]
+      : wordNotice(code, unique(same.flatMap((n) => n.terms ?? [])), places);
   });
 }
 

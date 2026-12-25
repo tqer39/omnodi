@@ -49,7 +49,7 @@ export async function exportAgreementFile(
 
   if (options.detail && !['simple', 'full', 'parameters', 'source'].includes(options.detail))
     throw new Error('詳しさは simple/full/parameters/source を指定してください。');
-  const share = prepareAgreementShare(diagram.agreement, options.share, diagram.title);
+  const share = prepareAgreementShare(diagram.agreement, options.share, diagram.title, diagram);
   if (options.detail === 'parameters' && !hasAgreementParameters(share.agreement))
     throw new Error(
       '詳細で出すアイコンや設定値がありません。部品に icon か、instanceType・memory・timeout・runtime・iamPermission の fact を書いてください。',

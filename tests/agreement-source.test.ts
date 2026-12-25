@@ -315,8 +315,12 @@ test('公開と書かれていない対応を、共有するデータから取�
     assert.deepEqual(agreementDiagnostics(share.agreement), []);
     assert.deepEqual(shareableAgreement(agreement, true), semantic(agreement));
     const full = prepareAgreementShare(agreement, true).notice.join('\n');
-    for (const value of ['member-site', '0123456789abcdef', 'GET /login', 'startLogin', 'src/auth'])
+    for (const value of ['member-site', '0123456789abcdef', 'src/auth', 'private/module.tf'])
       assert(full.includes(value), value);
+    // 何でも書ける文は写さず、手順の ID で示す。
+    assert.match(full, /API（endpoint）（4 手順）：start、verify/);
+    for (const value of ['GET /login', 'startLogin', '400 expired', '期限を過ぎている'])
+      assert(!full.includes(value), value);
   }
   const shared = sample().agreement!;
   assert.deepEqual(shareableAgreement(shared), semantic(shared));
@@ -397,7 +401,9 @@ test('手で書いた文に残る関数名や API を、書き出す前に知ら
   );
   const { agreement, notice } = prepareAgreementShare(sample(text).agreement!);
   assert(JSON.stringify(agreement).includes('findMember'));
-  assert.match(notice.join('\n'), /注意：.*GET \/callback.*findMember/);
+  // 関数名の ID は語で示し、何でも書ける API の文は場所だけで示す。
+  assert.match(notice.join('\n'), /注意：.*findMember.*場所：合意用の図の手順 \S+ の description/);
+  assert.doesNotMatch(notice.join('\n'), /GET \/callback/);
   assert(
     !prepareAgreementShare(sample(privateSource('')).agreement!)
       .notice.join('\n')
@@ -456,7 +462,7 @@ test('部品の code は、公開の source に結び付けた部品だけに残
   // source がない図でも除き、知らせる。
   const order = prepareAgreementShare(sample(plain).agreement!);
   assert(!JSON.stringify(order.agreement).includes('module.orders'));
-  assert.match(order.notice.join('\n'), /部品の参照先（code）を取り除きます（1 部品：注文 API）/);
+  assert.match(order.notice.join('\n'), /部品の参照先（code）を取り除きます（1 部品：api）/);
   assert(!order.notice.join('\n').includes('module.orders'));
 
   // source と trace がすべて公開でも、code がどこを指すかは書いていない。
@@ -464,12 +470,12 @@ test('部品の code は、公開の source に結び付けた部品だけに残
   assert.deepEqual(codeOf(unbound.agreement), []);
   assert(!JSON.stringify(unbound).includes(address));
   assert(JSON.stringify(unbound.agreement).includes('startLogin'));
-  assert.match(unbound.notice.join('\n'), /（2 部品：会員サイト、会員記録）/);
+  assert.match(unbound.notice.join('\n'), /（2 部品：web、store）/);
 
   const bound = prepareAgreementShare(coded(' source=site'));
   assert.deepEqual(codeOf(bound.agreement), [address]);
   assert(!JSON.stringify(bound.agreement).includes(other));
-  assert.match(bound.notice.join('\n'), /（1 部品：会員記録）[\s\S]*部品の参照先（code）（1 件）/);
+  assert.match(bound.notice.join('\n'), /（1 部品：store）[\s\S]*部品の参照先（code）（1 件）/);
   assert.deepEqual(agreementDiagnostics(bound.agreement), []);
 
   for (const visibility of ['', ' visibility=private']) {
@@ -558,19 +564,59 @@ test('合意用の図の知らせに資格情報を写さず、場所だけを�
   });
   const step = agreement!.flows[0].chapters[0].steps[0];
   step.description = 'https://u:SENTINEL@git.example.com/infra/main.tf?token=SENTINEL を読む';
+  const place = (c: Agreement['components'][number], key: string) =>
+    `合意用の図の部品 ${c.id} の ${key}（${c.location!.line} 行 ${c.location!.column} 列）`;
   const { notices } = prepareAgreementShare(agreement!, false, title);
   assert.doesNotMatch(JSON.stringify(notices), /SENTINEL|admin/);
-  assert.match(notices.find((n) => n.code === 'share.removed')!.text, /postgres:\/\/…@db_host/);
-  assert.deepEqual(notices.find((n) => n.code === 'share.text-code')!.terms, [
-    'git.example.com/infra/main.tf',
-  ]);
+  assert.match(notices.find((n) => n.code === 'share.removed')!.text, /1 部品：api）/);
+  const written = notices.find((n) => n.code === 'share.text-code')!;
+  const { line, column } = step.location!;
+  const at = `合意用の図の手順 ${step.id} の description（${line} 行 ${column} 列）`;
+  assert.deepEqual([written.terms, written.places], [[], [at]]);
   assert.deepEqual(notices.find((n) => n.code === 'share.text-credential')!.places, [
-    ...new Set([
-      `合意用の図の部品 ${agreement!.components[0].id}`,
-      `合意用の図の部品 ${component.id}`,
-    ]),
-    `合意用の図の手順 ${step.id}`,
+    ...new Set([place(agreement!.components[0], 'fact'), place(component, 'label')]),
+    at,
   ]);
+});
+
+test('知らせには、検出できない形の値を部品名・関数名・code に書いても写さない', () => {
+  const secret = '合言葉 SENTINEL';
+  const agreement = coded(' source=site');
+  const [web, store] = agreement.components.filter((c) => c.code);
+  web.label = secret;
+  web.code!.push(secret);
+  store.label = secret;
+  const { trace } = agreement.flows[0].chapters[0].steps[0];
+  trace!.endpoint = secret;
+  Object.assign(trace!.items[0], { function: secret, description: secret, file: `${secret}.ts` });
+  for (const share of [false, true, { includeCode: true }, { excludeAll: true }]) {
+    const { notices } = prepareAgreementShare(agreement, share, secret);
+    assert.ok(notices.length);
+    assert.doesNotMatch(JSON.stringify(notices), /SENTINEL|合言葉/);
+  }
+  // 部品名やラベルではなく ID に書いた形も伏せ、行と列で示す。
+  store.id = `${'sk'}_live_${'SENTINEL'.repeat(2)}`;
+  const [removed] = prepareAgreementShare(agreement, false).notices;
+  assert.match(removed.text, /ID は伏せています。\d+ 行 \d+ 列/);
+  assert.doesNotMatch(removed.text, /SENTINEL/);
+});
+
+test('書き出しから除いた資格情報と同じ語も、ID やコミットとして知らせに写さない', () => {
+  const agreement = coded('');
+  const web = agreement.components.find((c) => c.code)!;
+  web.id = 'SENTINEL';
+  web.code = ['password=SENTINEL'];
+  const commit = agreement.sources![0].commit;
+  agreement.components[0].facts.push({ key: 'token', state: 'confirmed', value: commit });
+  for (const share of [false, true, { includeCode: true }, { excludeAll: true }]) {
+    const text = JSON.stringify(prepareAgreementShare(agreement, share).notices);
+    assert.doesNotMatch(text, /SENTINEL/);
+    assert.ok(!text.includes(commit));
+  }
+  // 構成の側に書いた資格情報と同じ語も伏せる。
+  web.code = [address];
+  const { notices } = prepareAgreementShare(agreement, false, '', { label: 'password=SENTINEL' });
+  assert.doesNotMatch(JSON.stringify(notices), /SENTINEL/);
 });
 
 test('部品の source は、宣言した source を code と一緒に書いたときだけ使える', () => {

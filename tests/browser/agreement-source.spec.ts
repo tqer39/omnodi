@@ -260,7 +260,15 @@ test('画面の共有は非公開の対応を既定で取り除き、選んだ�
   }
   const choice = page.getByRole('checkbox', { name: '非公開のコードとの対応も含める' });
   await choice.check();
-  for (const value of values) await expect(summary).toContainText(value);
+  // 含まれるものは、書いた文を写さずに手順の ID で示す。
+  for (const value of [
+    'member-site',
+    '0123456789abcdef',
+    'src/auth',
+    '関数・判定の名前（4 手順）：start',
+  ])
+    await expect(summary).toContainText(value);
+  await expect(summary).not.toContainText(/startLogin|GET \/login/);
   for (const button of ['#export-html', '#export-svg']) {
     const output = await download(button);
     for (const value of ['member-site', '0123456789abcdef', 'startLogin', 'GET /login'])
@@ -338,12 +346,12 @@ test('CLI の HTML は非公開の対応を既定で残さず、明示した場�
       expect(report.outputs).toEqual([{ format: 'html', file: 'shared.html' }]);
       const messages = report.items.map((item: { message: string }) => item.message).join('\n');
       expect(messages).toMatch(/取り除きます/);
-      expect(messages).toMatch(/部品の参照先（code）を取り除きます（1 部品：会員サイト）/);
+      expect(messages).toMatch(/部品の参照先（code）を取り除きます（1 部品：web）/);
       expect(messages.includes('この書き出しでは表示されません')).toBe(file === mixed);
       expect(readFileSync(output, 'utf8')).toBe(html);
       const full = run(file, ...style, '--include-private-source', 'true');
       expect(full.status, full.stderr).toBe(0);
-      expect(full.stderr).toMatch(/member-site[\s\S]*startLogin/);
+      expect(full.stderr).toMatch(/member-site[\s\S]*関数・判定の名前（4 手順）：start/);
       expect(readFileSync(output, 'utf8')).toContain('startLogin');
       const code = run(file, ...style, '--include-code', 'true', '--format', 'json');
       expect(code.status, code.stdout).toBe(0);
@@ -487,8 +495,19 @@ test('取り込んだ構成図は既定で残る情報を知らせ、除く指�
     expect(JSON.stringify(mixed)).not.toContain('SENTINEL');
     expect(mixed.items).toMatchObject([
       { code: 'share.agreement-hidden' },
-      { code: 'share.text-code', details: { terms: ['aws_instance.worker', '/infra/main.tf'] } },
-      { code: 'share.text-credential', details: { places: ['部品 api', expect.any(String)] } },
+      {
+        code: 'share.text-code',
+        details: {
+          terms: [],
+          places: [expect.stringContaining('部品 api'), expect.stringContaining('手順')],
+        },
+      },
+      {
+        code: 'share.text-credential',
+        details: {
+          places: [expect.stringMatching(/^部品 api の label（2 行 3 列）$/), expect.any(String)],
+        },
+      },
     ]);
     await page.goto(pathToFileURL(join(folder, 'shared.html')).href);
     await expect(page.getByText('aws.ec2 1').first()).toBeVisible();

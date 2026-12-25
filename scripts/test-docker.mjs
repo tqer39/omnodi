@@ -151,7 +151,7 @@ try {
       assert.equal(error.code, 1);
       assert.equal(
         error.stderr,
-        '部品の参照先（code）を取り除きます（1 部品：注文 API）。残るのは、visibility=public の source を部品の source に書いた code だけです。\n' +
+        '部品の参照先（code）を取り除きます（1 部品：api）。残るのは、visibility=public の source を部品の source に書いた code だけです。\n' +
           '書き出しにコードの情報の欄は含まれません。\n' +
           '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面のメニューから SVG を書き出してください。\n',
       );

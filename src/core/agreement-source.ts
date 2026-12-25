@@ -17,16 +17,17 @@ import {
   traceStates,
   traceItemStates,
 } from './agreement-names.js';
-import { namedTexts, type NamedText } from './credentials.js';
+import { codeLikeCandidates } from './code-terms.js';
 import type { FixHint } from './diagnostic-fix.js';
 import {
   maskNotice,
+  placeTexts,
   shareNoticeLines,
   textCodeNotice,
   textCredentialNotice,
-  writtenTerms,
+  wordNotice,
+  type PlacedTexts,
   type ShareNotice,
-  type SharedPlace,
 } from './share-notice.js';
 
 type Row = Record<string, unknown>;
@@ -428,7 +429,7 @@ function shareRules(agreement: Agreement, share: Share) {
 }
 
 // location.file には手元のパスが入り得る。診断用の位置は共有先で使わない。
-const withoutLocation = (agreement: Agreement): Agreement =>
+export const withoutLocation = (agreement: Agreement): Agreement =>
   JSON.parse(
     JSON.stringify(agreement, (key, value: unknown) => (key === 'location' ? undefined : value)),
   ) as Agreement;
@@ -458,9 +459,12 @@ export function withoutSourcePaths(diagram: Diagram): Diagram {
 }
 
 /** 公開と書いていない対応と code を、渡すデータそのものから取り除く。元の設計は変更しない。 */
-export function shareableAgreement(agreement: Agreement, share: Share = false): Agreement {
+export const shareableAgreement = (agreement: Agreement, share: Share = false): Agreement =>
   // コードの情報のない図は従来の書き出しと同じデータを渡す。
-  if (!hasAgreementCodeInfo(agreement)) return agreement;
+  hasAgreementCodeInfo(agreement) ? withoutLocation(keptAgreement(agreement, share)) : agreement;
+
+/** 知らせに行と列を出すため、位置は残す。渡すデータには使わない。 */
+function keptAgreement(agreement: Agreement, share: Share): Agreement {
   const keeps = shareRules(agreement, share);
   const sources = (agreement.sources ?? []).filter(keeps.source);
   const kept = new Set(sources.map((source) => source.id));
@@ -487,69 +491,105 @@ export function shareableAgreement(agreement: Agreement, share: Share = false): 
   };
   if (sources.length) shared.sources = sources;
   else delete shared.sources;
-  return withoutLocation(shared);
+  return shared;
 }
 
-/** 書き出す前に読み手が確かめられるよう、実際に含まれる値を列挙する。 */
-export function agreementSourceSummary(agreement: Agreement): string[] {
-  const traces = agreementSteps(agreement).flatMap((step) => (step.trace ? [step.trace] : []));
-  const items = traces.flatMap((trace) => trace.items);
-  const unique = (values: (string | undefined)[]): string[] => [
-    ...new Set(values.filter((value): value is string => !!value)),
-  ];
-  const row = (label: string, values: string[]): string[] =>
-    values.length ? [`${label}（${values.length} 件）：${values.join('、')}`] : [];
+const uniqueText = (values: (string | undefined)[]): string[] => [
+  ...new Set(values.filter((value): value is string => !!value)),
+];
+
+/**
+ * 書き出す前に読み手が確かめられるよう、含まれるものを列挙する。
+ * 値を出すのは、形の決まったリポジトリ・コミット・ファイル・アドレスだけにする。
+ * API・関数名・説明は何でも書ける文なので、手順の ID で場所を示す。
+ */
+function agreementSourceSummary(agreement: Agreement, { name, shows }: PlacedTexts): string[] {
+  const traced = agreementSteps(agreement).flatMap(({ trace, ...step }) =>
+    trace ? [{ trace, step: name(step.id, step.location) }] : [],
+  );
+  const items = traced.flatMap(({ trace }) => trace.items);
+  const row = (label: string, values: string[], unit = '件'): string[] =>
+    values.length ? [`${label}（${values.length} ${unit}）：${values.join('、')}`] : [];
+  /** 値を出せないものは、件数だけを伝える。 */
+  const words = (label: string, values: string[], fixed: (value: string) => boolean): string[] => {
+    const shown = values.filter((value) => fixed(value) && shows(value));
+    const rest = values.length - shown.length;
+    return values.length
+      ? [
+          `${label}（${values.length} 件）：${[...shown, ...(rest ? [`値を伏せたもの ${rest} 件`] : [])].join('、')}`,
+        ]
+      : [];
+  };
+  const steps = (label: string, has: (trace: AgreementTrace) => boolean): string[] =>
+    row(
+      label,
+      traced.filter(({ trace }) => has(trace)).map(({ step }) => step),
+      '手順',
+    );
   return [
     ...row(
       'リポジトリとコミット',
       (agreement.sources ?? []).map(
         (source) =>
-          `${source.repository} @ ${source.commit}（${isPublic(source) ? '公開' : source.visibility === 'private' ? '非公開' : '公開範囲の指定なし・非公開として扱う'}）`,
+          `${shows(source.repository) ? source.repository : `source ${name(source.id, source.location)}`} @ ${shows(source.commit) ? source.commit : '…'}（${isPublic(source) ? '公開' : source.visibility === 'private' ? '非公開' : '公開範囲の指定なし・非公開として扱う'}）`,
       ),
     ),
-    ...row('API', unique(traces.map((trace) => trace.endpoint))),
-    ...row('関数・判定の名前', unique(items.map((item) => item.function ?? item.id))),
-    ...row(
+    ...steps('API（endpoint）', (trace) => !!trace.endpoint),
+    ...steps('関数・判定の名前', (trace) => trace.items.some((item) => item.id)),
+    ...words(
       'ファイルと行',
-      unique(items.map((item) => item.file && `${item.file}:${item.lines?.join('-')}`)),
+      uniqueText(items.map((item) => item.file && `${item.file}:${item.lines?.join('-')}`)),
+      isPlainPath,
     ),
     ...(items.some((item) => item.digest)
       ? [`範囲の内容から計算した値（digest）：${items.filter((item) => item.digest).length} 件`]
       : []),
-    ...row(
-      '処理・判定・応答・理由の文',
-      unique([
-        ...traces.map((trace) => trace.reason),
-        ...items.flatMap((item) => [item.description, item.response, item.reason]),
-      ]),
+    ...steps('処理・判定・応答・理由の文', (trace) => !!trace.reason || trace.items.length > 0),
+    ...words(
+      '部品の参照先（code）',
+      uniqueText(agreement.components.flatMap((c) => c.code ?? [])),
+      isAddress,
     ),
-    ...row('部品の参照先（code）', unique(agreement.components.flatMap((c) => c.code ?? []))),
   ];
 }
+const isPlainPath = (value: string): boolean => /^[\w./@+:[\]()-]+$/.test(value);
+/** code には何でも書けるので、全体がアドレスかファイル名の形のものだけを見せる。 */
+const isAddress = (value: string): boolean => codeLikeCandidates(value).includes(value);
 
-/** 読み手に見える文。公開と明示した情報の欄と、画面に出ない ID は対象にしない。 */
-const sharedTexts = (shared: Agreement, title: string, skipped: string[]): NamedText[] => [
-  { name: '', text: title },
-  ...namedTexts(shared, ['sources', 'code', 'id', 'branch', 'source', 'target', ...skipped]),
-];
-/** 資格情報は、公開と書いた欄や code にあっても知らせる。 */
-function sharedPlaces({ components, flows, ...rest }: Agreement, title: string): SharedPlace[] {
-  return [
-    { kind: '題名', value: title },
-    { kind: '合意用の図', value: rest },
-    ...components.map((c) => ({ kind: '合意用の図の部品', id: c.id, value: c })),
-    ...flows.flatMap(({ chapters, ...flow }) => [
-      { kind: '合意用の図の流れ', id: flow.id, value: flow },
-      ...chapters.flatMap(({ steps, ...chapter }) => [
-        { kind: '合意用の図の章', id: chapter.id, value: chapter },
-        ...steps.map((s) => ({ kind: '合意用の図の手順', id: s.id, value: s })),
+/** 図に書いた文と場所。資格情報は、公開と書いた欄や code にあっても知らせる。 */
+function placedTexts(
+  { sources = [], components, flows }: Agreement,
+  title: string,
+  context: unknown,
+): PlacedTexts {
+  return placeTexts(
+    [
+      { kind: '題名', value: title },
+      ...sources.map((s) => ({ kind: '合意用の図の source', id: s.id, value: { sources: s } })),
+      ...components.map((c) => ({ kind: '合意用の図の部品', id: c.id, value: c })),
+      ...flows.flatMap(({ chapters, ...flow }) => [
+        { kind: '合意用の図の流れ', id: flow.id, value: flow },
+        ...chapters.flatMap(({ steps, ...chapter }) => [
+          { kind: '合意用の図の章', id: chapter.id, value: chapter },
+          ...steps.map((s) => ({ kind: '合意用の図の手順', id: s.id, value: s })),
+        ]),
       ]),
-    ]),
-  ];
+    ],
+    context,
+  );
 }
+/** 読み手に見える文。公開と明示した情報の欄と、画面に出ない ID は対象にしない。 */
+const visibleTexts = ({ texts }: PlacedTexts, skipped: string[]): PlacedTexts['texts'] => {
+  const hidden = ['sources', 'code', 'id', 'branch', 'source', 'target', ...skipped];
+  return texts.filter(({ path }) => !path.some((key) => hidden.includes(key)));
+};
 
-/** 手順の文に手で書いた名前は自動で消せないため、残る値を書き出す前に知らせる。 */
-function remainingSourceTerms(original: Agreement, shared: Agreement, title: string): string[] {
+/** 手順の文に手で書いた名前は自動で消せないため、残る場所を書き出す前に知らせる。 */
+function remainingSourceNotice(
+  original: Agreement,
+  shared: Agreement,
+  placed: PlacedTexts,
+): ShareNotice[] {
   const steps = new Map(agreementSteps(shared).map((step) => [step.id, step]));
   const removed = agreementSteps(original).flatMap((step) =>
     step.trace && !steps.get(step.id)?.trace ? [step.trace] : [],
@@ -557,8 +597,10 @@ function remainingSourceTerms(original: Agreement, shared: Agreement, title: str
   const items = removed.flatMap((trace) => trace.items);
   const keptSources = new Set((shared.sources ?? []).map((source) => source.id));
   const keptCode = new Set(shared.components.flatMap((c) => c.code ?? []));
-  const terms = [
-    ...original.components.flatMap((c) => c.code ?? []).filter((code) => !keptCode.has(code)),
+  const code = original.components.flatMap((c) => c.code ?? []).filter((c) => !keptCode.has(c));
+  /** 形の決まった値と ID。知らせに写せる。 */
+  const words = uniqueText([
+    ...code.filter(isAddress),
     ...(original.sources ?? [])
       .filter((source) => !keptSources.has(source.id))
       .flatMap((source) => [
@@ -569,18 +611,27 @@ function remainingSourceTerms(original: Agreement, shared: Agreement, title: str
           .split('/')
           .at(-1)!,
       ]),
+    ...items.flatMap((item) => [
+      item.file && isPlainPath(item.file) ? item.file : undefined,
+      item.function === undefined ? item.id : undefined,
+    ]),
+  ]);
+  /** 何でも書ける文。場所だけを知らせる。 */
+  const free = uniqueText([
+    ...code,
     ...removed.flatMap((trace) =>
       trace.endpoint ? [trace.endpoint, trace.endpoint.replace(/^[A-Z]+\s+/, '')] : [],
     ),
-    ...items.flatMap((item) => [item.file, item.function ?? item.id, item.response]),
-  ];
-  const texts = sharedTexts(shared, title, ['trace']);
+    ...items.flatMap((item) => [item.file, item.function, item.response]),
+  ]);
+  const texts = visibleTexts(placed, ['trace']);
   // 短い語は普通の文にも現れるため、知らせる対象を 4 文字以上に絞る。
-  return [...new Set(terms)].filter(
-    (term): term is string =>
-      term !== undefined &&
-      term.length >= 4 &&
-      texts.some(({ text: value }) => value.includes(term)),
+  const left = (term: string) =>
+    term.length >= 4 ? texts.filter(({ text: value }) => value.includes(term)) : [];
+  return wordNotice(
+    'share.text-removed',
+    words.filter((term) => placed.shows(term) && left(term).some((t) => t.masked === t.text)),
+    uniqueText([...words, ...free].flatMap((term) => left(term).map((t) => t.place))),
   );
 }
 
@@ -589,6 +640,8 @@ export function prepareAgreementShare(
   agreement: Agreement,
   share: Share = false,
   title = '',
+  /** 書き出す前の図。ここにある資格情報と同じ語は、知らせに写さない。 */
+  context: unknown = agreement,
 ): { agreement: Agreement; notices: ShareNotice[]; notice: string[] } {
   const shared = shareableAgreement(agreement, share);
   const steps = (value: Agreement) =>
@@ -599,12 +652,14 @@ export function prepareAgreementShare(
     (component, index) => hasCode(component) && !hasCode(shared.components[index]!),
   );
   const { excludeAll } = shareOptions(share);
-  const included = agreementSourceSummary(shared);
-  const remaining = remainingSourceTerms(agreement, shared, title);
-  const known = [...remaining, ...shared.components.flatMap((c) => c.code ?? [])];
-  const written = writtenTerms(sharedTexts(shared, title, ['file', 'function'])).filter(
-    (term) => !known.includes(term),
-  );
+  const located = hasAgreementCodeInfo(agreement) ? keptAgreement(agreement, share) : agreement;
+  const placed = placedTexts(located, title, context);
+  const included = agreementSourceSummary(located, placed);
+  const remaining = remainingSourceNotice(agreement, shared, placed);
+  const known = new Set([
+    ...remaining.flatMap((n) => n.terms ?? []),
+    ...shared.components.flatMap((c) => c.code ?? []),
+  ]);
   const removed = (text: string): ShareNotice => ({ code: 'share.removed', text });
   const all: ShareNotice[] = [
     ...(removedSteps || removedSources
@@ -617,21 +672,13 @@ export function prepareAgreementShare(
     ...(removedCode.length
       ? [
           removed(
-            `部品の参照先（code）を取り除きます（${removedCode.length} 部品：${removedCode.map((c) => c.label).join('、')}）。${excludeAll ? '' : '残るのは、visibility=public の source を部品の source に書いた code だけです。'}`,
+            `部品の参照先（code）を取り除きます（${removedCode.length} 部品：${removedCode.map((c) => placed.name(c.id, c.location)).join('、')}）。${excludeAll ? '' : '残るのは、visibility=public の source を部品の source に書いた code だけです。'}`,
           ),
         ]
       : []),
-    ...(remaining.length
-      ? [
-          {
-            code: 'share.text-removed' as const,
-            terms: remaining,
-            text: `注意：取り除いた対応と同じ語が、図の題名・部品・手順の文に残ります。共有してよいか確かめてください：${remaining.join('、')}`,
-          },
-        ]
-      : []),
-    ...textCodeNotice(written),
-    ...textCredentialNotice(sharedPlaces(shared, title)),
+    ...remaining,
+    ...textCodeNotice(visibleTexts(placed, ['file', 'function']), placed, known),
+    ...textCredentialNotice(placed),
     ...(included.length
       ? [{ code: 'share.kept' as const, text: '書き出しに含まれるコードの情報：', lines: included }]
       : hasAgreementCodeInfo(agreement)
