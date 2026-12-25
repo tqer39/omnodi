@@ -352,7 +352,15 @@ test('秘密があったことと、点検で見つかった止まる部品を�
     '\n| 章 | 止まると全体が止まる部品 |\n| --- | --- |\n| 取り置き | 取り置きの受付 |\n',
   ])
     assert.deepEqual(await stops(line), [], line);
-  for (const line of ['- 受付は単一障害点ではありません。', '- 受付が止まっても影響はありません。'])
+  assert.deepEqual(
+    await stops('「止まると流れ全体が止まる部品」の点検です。\n\n- 取り置きの章：受付と台帳'),
+    [],
+  );
+  for (const line of [
+    '- 止まる部品はありません。受付も台帳も動きます。',
+    '- 受付は単一障害点ではありません。',
+    '- 受付が止まっても影響はありません。',
+  ])
     assert.deepEqual(await stops(line), ['text:12'], line);
   for (const line of [
     '- メール送信用の鍵が直書きされています。',
