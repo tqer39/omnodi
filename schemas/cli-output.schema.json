@@ -1325,7 +1325,6 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["code"],
               "properties": {
                 "status": {
                   "enum": ["notice"]
@@ -1410,7 +1409,6 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["code"],
               "properties": {
                 "status": {
                   "enum": ["notice"]
@@ -1484,7 +1482,7 @@
             "properties": {
               "counts": {
                 "type": "object",
-                "required": ["notice"],
+                "required": [],
                 "properties": {
                   "notice": {}
                 }
@@ -1495,7 +1493,6 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["code"],
               "properties": {
                 "status": {
                   "enum": ["notice"]
@@ -1569,7 +1566,7 @@
             "properties": {
               "counts": {
                 "type": "object",
-                "required": ["notice"],
+                "required": [],
                 "properties": {
                   "notice": {}
                 }
@@ -1580,7 +1577,6 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["code"],
               "properties": {
                 "status": {
                   "enum": ["notice"]

@@ -118,6 +118,11 @@ test('手で書いた図は、参照と表示を変えずに残す', () => {
   ];
   assert.deepEqual(shared.resources.map(plain), diagram!.resources.map(plain));
   assert.deepEqual(codeInfoNotice(diagram!, 'html'), []);
+  // 題名だけを置き換えたときも、除いたことを知らせる。
+  const titled = withoutCodeInfo({ ...diagram!, title: '/infra/main.tf の図' });
+  assert.equal(titled.diagram.title, '構成図');
+  assert.equal(titled.notice[0].code, 'share.removed');
+  assert.match(titled.notice[0].text, /図の文から/);
 });
 
 test('除かずに書き出すときは、書き出しの種類ごとに残る情報を知らせる', async () => {
@@ -155,6 +160,10 @@ test('図の文のアドレスとファイル名は、前に何が付いてい�
     ['~/infra/prod.auto.tfvars.json', '~/infra/prod.auto.tfvars.json'],
     ['/構成/本番.tf', '本番.tf'],
     ['a.tf と b.tfstate.backup', 'a.tf', 'b.tfstate'],
+    // 資格情報は写さない。
+    ['https://user:SENTINEL@git.example.com/infra/main.tf', 'git.example.com/infra/main.tf'],
+    ['https://user:SENTI!NEL@git.example.com/main.tf', 'git.example.com/main.tf'],
+    ['module.py', 'module.py'],
     ['root.aws_s3_bucket.x', 'aws_s3_bucket.x'],
     ['root.module.shop.aws_s3_bucket.x', 'module.shop.aws_s3_bucket.x'],
     ['prod-aws_instance.web', 'aws_instance.web'],
@@ -186,7 +195,19 @@ test('アドレスではないと分かる名前は知らせず、除くとき�
 
 test('アドレスらしい語の判定は、長い文でもすぐ終わる', () => {
   const start = performance.now();
-  for (const part of ['a', 'a_', 'a.', 'a/', 'module.a.', 'a_b.c', 'a_b.c[', '.tf', '構成.tf'])
+  for (const part of [
+    'a',
+    'a_',
+    'a.',
+    'a/',
+    'module.a.',
+    'a_b.c',
+    'a_b.c[',
+    'a_b.v1',
+    '1',
+    '.tf',
+    '構成.tf',
+  ])
     codeLikeTerms(part.repeat(20_000));
   assert.ok(performance.now() - start < 2000);
 });

@@ -81,10 +81,17 @@ export function withoutCodeInfo(diagram: Diagram): { diagram: Diagram; notice: S
     /tf_[0-9a-f]{8}/.test(text) ||
     known.has(text) ||
     parts.some((term) => text.includes(term));
+  let rewritten = false;
+  /** 除く文かを調べ、除いたことを知らせに反映する。 */
+  const hides = (text: string): boolean => {
+    const found = revealing(text);
+    rewritten ||= found;
+    return found;
+  };
   const omitted = new Map<string, string>();
   /** 経路の名前や接続口のように対応を持つ値が、除いた後も同じ相手を指すようにする。 */
   const clean = (text: string): string => {
-    if (!revealing(text)) return text;
+    if (!hides(text)) return text;
     if (!omitted.has(text)) omitted.set(text, `omitted-${omitted.size + 1}`);
     return omitted.get(text)!;
   };
@@ -135,14 +142,12 @@ export function withoutCodeInfo(diagram: Diagram): { diagram: Diagram; notice: S
       }),
     );
   const notes = (items: string[]): string[] =>
-    items.map((item) => (revealing(item) ? 'コードの情報を含むため、内容は省略' : item));
+    items.map((item) => (hides(item) ? 'コードの情報を含むため、内容は省略' : item));
   const numbers = new Map<string, number>();
   const typeOf = ({ type, attributes }: Resource): string =>
-    revealing(type) || (type === attributes.terraformType && !knownType.test(type))
-      ? 'resource'
-      : type;
+    hides(type) || (type === attributes.terraformType && !knownType.test(type)) ? 'resource' : type;
   const labelOf = (resource: Resource): string => {
-    if (!revealing(resource.label)) return resource.label;
+    if (!hides(resource.label)) return resource.label;
     const type = typeOf(resource);
     numbers.set(type, (numbers.get(type) ?? 0) + 1);
     return `${type} ${numbers.get(type)}`;
@@ -172,36 +177,42 @@ export function withoutCodeInfo(diagram: Diagram): { diagram: Diagram; notice: S
   const count = diagram.resources.filter(
     (r) => located(r) || revealing(r.id) || revealing(r.label),
   ).length;
+  const shared: Diagram = {
+    version: 1,
+    title: hides(diagram.title) ? '構成図' : diagram.title,
+    resources,
+    connections,
+    views: diagram.views.map((view) => ({
+      ...view,
+      id: hides(view.id) ? nextView() : view.id,
+      ...(view.label === undefined ? {} : { label: clean(view.label) }),
+      ...(view.routes ? { routes: view.routes.map(clean) } : {}),
+      ...(view.purposes ? { purposes: view.purposes.map(clean) } : {}),
+    })),
+    // 読み切れていないことは伝え、ファイル名や変数名が入る文は渡さない。
+    diagnostics: diagram.diagnostics.map(({ code, severity }) => ({
+      code,
+      severity,
+      message: 'コードの情報を除いたため、診断の内容は省略しています。',
+      line: 1,
+      column: 1,
+    })),
+    ...(diagram.agreement ? { agreement: diagram.agreement } : {}),
+  };
   return {
-    diagram: {
-      version: 1,
-      title: revealing(diagram.title) ? '構成図' : diagram.title,
-      resources,
-      connections,
-      views: diagram.views.map((view) => ({
-        ...view,
-        id: revealing(view.id) ? nextView() : view.id,
-        ...(view.label === undefined ? {} : { label: clean(view.label) }),
-        ...(view.routes ? { routes: view.routes.map(clean) } : {}),
-        ...(view.purposes ? { purposes: view.purposes.map(clean) } : {}),
-      })),
-      // 読み切れていないことは伝え、ファイル名や変数名が入る文は渡さない。
-      diagnostics: diagram.diagnostics.map(({ code, severity }) => ({
-        code,
-        severity,
-        message: 'コードの情報を除いたため、診断の内容は省略しています。',
-        line: 1,
-        column: 1,
-      })),
-      ...(diagram.agreement ? { agreement: diagram.agreement } : {}),
-    },
+    diagram: shared,
     notice: [
       count
         ? {
             code: 'share.removed',
             text: `取り込み元の情報（アドレス・ファイル名・行・リポジトリ・コミット）を ${count} 要素から取り除きます。表示名がアドレスの部品は、種別と番号で表します。種別、CIDR やアカウント ID などの設定値、手で書いた文は残ります。`,
           }
-        : { code: 'share.nothing-removed', text: '取り除く取り込み元の情報はありませんでした。' },
+        : rewritten
+          ? {
+              code: 'share.removed',
+              text: '図の文から、Terraform のアドレスかファイル名に見える語を含むものを取り除きます。ほかの手で書いた文は残ります。',
+            }
+          : { code: 'share.nothing-removed', text: '取り除く取り込み元の情報はありませんでした。' },
     ],
   };
 }

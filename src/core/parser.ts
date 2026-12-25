@@ -64,9 +64,6 @@ const attributeSpecs: Record<'resource' | 'edge' | 'view' | 'diagram', Attribute
   view: viewAttributes,
   diagram: diagramAttributes,
 };
-/** 読み込み時に計算すると、表を使わない共有 HTML にも表が入る。 */
-const knownAttributes = (): string[] =>
-  Object.values(attributeSpecs).flatMap((specs) => Object.keys(specs));
 const matchesType = (spec: AttributeSpec | undefined, value: Attribute): boolean =>
   spec?.type === 'string[]' ? Array.isArray(value) : typeof value === (spec?.type ?? 'string');
 const oneOf = (spec: AttributeSpec | undefined, value: Attribute): boolean =>
@@ -397,6 +394,8 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
   });
   const attrs = (
     at: Token,
+    /** この宣言で使える属性。 */
+    names: readonly string[],
   ): {
     attributes: Attributes;
     positions: Map<string, Token>;
@@ -418,7 +417,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
             target: 'attribute',
             attribute: key.value,
             location: positionOf(key),
-            text: isSecretAttribute(key.value, knownAttributes())
+            text: isSecretAttribute(key.value, names)
               ? `${positions.get(key.value)!.line} 行目にも ${key.value} がある。秘密を表す名前なので、値を残さず両方とも消す。`
               : `${positions.get(key.value)!.line} 行目にも ${key.value} がある。どちらかを消す。`,
           },
@@ -653,7 +652,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
         const allowed = (traceItemKinds as readonly string[]).includes(statement)
           ? traceItemNames()
           : Object.keys(specs);
-        const parsed = attrs(at);
+        const parsed = attrs(at, allowed);
         const place = { ...parsed.place, statement };
         for (const [key, token] of Object.entries(ends ?? {}))
           place.values.set(key, { ...written(token), items: [] });
@@ -823,7 +822,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
     expect('diagram');
     const title = peek();
     quoted('diagram のタイトルを二重引用符で指定してください。');
-    const header = attrs(title);
+    const header = attrs(title, Object.keys(attributeSpecs.diagram));
     validateAttrs(header.attributes, header.positions, 'diagram', header.place);
     expect('{');
     const statements = (parentId?: string): void => {
@@ -855,7 +854,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
             );
           take();
           const target = word('接続先');
-          const parsed = attrs(first);
+          const parsed = attrs(first, Object.keys(attributeSpecs.edge));
           validateAttrs(parsed.attributes, parsed.positions, 'edge', parsed.place);
           const kind = (parsed.attributes.kind ?? 'traffic') as EdgeKind;
           delete parsed.attributes.kind;
@@ -884,7 +883,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
             );
           const id = word('view ID');
           register(id);
-          const parsed = attrs(first);
+          const parsed = attrs(first, Object.keys(attributeSpecs.view));
           validateAttrs(parsed.attributes, parsed.positions, 'view', parsed.place, id.value);
           places.set(`view:${id.value}`, { place: parsed.place, specs: viewAttributes });
           views.push({
@@ -925,7 +924,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
             tokens[cursor + 1]?.value !== '='
           )
             attributes.subnetType = take().value;
-          const parsed = attrs(first);
+          const parsed = attrs(first, Object.keys(attributeSpecs.resource));
           Object.assign(attributes, parsed.attributes);
           validateAttrs(
             parsed.attributes,

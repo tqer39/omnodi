@@ -558,4 +558,7 @@ test('秘密を表す属性は、fact や meta. に残す案内をせず、消�
   assert.equal(only('diagram "例" { aws.ecs a Url="/orders" }', 'attribute.unknown').to, 'url');
   const urls = diagnose('diagram "例" { aws.ecs a url="/a" url="/b" }');
   assert.match(urls[0].fixes![0].text, /どちらかを消す/);
+  // url を書けない宣言では、重複の案内でも残さない。
+  const views = diagnose('diagram "例" { view main url="/a" url="/b" }');
+  assert.match(views.find((d) => d.code === 'attribute.duplicate')!.fixes![0].text, /両方とも消す/);
 });

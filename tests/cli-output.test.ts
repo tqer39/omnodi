@@ -546,7 +546,7 @@ test('書き出しの知らせの種類は、文を読まずに code と details
   assert.deepEqual(codes(left), ['share.removed', 'share.text-removed', 'share.none']);
   assert.ok((left[1].details!.terms as string[]).includes(code));
 
-  // png と pdf の実際の書き出しは Chromium が要るため、ブラウザーのテストで行う。
+  // 実際の書き出しはビルドした結果が要るため、ブラウザーのテストで行う。
   for (const format of ['html', 'svg', 'png', 'pdf']) {
     const { summary } = read(
       formatReport(
@@ -556,24 +556,6 @@ test('書き出しの知らせの種類は、文を読まずに code と details
     );
     assert.deepEqual(summary.counts, { notice: 1 });
   }
-
-  await inFolder(async (folder) => {
-    const input = join(folder, 'a.infra');
-    writeFileSync(input, 'diagram "例" { aws.ec2 api "root.aws_instance.worker" }');
-    const base = ['svg', input, '--out', join(folder, 'a.svg')];
-    const found = await both(base);
-    assert.deepEqual(codes(found.output.items), ['share.text-code']);
-    assert.deepEqual(found.output.items[0].details, { terms: ['aws_instance.worker'] });
-    const redacted = await both([...base, '--exclude-code-info', 'true']);
-    assert.deepEqual(codes(redacted.output.items), ['share.removed']);
-    const mixed = readFileSync('examples/agreement-order.infra', 'utf8').replace(
-      /\{/,
-      '{\n  aws.ec2 api "受付"',
-    );
-    writeFileSync(input, mixed);
-    const { output } = await both(['svg', input, '--out', join(folder, 'b.svg')]);
-    assert.deepEqual(codes(output.items), ['share.agreement-hidden']);
-  });
 });
 
 test('dsl は、書き出したファイルを出す', async () => {

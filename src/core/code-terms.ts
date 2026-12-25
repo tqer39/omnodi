@@ -23,14 +23,16 @@ function fileNames(text: string): string[] {
     const near = back(pathCharacter);
     const start = near === match.index ? back(letter) : near;
     end = match.index + match[0].length;
-    if (start < match.index) found.push(text.slice(start, end));
+    // URL に書いた利用者名とパスワードを、知らせやログに写さない。
+    const name = text.slice(start, end);
+    if (start < match.index) found.push(name.slice(name.lastIndexOf('@') + 1));
   }
   return found;
 }
 
-/** よく使うプロバイダー。これで始まる種別は、形がほかの名前に似ていてもアドレスとみなす。 */
+/** module と、よく使うプロバイダー。これで始まる語は、形がほかの名前に似ていてもアドレスとみなす。 */
 const provider =
-  /(?:^|\.)(?:aws|awscc|google|azurerm|azuread|azapi|azuredevops|kubernetes|kubectl|helm|random|null|local|tls|time|archive|http|external|template|terraform|cloudinit|cloudflare|datadog|github|gitlab|vault|consul|nomad|docker|alicloud|oci|ibm|digitalocean|linode|vultr|hcloud|openstack|vsphere|snowflake|databricks|mongodbatlas|postgresql|mysql|okta|auth0|pagerduty|newrelic|grafana|sentry|fastly|akamai|vercel|netlify|heroku|confluent|rancher2|argocd|tfe|hcp|boundary|tailscale|keycloak|proxmox|sakuracloud|nifcloud|tencentcloud|yandex)_/;
+  /^module\.|(?:^|\.)(?:aws|awscc|google|azurerm|azuread|azapi|azuredevops|kubernetes|kubectl|helm|random|null|local|tls|time|archive|http|external|template|terraform|cloudinit|cloudflare|datadog|github|gitlab|vault|consul|nomad|docker|alicloud|oci|ibm|digitalocean|linode|vultr|hcloud|openstack|vsphere|snowflake|databricks|mongodbatlas|postgresql|mysql|okta|auth0|pagerduty|newrelic|grafana|sentry|fastly|akamai|vercel|netlify|heroku|confluent|rancher2|argocd|tfe|hcp|boundary|tailscale|keycloak|proxmox|sakuracloud|nifcloud|tencentcloud|yandex)_/;
 /**
  * アドレスではないと言い切れる形。ホスト名、ほかの種類のファイル名、「user_id.value」のような値の名前。
  * 迷う形は含めない。知らせなければ、図の文に黙って残る。
@@ -39,7 +41,7 @@ const otherName =
   /^(?:[a-z0-9_]+(?:\.[\w-]+)+\.(?:com|net|org|jp|io|dev|example|test|invalid|localhost|internal)|[a-z0-9_]+\.(?:ya?ml|json|toml|ini|txt|md|csv|xml|html|css|[cm]?js|tsx?|jsx|py|rb|go|rs|java|php|sh|pdf|png|svg)|[a-z0-9_]+_ids?\.value)$/;
 
 /** 「v3.HttpConnectionManager」のような版と型の名前。Terraform の属性は小文字なので、アドレスではない。 */
-const versionedType = /^[a-z0-9_]+\.v\d+[a-z0-9]*\.[A-Z][A-Za-z0-9]*$/;
+const versionedType = /^[a-z0-9_]+\.v\d[a-z0-9]*\.[A-Z][A-Za-z0-9]*$/;
 
 /** 除く側の判定。ほかの名前と紛らわしい語も含める。 */
 export const codeLikeCandidates = (text: string): string[] => [
