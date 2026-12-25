@@ -5,7 +5,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
-import { shownPath } from '../src/cli-output.js';
+import { exportReport, formatReport, shownPath } from '../src/cli-output.js';
+import { prepareAgreementShare } from '../src/core/agreement-source.js';
+import { parseDSL } from '../src/core/parser.js';
 
 const schema = JSON.parse(readFileSync('schemas/cli-output.schema.json', 'utf8'));
 const validate = new Ajv2020({ allErrors: true, allowUnionTypes: true }).compile(schema);
@@ -313,26 +315,24 @@ test('入力の誤りは、診断のコードと位置を持つ JSON で 1 を�
   });
 });
 
-test('dsl と html は、書き出したファイルを出す', async () => {
+test('書き出しの知らせは、見出しごとにまとめて Schema どおりに出す', () => {
+  // html の書き出しはビルドした画面が要るため、CLI からの確認はブラウザーのテストで行う。
+  const { agreement, title } = parseDSL(
+    readFileSync('examples/agreement-source.infra', 'utf8'),
+  ).diagram!;
+  const { notice } = prepareAgreementShare(agreement!, true, title);
+  assert.ok(notice.some((line) => line.startsWith('- ')));
+  const output = read(formatReport('html', exportReport('html', 'a.infra', 'a.html', notice)));
+  assert.deepEqual(output.outputs, [{ format: 'html', file: 'a.html' }]);
+  const lines = output.items.flatMap((i) => [i.message, ...i.reasons]);
+  for (const line of notice) assert.ok(lines.includes(line.replace(/^- /, '')), line);
+});
+
+test('dsl は、書き出したファイルを出す', async () => {
   await inFolder(async (folder) => {
     const out = join(folder, 'out.infra');
     const { output } = await both(['dsl', 'examples/aws.infra', '--out', out]);
     assert.deepEqual(output.outputs, [{ format: 'dsl', file: 'out.infra' }]);
-    const design = 'examples/agreement-source.infra';
-    const html = await both([
-      'html',
-      design,
-      '--style',
-      'agreement',
-      '--out',
-      join(folder, 'out.html'),
-    ]);
-    assert.equal(html.output.exitCode, 0);
-    assert.ok(html.output.items.length);
-    // 指定なしでは標準エラーに出す知らせを、1 行も落とさない。
-    const notices = html.output.items.flatMap((i) => [i.message, ...i.reasons]);
-    for (const line of html.text.stderr.trimEnd().split('\n'))
-      assert.ok(notices.includes(line.replace(/^- /, '')), line);
     const failed = await both([
       'dsl',
       'examples/aws.infra',

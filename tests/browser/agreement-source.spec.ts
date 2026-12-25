@@ -316,6 +316,13 @@ test('CLI の HTML は非公開の対応を既定で残さず、明示した場�
       expect(normal.stderr).toMatch(/取り除きます/);
       const html = readFileSync(output, 'utf8');
       for (const value of [...values, 'private/module.tf']) expect(html).not.toContain(value);
+      // JSON では、同じ知らせを標準エラーではなく項目に入れる。
+      const json = run(input, ...style, '--format', 'json');
+      expect([json.status, json.stderr]).toEqual([0, '']);
+      const report = JSON.parse(json.stdout);
+      expect(report.outputs).toEqual([{ format: 'html', file: 'shared.html' }]);
+      expect(report.items[0].message).toMatch(/取り除きます/);
+      expect(readFileSync(output, 'utf8')).toBe(html);
       const full = run(input, ...style, '--include-private-source', 'true');
       expect(full.status, full.stderr).toBe(0);
       expect(full.stderr).toMatch(/member-site[\s\S]*startLogin/);
