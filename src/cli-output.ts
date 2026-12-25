@@ -274,7 +274,7 @@ export function compareReport(inputs: string[], comparison: Comparison): OutputR
     reasons: i.notes,
     components: i.components ?? [],
     counted: kind === 'check',
-    details: { before: i.before, after: i.after },
+    details: { before: i.before, after: i.after, ...i.details },
   });
   return {
     exitCode,

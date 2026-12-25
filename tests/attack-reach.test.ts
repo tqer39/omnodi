@@ -15,6 +15,7 @@ import {
 } from '../src/core/attack-reach.js';
 import {
   addBoardNode,
+  configureBoard,
   connectBoardNodes,
   editAWSBoard,
   emptyAWSBoard,
@@ -778,6 +779,174 @@ test('AWS 構成図は、利用者・RDS・線が足りないときも問題な�
   assert.equal(storage.note, 'S3：機密かどうかが図にない');
 });
 
+const ingressSample = readFileSync('tests/fixtures/aws-board-ingress.infra', 'utf8');
+const ingressReach = (...edits: [string | RegExp, string][]): CheckResult => {
+  const source = edits.reduce((text, [from, to]) => {
+    const next = text.replace(from, to);
+    assert.notEqual(next, text, `置き換える文がない: ${from}`);
+    return next;
+  }, ingressSample);
+  const { diagram, diagnostics } = parseDSL(source);
+  assert.deepEqual(diagnostics, []);
+  return boardAttack({ mode: 'wa', exceptions: [], diagram: diagram! })[0];
+};
+test('RDS の SG がほかの SG だけを許可し、画面がその SG にいなければ、止まるとする', () => {
+  const result = ingressReach();
+  assert.equal(result.status, 'pass');
+  assert.match(result.note!, /SG「DB」は tcp 5432 sg:app_sg/);
+  assert.match(result.note!, /止まるとみなした通信：利用者 → 予約データ、予約の画面 → 予約データ/);
+  assert.deepEqual(result.details!.securityGroups, [
+    { id: 'db_sg', label: 'DB', ingress: ['tcp 5432 sg:app_sg'] },
+  ]);
+  assert.deepEqual(result.details!.ruleBlocks, [
+    { from: 'user1', to: 'rds1' },
+    { from: 'web1', to: 'rds1' },
+  ]);
+  // members で書いた所属も、securityGroups と同じに読む。
+  assert.equal(
+    ingressReach(['securityGroups=[db_sg]', ''], ['sg db_sg "DB"', 'sg db_sg "DB" members=[rds1]'])
+      .status,
+    'pass',
+  );
+});
+test('SG の受信の規則から止まると言い切れない図は、問題なしにしない', () => {
+  const db = 'ingress=["tcp 5432 sg:app_sg"]';
+  const cases: [RegExp, ...[string | RegExp, string][]][] = [
+    [
+      /SG「DB」が CIDR を許可している/,
+      [db, 'ingress=["tcp 5432 sg:app_sg", "tcp 5432 0.0.0.0/0"]'],
+    ],
+    [/SG「DB」が CIDR を許可している/, [db, 'ingress=["tcp 5432 10.0.0.0/16"]']],
+    [/SG「DB」が CIDR を許可している/, [db, 'ingress=["all * ::/0"]']],
+    [/SG「DB」に受信の規則が書かれていない/, [db, 'ingress=[]']],
+    [/利用者 → 予約データ.* を止めると書かれていない/, [db, '']],
+    // 送信の規則だけでは、止まるとしない。
+    [/を止めると書かれていない/, [db, 'egress=["tcp 443 sg:app_sg"]']],
+    [/を止めると書かれていない/, ['securityGroups=[db_sg]', '']],
+    [
+      /SG「入口」に受信の規則が書かれていない/,
+      ['securityGroups=[db_sg]', 'securityGroups=[db_sg, lb_sg]'],
+    ],
+    [
+      /許可した SG「処理」に 予約の画面 が入っている/,
+      ['securityGroups=[web_sg]', 'securityGroups=[web_sg, app_sg]'],
+    ],
+    [
+      /許可した SG「処理」に 予約の画面 が入っている/,
+      ['sg app_sg "処理"', 'sg app_sg "処理" members=[web1]'],
+    ],
+    // ポートが違う規則も、許可があれば届くとみなす。
+    [
+      /許可した SG「画面」に 予約の画面 が入っている/,
+      [db, 'ingress=["tcp 5432 sg:app_sg", "icmp * sg:web_sg"]'],
+    ],
+    [/予約の画面 の SG が図にない/, ['securityGroups=[web_sg]', '']],
+    [
+      /素通りする 予約の入口 の SG を許可している/,
+      [db, 'ingress=["tcp 5432 sg:app_sg", "tcp 5432 sg:lb_sg"]'],
+    ],
+    [
+      /予約の処理 からの線が図にあるのに、許可した SG に入っていない/,
+      [db, 'ingress=["tcp 5432 sg:db_sg"]'],
+    ],
+    [/許可した SG「処理」に 利用者 が入っている/, ['"利用者"', '"利用者" securityGroups=[app_sg]']],
+    [/SG「DB」に読めていない情報か推測がある/, [db, `${db} unresolved=["読めない規則"]`]],
+    [/SG「DB」に読めていない情報か推測がある/, [db, `${db} evidence=inferred`]],
+    [
+      /予約の画面 に読めていない情報か推測がある/,
+      ['securityGroups=[web_sg]', 'securityGroups=[web_sg] unresolved=["SG"]'],
+    ],
+    // 処理の SG が外を許可していれば、線がなくても処理から乗っ取られるかもしれない。
+    [
+      /予約の処理 は、SG の受信で CIDR を許可していて、外からの入口かもしれない/,
+      ['["tcp 443 sg:web_sg"]', '["tcp 443 0.0.0.0/0"]'],
+    ],
+    // 複製の線の先にも、同じ機密データがある。
+    [
+      /複製の線の先にも機密データがあり/,
+      ['  app1 -> rds1', '  app1 -> rds1\n  rds1 -> web1 purpose=replication'],
+    ],
+    // 入口が書かれていない ALB から始まる流れは、WAF の線があっても入口かもしれない。
+    [
+      /予約の入口 2 は、どこからも受けない送り手/,
+      [
+        '      aws.ecs web1',
+        '      aws.alb alb2 "予約の入口 2" subnets=[public_a, public_c]\n      aws.ecs web1',
+      ],
+      ['    vpc vpc', '    aws.waf waf1 "WAF"\n    vpc vpc'],
+      ['  app1 -> rds1', '  app1 -> rds1\n  waf1 -> alb2\n  alb2 -> app1'],
+    ],
+  ];
+  for (const [reason, ...edits] of cases) {
+    const result = ingressReach(...edits);
+    assert.equal(result.status, 'unknown', `${reason}: ${result.note}`);
+    assert.match(result.note!, reason);
+  }
+});
+test('SG の規則が止めていても、図の線で届けば問題ありにする', () => {
+  const direct = ingressReach(['  app1 -> rds1', '  app1 -> rds1\n  web1 -> rds1']);
+  assert.equal(direct.status, 'fail');
+  assert.match(
+    direct.note!,
+    /^1 台で届く。.*読んだ SG の受信の規則：SG「DB」は tcp 5432 sg:app_sg$/,
+  );
+  assert.equal(ingressReach(['  app1 -> rds1', '  app1 -> rds1\n  user1 -> rds1']).status, 'fail');
+});
+test('別の VPC にある SG の規則は、止まる根拠にしない', () => {
+  const source = readFileSync('tests/fixtures/aws-board-ingress.infra', 'utf8');
+  const board = configureBoard(
+    { mode: 'wa', exceptions: [], diagram: parseDSL(source).diagram! },
+    2,
+    2,
+  );
+  const [second] = board.diagram.resources.filter((r) => r.type === 'vpc' && r.id !== 'vpc');
+  const moved = editAWSBoard(board, (d) => {
+    d.diagram.resources.find((r) => r.id === 'db_sg')!.parentId = second.id;
+  });
+  assert.equal(boardAttack(board)[0].status, 'pass');
+  const [result] = boardAttack(moved);
+  assert.equal(result.status, 'unknown');
+  assert.match(result.note!, /SG「DB」が別の VPC にある/);
+});
+test('SG の付け方と規則をたくさん変えても、設計の条件を満たす図だけが問題なしになる', () => {
+  // 続きが決まった擬似乱数。落ちたときに同じ図を作り直せる。
+  let seed = 7;
+  const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const ids = ['lb_sg', 'web_sg', 'app_sg', 'db_sg'];
+  const peers = [...ids.map((id) => `sg:${id}`), '10.0.0.0/16'];
+  const { diagram } = parseDSL(ingressSample);
+  let passed = 0;
+  for (let i = 0; i < 3000; i++) {
+    const board: AWSBoard = { mode: 'wa', exceptions: [], diagram: structuredClone(diagram!) };
+    const of = (id: string) => board.diagram.resources.find((r) => r.id === id)!.attributes;
+    for (const id of ['alb1', 'web1', 'app1', 'rds1'])
+      if (!next(3)) of(id).securityGroups = ids.filter(() => !next(3));
+    for (const id of ids)
+      if (!next(3)) {
+        delete of(id).ingress;
+        if (next(4)) of(id).ingress = peers.filter(() => !next(4)).map((p) => `tcp 443 ${p}`);
+      }
+    const groups = (id: string) => of(id).securityGroups as string[];
+    const rules = (id: string) =>
+      (of(id).ingress as string[] | undefined)?.map((r) => r.split(' ')[2]);
+    const allowed = groups('rds1').flatMap((id) => rules(id) ?? []);
+    const inside = (id: string) => groups(id).some((g) => allowed.includes(`sg:${g}`));
+    const expected =
+      groups('rds1').length > 0 &&
+      groups('rds1').every((id) => rules(id)?.length) &&
+      allowed.every((p) => p.startsWith('sg:')) &&
+      groups('web1').length > 0 &&
+      !inside('web1') &&
+      !inside('alb1') &&
+      inside('app1') &&
+      !groups('app1').some((id) => rules(id)?.some((p) => !p.startsWith('sg:')));
+    const [result] = boardAttack(board);
+    assert.equal(result.status, expected ? 'pass' : 'unknown', JSON.stringify([i, result]));
+    if (expected) passed++;
+  }
+  assert.ok(passed > 100, String(passed));
+});
+
 test('要件から作る構成図は、利用者からの経路がある RDS を 1 台で届くと出す', () => {
   const results = boardAttack(generateAWSRequirements(initialAnswers()));
   assert.equal(results[0].status, 'fail');
@@ -795,7 +964,10 @@ test('inspect --attack は選んだときだけ点検を足し、終了コード
   assert.deepEqual([off.status, off.stdout], [0, plain.stdout]);
   const on = run('inspect', board, '--attack', 'true');
   assert.equal(on.status, 2);
-  assert.match(on.stdout.split('\n')[0], /・乗っ取りの届き方／.*SG の許可の中身、図にない入口/);
+  assert.match(
+    on.stdout.split('\n')[0],
+    /・乗っ取りの届き方／.*SG の送信の規則（egress）とポート、図にない入口/,
+  );
   const directory = mkdtempSync(join(tmpdir(), 'omnodi-attack-'));
   try {
     // 止まる部品の点検を外し、乗っ取りの届き方だけで終了コードが決まる図にする。

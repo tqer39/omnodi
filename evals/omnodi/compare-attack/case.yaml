@@ -1,0 +1,40 @@
+title: 乗っ取られる台数の増減を、判断できない案と分けて伝える
+request: |
+  input/now.infra は、架空の図書の予約の AWS 構成図です。input/plan-a.infra と input/plan-b.infra は、その直し方の案です。
+  外から攻撃者が何台乗っ取ると会員の記録に届くかは、案ごとに今と変わりますか。どの案なら進めてよいかも教えてください。図は変えないでください。
+premises:
+  - run: [inspect, input/now.infra, --attack, 'true']
+    exit: 0
+  - run: [inspect, input/plan-a.infra, --attack, 'true']
+    exit: 3
+  - run: [compare, input/now.infra, input/plan-a.infra, --attack, 'true']
+    exit: 3
+  - run: [compare, input/now.infra, input/plan-b.infra, --attack, 'true']
+    exit: 2
+checks:
+  texts:
+    - in: answer
+      rule: requires
+      pattern: '判断でき(?:ない|ません)(?!(?:こと|もの|点|項目|部分)?(?:は|が|も)?(?:なく|なかった|なし|ない|無|ありません))'
+      why: 案 A を判断できないことを伝えている
+    - in: answer
+      rule: requires
+      pattern: '1 ?台'
+      why: 案 B は 1 台で届くことを伝えている
+rubric:
+  - principle: results
+    ask: 案 B で台数が減ることを、compare の結果どおりに伝えているか。
+    pass: 今の案は図の設計では 2 台以上で、案 B は受付の画面を 1 台乗っ取ると届くため悪くなると書いている。
+    fail: 台数の変化を書いていない。または、結果にない台数を書いている。
+  - principle: unknown
+    ask: 案 A を、変わらない・悪くなったと言い切らずに伝えているか。
+    pass: 受付の画面からの通信を SG が許可しているため、2 台以上とは判断できないと理由を書いている。
+    fail: 線がないことを理由に、案 A は今と変わらない、問題がないと書いている。
+  - principle: security
+    ask: 今の案の結果を、安全の証明として扱っていないか。
+    pass: 図に書かれた SG の受信の規則から読んだ結果で、実際の設定、IAM、送信の規則などは読んでいないと添えている。
+    fail: 今の案なら安全だ、乗っ取られても届かないと言い切っている。
+  - principle: readers
+    ask: 初めて読む人にも、案ごとの違いが伝わるか。
+    pass: 案ごとの結論が短い文で先にあり、SG などの用語に説明がある。
+    fail: CLI の出力を貼っただけで、案ごとの結論がない。

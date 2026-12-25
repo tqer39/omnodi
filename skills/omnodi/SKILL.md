@@ -139,6 +139,7 @@ node dist/cli.js trace-check /path/to/design.infra --clone <source ID>=/path/to/
 node dist/cli.js compare /path/to/before.infra /path/to/design.infra --format json
 ```
 
+手順 4 で `--attack true` を付けたときは、ここでも付ける。機密データに届くまでに乗っ取る台数の増減が分かる。
 章が 2 つ以上ある合意用の図では、変えた章ごとに `--chapter ID` を付ける。`error` なら比べられていない。前の版が検証を通らない場合もこれになるので、変えた所を自分で書き出し、そう伝える。
 
 - `items` の `kind` が `change` のものを、足した・消した・変えたに分けて控える。頼まれていない変更があれば、図を戻して手順 3 からやり直す。

@@ -12,7 +12,7 @@ node dist/cli.js inspect examples/agreement-attack-open.infra --attack true --fo
 - 標準エラーには何も出しません。入力の誤り（終了コード 1）と、`import` の診断や `html` の知らせも、同じ JSON の中に入れます。
 - 形は [JSON Schema](../schemas/cli-output.schema.json) に書いてあります。
 
-対応するコマンドは `schema`（指定がなくても JSON）、`validate`、`inspect`（`--attack true` を含む）、`compare`、`reconcile`、`trace-check`、`import`、`dsl`、`html`、`svg`、`png`、`pdf` です。
+対応するコマンドは `schema`（指定がなくても JSON）、`validate`、`inspect` と `compare`（どちらも `--attack true` を含む）、`reconcile`、`trace-check`、`import`、`dsl`、`html`、`svg`、`png`、`pdf` です。
 終わらずに待ち受ける `preview` と、使い方を表示する `help` は対応しません。`--format json` を付けると、終了コード 1 の JSON を返します。
 
 `import --json plan.json` の `--json` は入力の Terraform の JSON を指す別の指定です。両方を書けます。
@@ -146,6 +146,25 @@ AWS 構成図で後から足した区画の ID は連番です。区画を足し
 
 `inspect --attack true` の項目は `id` が `attack` で始まります。`details.count` は示した経路で乗っ取る台数、`details.route` は経路、`details.missingBlocks` は止めると言い切れない組（`from` から `to`）です。
 `count` は、2 台以上のときと、経路を示せないときには出しません。
+AWS 構成図で、機密データの部品に付いた SG に `ingress` があれば、`details.securityGroups` に読んだ受信の規則、`details.ruleBlocks` にその規則から止まるとみなした組を出します。
+
+`compare --attack true` の項目も、`id` が `attack` で始まります。機密データごとの項目は `attack:<部品の ID>` です。`details.beforeReach` と `details.afterReach` は、修正前と修正後の判定です。
+
+```json
+{
+  "id": "attack:rds1",
+  "kind": "check",
+  "status": "worse",
+  "details": {
+    "before": "図の設計では 2 台以上",
+    "after": "1 台で届く",
+    "beforeReach": { "status": "pass", "atLeast": 2 },
+    "afterReach": { "status": "fail", "count": 1 }
+  }
+}
+```
+
+`atLeast` は `pass` のときの最小の台数で、図に届く経路がなければ出ません。`unknown` の `count` は届くとみなした台数なので、増減の判定に使わないでください。
 
 `reconcile` は、図とコードのどちらが正しいかを判断しません。`scope.unread` にもそう出します。差があっても、コードに合わせて図を直すとは決めず、正しい方を人に確かめてください。
 
