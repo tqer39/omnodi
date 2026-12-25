@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -358,5 +358,16 @@ test('流れを書く画面でも、表示中のオン・オフのまま SVG と
   const marked = await download(svg);
   for (const text of ['class="attack-table"', '◆ 1 台で届く', '［会員の窓口］'])
     expect(marked).toContain(text);
-  expect(await download(html)).toContain('"attackReach":true');
+  // 書き出した人の詳しさとループは引き継がず、いつもの「やさしく」で開く。
+  await page.click('#detail [data-value="full"]');
+  await page.click('#loop');
+  const shared = join(folder, 'shared.html');
+  writeFileSync(shared, await download(html));
+  await page.goto(pathToFileURL(shared).href);
+  await expect(page.locator('.attack-table tbody tr')).toHaveCount(2);
+  await expect(page.locator('#detail [data-value="simple"]')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.locator('#loop')).toHaveAttribute('aria-pressed', 'false');
 });

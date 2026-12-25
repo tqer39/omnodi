@@ -163,14 +163,6 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       error(cause);
     }
   });
-  /** 書き出しでは、表示中の観点・章の全体像から始める。 */
-  const overview = (state: AgreementViewState): AgreementViewState => ({
-    ...state,
-    position: 0,
-    build: false,
-    free: false,
-    camera: { x: 0, y: 0, scale: 1 },
-  });
   el('#export-html').addEventListener('click', async () => {
     try {
       requireAppliedDSL();
@@ -181,9 +173,20 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
         agreement: share().agreement,
         title: '合意用の設計',
         allowFree: !el<HTMLInputElement>('#hide-free').checked,
-        // 乗っ取りの届き方を表示中なら、開いたときも同じ章と観点で印と表を出す。
+        // 乗っ取りの届き方を表示中なら、同じ章と観点で印と表を出す。詳しさなどは引き継がない。
         ...(state?.attackReach && state.perspective === 'security'
-          ? { initial: overview(state) }
+          ? {
+              initial: {
+                chapterIndex: state.chapterIndex,
+                perspective: state.perspective,
+                attackReach: true,
+                detailed: false,
+                position: 0,
+                build: false,
+                free: false,
+                camera: { x: 0, y: 0, scale: 1 },
+              },
+            }
           : {}),
       };
       // 使うアイコンだけを待つ。使わない図とアイコンは、読み込みに失敗しても書き出しを止めない。
@@ -209,7 +212,13 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
       const state = dispose.getState();
       const shared = share().agreement;
       await agreementIconsReady(usedAgreementIcons(shared));
-      release = mountAgreement(holder, shared, '合意用の設計', overview(state));
+      release = mountAgreement(holder, shared, '合意用の設計', {
+        ...state,
+        position: 0,
+        build: false,
+        free: false,
+        camera: { x: 0, y: 0, scale: 1 },
+      });
       downloadFile(
         standaloneSVG(holder.querySelector('svg')!),
         `omnodi-${state.perspective}-${state.chapterIndex + 1}.svg`,
