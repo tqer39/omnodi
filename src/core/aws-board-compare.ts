@@ -272,14 +272,7 @@ function issueItem(
     ],
     components: [
       ...new Set([
-        ...issueComponents(
-          after,
-          [...added, ...excepted].map(([, issue]) => issue),
-        ),
-        ...issueComponents(
-          before,
-          solved.map(([, issue]) => issue),
-        ),
+        ...issueComponents([...added, ...excepted, ...solved].map(([, issue]) => issue)),
       ]),
     ],
   };

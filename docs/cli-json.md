@@ -136,7 +136,8 @@ node dist/cli.js inspect examples/agreement-attack-open.infra --attack true --fo
 | `cli.unavailable`               | この環境では使えない（合意用の SVG に使う Playwright など）                             |
 | `cli.failed`                    | そのほかの失敗。入力の中身や手元のパスを含み得るため、元の文は出さない。`text` で調べる |
 
-指定なしの出力では理由を出さない `validate`・`import`・`dsl` の誤りも、JSON では理由を出します。
+指定なしの出力では理由を出さない `validate`・`import`・`dsl` の誤りも、JSON では理由を出します。どこを直すか分かるよう、理由の文には入力に書かれた ID や参照が入ることがあります。
+`import` が途中で失敗したときは、書き終えたファイルを `outputs` に出します。
 
 ## 公開のログに出すとき
 

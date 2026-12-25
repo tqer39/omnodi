@@ -137,8 +137,21 @@ export function securityIssues(board: AWSBoard): BoardIssue[] {
   const nodes = boardNodes(board),
     regions = boardRegions(board),
     issues: BoardIssue[] = [];
-  const add = (node: string, rule: BoardIssue['rule'], message: string, facts: unknown) =>
-    issues.push({ node, rule, message, fix: '', placement: JSON.stringify(facts) });
+  const add = (
+    node: string,
+    rule: BoardIssue['rule'],
+    message: string,
+    facts: unknown,
+    components?: string[],
+  ) =>
+    issues.push({
+      node,
+      ...(components ? { components } : {}),
+      rule,
+      message,
+      fix: '',
+      placement: JSON.stringify(facts),
+    });
   const edge = (from: string, to: string) =>
     board.diagram.connections.some(
       (e) => e.source === from && e.target === to && e.attributes.purpose === undefined,
@@ -218,6 +231,7 @@ export function securityIssues(board: AWSBoard): BoardIssue[] {
         'security-immutable',
         `${region.label}：ロックを計画した保管庫がありません。直し方：VPC 外に「保管庫（ロック予定）」を追加してください。`,
         [region.id],
+        [region.id],
       );
   }
   if (board.requirements.recommendation.regions === 2) {
@@ -250,6 +264,7 @@ export function securityIssues(board: AWSBoard): BoardIssue[] {
           copies.map((n) => n.id),
           failedDBs.map((n) => n.id),
         ],
+        failedDBs.map((n) => n.id),
       );
   }
   return issues;

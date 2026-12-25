@@ -160,13 +160,10 @@ export function domesticCheck(board: AWSBoard): CheckResult | undefined {
   };
 }
 
-/** 違反の node には「要件」などの部品でない名前も入るため、図にある部品と区画の ID だけを返す。 */
-export function issueComponents(board: AWSBoard, issues: BoardIssue[]): string[] {
-  const ids = new Set(board.diagram.resources.map((r) => r.id));
-  return [
-    ...new Set(issues.map((i) => (ids.has(i.node) ? i.node : i.node.replace(/^immutable-/, '')))),
-  ].filter((id) => ids.has(id));
-}
+/** 違反と関係する部品と区画の ID。 */
+export const issueComponents = (issues: BoardIssue[]): string[] => [
+  ...new Set(issues.flatMap((i) => i.components ?? [i.node])),
+];
 
 export function inspectAWSBoard(board: AWSBoard): InspectionReport {
   const placement = board.mode === 'wa';
@@ -185,7 +182,7 @@ export function inspectAWSBoard(board: AWSBoard): InspectionReport {
       ...(found.length
         ? {
             note: `違反 ${found.length} 件`,
-            components: issueComponents(board, found),
+            components: issueComponents(found),
             details: { violations: found.map((i) => i.message) },
           }
         : {}),

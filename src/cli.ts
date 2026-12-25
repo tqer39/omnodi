@@ -3,6 +3,7 @@ import { handleRepositoryRequest } from './assistant/server.js';
 import { exportStaticFile } from './export-static.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { resolve } from 'node:path';
 import { parseDSL } from './core/parser.js';
 import { serializeDSL } from './core/serialize.js';
 import type { Diagram } from './core/model.js';
@@ -225,6 +226,8 @@ async function reconcileInputs(args: string[]): Promise<ReconcileInput> {
   return { file, codes: inputs, result };
 }
 
+/** 途中で失敗したときも、書き終えたファイルを JSON で伝える。 */
+let written: { format: string; file: string }[] = [];
 class FormatError extends Error {}
 /** どのコマンドでも同じ場所に書けるよう、--format だけを先に取り出す。 */
 function takeFormat(args: string[]): { args: string[]; json: boolean; error?: FormatError } {
@@ -236,7 +239,8 @@ function takeFormat(args: string[]): { args: string[]; json: boolean; error?: Fo
       // ほかの指定の値が抜けたまま、その次の語を値として読ませない。
       if (args[i - 1]?.startsWith('--'))
         error = new FormatError(`${args[i - 1]} の値を指定してください。`);
-      values.push(args[++i]);
+      // 値がないときは、次の --format json を値として読まず、誤りを JSON で返せるようにする。
+      values.push(args[i + 1]?.startsWith('--') ? undefined : args[++i]);
     } else rest.push(args[i]);
   if (values.length > 1 || values.some((v) => v !== 'json' && v !== 'text'))
     error = new FormatError('--format には json か text を 1 つ指定してください。');
@@ -362,16 +366,19 @@ async function main(args: string[], json: boolean) {
       places,
     });
     await writeFile(output, JSON.stringify(diagram, null, 2) + '\n');
+    written = [{ format: 'model', file: output }];
     // ファイル名の改行や制御文字で、DSL の宣言やログの行を足させない。
     const notes = diagram.diagnostics.map((d) =>
       `取り込みの診断 [${d.code}] ${d.message}`.replace(/[\p{Cc}\u2028\u2029]/gu, ' '),
     );
     // DSL には診断を持つ場所がないため、コメントで残す。
-    if (options['--dsl'])
-      await writeFile(
-        options['--dsl'],
-        notes.map((note) => `# ${note}\n`).join('') + serializeDSL(diagram),
-      );
+    const dsl = options['--dsl'];
+    if (dsl) {
+      await writeFile(dsl, notes.map((note) => `# ${note}\n`).join('') + serializeDSL(diagram));
+      // --out と同じファイルなら、モデルは DSL に上書きされて残っていない。
+      if (resolve(dsl) === resolve(output)) written = [];
+      written.push({ format: 'dsl', file: dsl });
+    }
     const unresolved = diagram.resources.reduce(
       (count, resource) => count + (resource.unresolved?.length ?? 0),
       0,
@@ -389,10 +396,7 @@ async function main(args: string[], json: boolean) {
             unresolved,
             diagnostics: diagram.diagnostics.length,
           },
-          [
-            { format: 'model', file: output },
-            ...(options['--dsl'] ? [{ format: 'dsl', file: options['--dsl'] }] : []),
-          ],
+          written,
         ),
       );
     if (notes.length) notify(notes);
@@ -521,8 +525,9 @@ async function main(args: string[], json: boolean) {
 const { args, json, error: formatError } = takeFormat(process.argv.slice(2));
 (formatError ? Promise.reject(formatError) : main(args, json)).catch((error: unknown) => {
   if (json) {
-    const known = isJSONCommand(args[0]) || args[0] === 'preview' ? args[0] : null;
-    console.log(formatReport(known, errorReport(error, args)));
+    const known =
+      isJSONCommand(args[0]) || ['preview', 'help', '--help'].includes(args[0]) ? args[0] : null;
+    console.log(formatReport(known, { ...errorReport(error, args), outputs: written }));
     process.exitCode = 1;
     return;
   }

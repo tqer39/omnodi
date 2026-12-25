@@ -88,6 +88,8 @@ export interface BoardNode {
 }
 export interface BoardIssue {
   node: string;
+  /** node が部品や区画の ID ではないときの、関係する ID。部品がなければ空。 */
+  components?: string[];
   rule: BoardRule;
   message: string;
   fix: string;

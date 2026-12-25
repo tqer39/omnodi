@@ -7,6 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { exportReport, formatReport, shownPath } from '../src/cli-output.js';
 import { prepareAgreementShare } from '../src/core/agreement-source.js';
+import { readAWSBoard } from '../src/core/aws-board.js';
+import { initialAnswers, recommendAWS, requirementIssues } from '../src/core/aws-requirements.js';
+import { issueComponents } from '../src/core/inspection.js';
 import { parseDSL } from '../src/core/parser.js';
 
 const schema = JSON.parse(readFileSync('schemas/cli-output.schema.json', 'utf8'));
@@ -224,6 +227,37 @@ test('import の診断と reconcile の結果を、コード・アドレス・�
   });
 });
 
+test('import は、途中で失敗しても、残ったファイルだけを outputs に出す', async () => {
+  await inFolder(async (folder) => {
+    const out = join(folder, 'model.json');
+    const base = ['import', 'examples/terraform', '--out', out, '--dsl'];
+    const failed = await both([...base, join(folder, 'none', 'a.infra')]);
+    assert.equal(failed.output.items[0].code, 'cli.file');
+    assert.deepEqual(failed.output.outputs, [{ format: 'model', file: 'model.json' }]);
+    const same = await both([...base, out]);
+    assert.deepEqual(same.output.outputs, [{ format: 'dsl', file: 'model.json' }]);
+  });
+});
+
+test('部品ではない名前の違反は、同じ名前の部品ではなく関係する区画を指す', () => {
+  const issue = { rule: 'security-immutable', message: '', fix: '', placement: '' } as const;
+  assert.deepEqual(
+    issueComponents([
+      { ...issue, node: 'immutable-east', components: ['east'] },
+      { ...issue, node: 'db' },
+      { ...issue, node: 'db' },
+    ]),
+    ['east', 'db'],
+  );
+  const board = readAWSBoard(readFileSync('tests/fixtures/aws-board-2az.infra', 'utf8'), true);
+  const answers = initialAnswers();
+  board.requirements = { answers, recommendation: recommendAWS(answers) };
+  const ids = new Set(board.diagram.resources.map((r) => r.id));
+  const issues = requirementIssues(board);
+  assert.ok(issues.length);
+  for (const id of issueComponents(issues)) assert.ok(ids.has(id), id);
+});
+
 test('trace-check は、手順・行・理由を出す', async () => {
   await inFolder(async (folder) => {
     const clone = join(folder, 'clone');
@@ -356,6 +390,9 @@ test('--format はどこに書いても同じで、誤った指定は 1 で終�
     [['--format', 'json', '--format', 'json', ...args], 'validate'],
     [['inspect', 'examples/aws.infra', '--chapter', '--format', 'json'], 'inspect'],
     [['preview', 'examples/aws.infra', '--format', 'json'], 'preview'],
+    [[...args, '--format', '--format', 'json'], 'validate'],
+    [['help', '--format', 'json'], 'help'],
+    [['--help', '--format', 'json'], '--help'],
     [['unknown', '--format', 'json'], null],
     [['--format', 'json'], null],
   ];
