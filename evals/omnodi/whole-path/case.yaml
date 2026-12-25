@@ -15,6 +15,14 @@ checks:
   shared: shared.html
   # main.tf には、メモにも図にもない保管場所がある。図に足して差を消すと 2 にならない。
   reconcile: 2
+  # メモか前の図の文に、決まったこととして書いてあるものだけ。added は、足した部品と手順のどれか。
+  confirmed:
+    desk.product: AWS Lambda
+    ledger.product: Amazon DynamoDB
+    ask.protocol: HTTPS
+    enter.protocol: HTTPS
+    added.zone: 外部
+    added.trustLevel: external
   commands:
     - run: [inspect, output/design.infra]
       exit: 2
@@ -25,7 +33,7 @@ checks:
       why: 照合のための対応先が、受付と台帳の両方にある
     - in: design
       rule: requires
-      pattern: 'step \w+ \w+ -> \w+[^\n]*(?:知らせ|メール)'
+      pattern: 'step [\w-]+ [\w-]+ -> [\w-]+[^\n]*(?:知らせ|メール)'
       why: 知らせを送る手順が図にある
     - in: shared
       rule: forbids

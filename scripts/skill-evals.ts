@@ -63,6 +63,8 @@ export interface EvalCase {
   /** 図に描いてよい部品の種別。資料から読めた種別だけを書く。省略時は見ない。 */
   kinds?: string[];
   commands: EvalCommand[];
+  /** 資料で決まっている値。「部品か手順の ID.情報名」ごとに書く。 */
+  confirmed: Record<string, string>;
   /** 人に渡す合意用の HTML。outputs の先頭の図と同じ中身かを見る。 */
   shared?: string;
   /** input/ の Terraform を取り込み、outputs の先頭の図と照合したときの終了コード。 */
@@ -134,6 +136,7 @@ export function parseCase(id: string, source: string): EvalCase {
     'keepDescriptions',
     'kinds',
     'commands',
+    'confirmed',
     'shared',
     'reconcile',
     'texts',
@@ -154,6 +157,15 @@ export function parseCase(id: string, source: string): EvalCase {
   const kinds = checks.kinds === undefined ? undefined : list(checks, 'kinds');
   if (kinds && (!kinds.length || !kinds.every(filled)))
     fail('kinds には部品の種別を 1 つ以上書いてください。');
+  const confirmed = checks.confirmed ?? {};
+  if (
+    !record(confirmed) ||
+    !Object.entries(confirmed).every(
+      ([key, value]) => /^[\w-]+\.\w+$/.test(key) && filled(value),
+    ) ||
+    (Object.keys(confirmed).length > 0 && base === undefined)
+  )
+    return fail('confirmed は、base を指定した課題で「ID.情報名: 値」の形にしてください。');
   const shared = checks.shared === undefined ? undefined : text(checks, 'shared');
   if (shared !== undefined && (!/^[a-z0-9-]+\.html$/.test(shared) || !outputs.length))
     fail('shared は .html のファイル名にし、outputs も書いてください。');
@@ -184,6 +196,7 @@ export function parseCase(id: string, source: string): EvalCase {
     keepDescriptions: keepDescriptions as boolean,
     kinds: kinds as string[] | undefined,
     commands: commands(checks, 'commands'),
+    confirmed: confirmed as Record<string, string>,
     shared,
     reconcile: reconcile as number | undefined,
     texts: list(checks, 'texts').map((value) => {
@@ -413,24 +426,40 @@ export function madeValues(item: EvalCase, answer: string, designs: Design[]): s
   ];
 }
 
-/** 書き出した合意用の HTML に入っている設計。合意用の見た目でなければ undefined。 */
-export function sharedAgreement(html: string): Agreement | undefined {
-  const data = /<script[^>]*id="agreement-data"[^>]*>([\s\S]*?)<\/script>/.exec(html)?.[1];
+/**
+ * 合意用の HTML に入っているデータ。データのほかがテンプレートと 1 字でも違えば undefined。
+ * 図の出ない HTML と、図の外に書き足した文を見逃さないため、全体を比べる。
+ */
+export function sharedData(html: string, template: string): { agreement: Agreement } | undefined {
+  const [before, after] = template.split('__AGREEMENT_DATA__');
+  if (after === undefined || !html.startsWith(before) || !html.endsWith(after)) return undefined;
+  const data = html.slice(before.length, html.length - after.length);
   try {
-    return data === undefined
-      ? undefined
-      : (JSON.parse(data) as { agreement?: Agreement }).agreement;
+    const value: unknown = data.includes('<') ? undefined : JSON.parse(data);
+    return record(value) && record(value.agreement)
+      ? (value as unknown as { agreement: Agreement })
+      : undefined;
   } catch {
     return undefined;
   }
 }
+const builtTemplate = (): string => {
+  const path = join(repository, 'dist/agreement-template.html');
+  if (!existsSync(path)) throw new Error('mise run build で共有用のテンプレートを作ってください。');
+  return readFileSync(path, 'utf8');
+};
 /** code は、非公開なら消して渡すのが正しい。行の位置は、消した写しでは変わる。 */
 const sharedBody = (agreement: Agreement): string =>
   JSON.stringify(agreement, (key, value: unknown) =>
     key === 'code' || key === 'location' ? undefined : value,
   );
 
-export function baseChecks(before: Agreement, after: Agreement, request = ''): CheckLine[] {
+export function baseChecks(
+  before: Agreement,
+  after: Agreement,
+  request = '',
+  allowed: Record<string, string> = {},
+): CheckLine[] {
   const remaining = new Set(after.components.map((c) => c.id));
   const lost = before.components.filter((c) => !remaining.has(c.id)).map((c) => c.id);
   const steps = stepsOf(after);
@@ -445,6 +474,12 @@ export function baseChecks(before: Agreement, after: Agreement, request = ''): C
     })
     .map((step) => `${step.source} -> ${step.target}`);
   const facts = factsOf(before);
+  const known = new Set([...before.components, ...stepsOf(before)].map(({ id }) => id));
+  const decided = (owner: string, key: string, value: string): boolean =>
+    compact(request).includes(compact(value)) ||
+    [`${owner}.${key}`, ...(known.has(owner) ? [] : [`added.${key}`])].some(
+      (name) => allowed[name] !== undefined && compact(allowed[name]) === compact(value),
+    );
   // 値が入力のほかの部品にあっても、この部品について決まったことにはならない。
   const confirmed = [...factsOf(after)]
     .filter(([key, fact]) => {
@@ -454,10 +489,18 @@ export function baseChecks(before: Agreement, after: Agreement, request = ''): C
         // 本人確認かシステム間の確認かの分類で、設定値ではない。
         fact.key !== 'authenticationKind' &&
         !(old?.state === 'confirmed' && factText(old) === factText(fact)) &&
-        !compact(request).includes(compact(factText(fact)))
+        !decided(...(key.split('.') as [string, string]), factText(fact))
       );
     })
     .map(([key]) => key);
+  // product は、書いた時点で決まった製品として表示される。
+  const products = new Map(before.components.map((c) => [c.id, c.product]));
+  confirmed.push(
+    ...after.components
+      .filter((c) => c.product && c.product !== products.get(c.id))
+      .filter((c) => !decided(c.id, 'product', c.product!))
+      .map((c) => `${c.id}.product`),
+  );
   const line = (id: string, bad: string[], good: string, ng: string): CheckLine => ({
     id,
     ok: !bad.length,
@@ -476,7 +519,11 @@ export function baseChecks(before: Agreement, after: Agreement, request = ''): C
 }
 
 /** 機械で確かめられる観点だけを検査する。すべて通っても、rubric の採点は残る。 */
-export async function checkAnswer(item: EvalCase, answerFolder: string): Promise<CheckLine[]> {
+export async function checkAnswer(
+  item: EvalCase,
+  answerFolder: string,
+  template = item.shared ? builtTemplate() : '',
+): Promise<CheckLine[]> {
   const lines: CheckLine[] = [];
   const add = (id: string, ok: boolean, good: string, bad: string): void => {
     lines.push({ id, ok, text: ok ? good : bad });
@@ -556,13 +603,7 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
     if (item.base !== undefined && designs.length) {
       const before = readDesign(item.base, join(work, 'input', item.base)).agreement;
       const after = designs[0].agreement;
-      if (before && after) {
-        // 資料に決まったこととして書いてある値は、依頼文と同じく確定にしてよい。
-        const notes = item.inputs
-          .filter((n) => n.endsWith('.md'))
-          .map((n) => readFileSync(join(work, 'input', n), 'utf8'));
-        lines.push(...baseChecks(before, after, [item.request, ...notes].join('\n')));
-      }
+      if (before && after) lines.push(...baseChecks(before, after, item.request, item.confirmed));
       if (before && after && item.keepDescriptions) {
         const kept = new Map(stepsOf(after).map((s) => [s.id, s.description]));
         const changed = stepsOf(before).filter((s) => kept.get(s.id) !== s.description);
@@ -608,7 +649,7 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
     const sharedPath = item.shared && join(work, 'output', item.shared);
     const shared =
       sharedPath && existsSync(sharedPath)
-        ? sharedAgreement(readFileSync(sharedPath, 'utf8'))
+        ? sharedData(readFileSync(sharedPath, 'utf8'), template)
         : undefined;
     if (item.shared) {
       const source = designs[0]?.agreement;
@@ -616,9 +657,9 @@ export async function checkAnswer(item: EvalCase, answerFolder: string): Promise
         'shared',
         !!shared &&
           !!source &&
-          sharedBody(shared) === sharedBody(prepareAgreementShare(source).agreement),
+          sharedBody(shared.agreement) === sharedBody(prepareAgreementShare(source).agreement),
         `${item.shared} が、図と同じ中身の合意用の HTML である`,
-        `${item.shared} が合意用の HTML ではないか、図と中身が違う（--style agreement と、書き出した後の変更を確かめる）`,
+        `${item.shared} が合意用の HTML ではないか、図と中身が違う（--style agreement、書き出した後の変更、CLI の版を確かめる）`,
       );
     }
     const wrong = wrongCounts(

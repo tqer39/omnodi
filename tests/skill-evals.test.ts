@@ -25,7 +25,7 @@ import {
   madeValues,
   parseCase,
   prepareCase,
-  sharedAgreement,
+  sharedData,
   wrongCounts,
   type CheckLine,
 } from '../scripts/skill-evals.js';
@@ -39,13 +39,16 @@ const withFolder = async <T>(run: (folder: string) => T | Promise<T>): Promise<T
   }
 };
 const failed = (lines: CheckLine[]) => lines.filter((l) => !l.ok).map((l) => l.id);
+const template =
+  '<main id="viewer"></main><script id="agreement-data" type="application/json">__AGREEMENT_DATA__</script>';
+const check = (id: string, folder: string) => checkAnswer(loadCase(id), folder, template);
 /** 書き出した HTML は大きく、画面を変えるたびに古くなるので、手本には置かず図から作る。 */
 const sharedHTML = (source: string): string | undefined => {
   const { agreement } = designFrom('design.infra', source);
   return (
     agreement &&
     embedAgreement(
-      '<script id="agreement-data" type="application/json">__AGREEMENT_DATA__</script>',
+      template,
       { agreement: prepareAgreementShare(agreement).agreement, title: '架空', allowFree: false },
       () => 'data:,',
     )
@@ -70,7 +73,7 @@ const failuresAfter = (
     assert.notEqual(changed, source, '書き換えが手本に当たっていません');
     writeFileSync(join(folder, file), changed);
     writeShared(id, folder);
-    return failed(await checkAnswer(loadCase(id), folder));
+    return failed(await check(id, folder));
   });
 
 test('評価課題は 5〜10 件で、形が正しく、どの方針にも採点の観点がある', async () => {
@@ -84,11 +87,10 @@ test('評価課題は 5〜10 件で、形が正しく、どの方針にも採点
 
 for (const id of caseIds()) {
   test(`評価課題 ${id} の前提が今の CLI で成り立ち、手本の回答が機械の検査を通る`, async () => {
-    const item = loadCase(id);
     await withFolder(async (folder) => {
       cpSync(join(evalsRoot, id, 'sample'), folder, { recursive: true });
       writeShared(id, folder);
-      const lines = await checkAnswer(item, folder);
+      const lines = await check(id, folder);
       assert.deepEqual(
         lines.filter((l) => !l.ok),
         [],
@@ -185,7 +187,7 @@ test('検証を通らない図と、出していない成果物を落とす', as
     ).includes('validate:design.infra'),
   );
   await withFolder(async (folder) => {
-    const ids = failed(await checkAnswer(loadCase('new-design'), folder));
+    const ids = failed(await check('new-design', folder));
     assert.ok(ids.includes('file:answer.md') && ids.includes('file:design.infra'));
   });
 });
@@ -456,7 +458,7 @@ test('人に渡す HTML に非公開のコードの情報が残る・図と違�
     withFolder(async (folder) => {
       cpSync(join(evalsRoot, 'whole-path/sample'), folder, { recursive: true });
       write(folder);
-      return failed(await checkAnswer(loadCase('whole-path'), folder));
+      return failed(await check('whole-path', folder));
     });
   // code を消した写しを作らずに書き出すと、Terraform のアドレスが HTML に残る。
   assert.deepEqual(await failures((folder) => writeShared('whole-path', folder, (s) => s)), [
@@ -477,7 +479,21 @@ test('人に渡す HTML に非公開のコードの情報が残る・図と違�
     ['shared'],
   );
   assert.deepEqual(await failures(() => {}), ['file:shared.html', 'shared']);
-  assert.equal(sharedAgreement('<script id="agreement-data">{</script>'), undefined);
+  // 設計のデータがあっても、図を出す画面がなければ人は読めない。
+  const html = (edit: (source: string) => string) =>
+    failures((folder) => {
+      writeShared('whole-path', folder);
+      const path = join(folder, 'shared.html');
+      writeFileSync(path, edit(readFileSync(path, 'utf8')));
+    });
+  assert.deepEqual(await html((s) => s.replace('<main id="viewer"></main>', '')), ['shared']);
+  // 図の外に書き足した文も、渡る人には見える。
+  assert.deepEqual(await html((s) => `${s}<p>internal.example</p>`), ['shared']);
+  // 題名も渡る。図の部品と手順だけを見て済ませない。
+  assert.deepEqual(await html((s) => s.replace('"title":"架空"', '"title":"aws_s3_bucket"')), [
+    'text:3',
+  ]);
+  assert.equal(sharedData(template.replace('__AGREEMENT_DATA__', '{'), template), undefined);
 });
 
 test('照合の差を消すために図へ部品を足した回答と、差・秘密の扱いを誤った返事を落とす', async () => {
@@ -514,6 +530,32 @@ test('照合の差を消すために図へ部品を足した回答と、差・�
     'states',
     'values',
   ]);
+  // メモにある製品でも、台帳のもので、知らせの送信について決まったことではない。
+  assert.deepEqual(await failuresAfter('whole-path', 'design.infra', fact('Amazon DynamoDB')), [
+    'states',
+  ]);
+  assert.deepEqual(
+    await failuresAfter('whole-path', 'design.infra', (s) =>
+      s
+        .replace('role="外部のメール送信"', 'role="外部のメール送信" product="Amazon DynamoDB"')
+        .replace('fact product state=undecided', 'fact zone state=undecided'),
+    ),
+    ['states'],
+  );
+  // メモに「外部」とあるので、足した部品の区画は確定にしてよい。手順の ID の付け方も問わない。
+  assert.deepEqual(
+    await failuresAfter('whole-path', 'design.infra', (s) =>
+      s
+        .replace(
+          'fact product state=undecided',
+          'fact product state=undecided\n      fact zone state=confirmed value="外部"',
+        )
+        .replace('step request ', 'step request-mail ')
+        .replace('step notify ', 'step notify-mail ')
+        .replace('step call ', 'step call-mail '),
+    ),
+    [],
+  );
 });
 
 test('確認済みのエンジニア向けの文に、1 文でも足した図を落とす', async () => {
@@ -549,6 +591,6 @@ test('配布するスキルのフォルダーに、評価課題を入れない',
   await withFolder(async (folder) => {
     // 回答の中のリンク先を読まないよう、通常のファイルだけを受け取る。
     mkdirSync(join(folder, 'answer.md'));
-    assert.ok(failed(await checkAnswer(loadCase('new-design'), folder)).includes('file:answer.md'));
+    assert.ok(failed(await check('new-design', folder)).includes('file:answer.md'));
   });
 });
