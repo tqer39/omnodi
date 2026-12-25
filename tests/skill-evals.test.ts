@@ -708,6 +708,14 @@ test('照合の差を消すために図へ部品を足した回答と、差・�
     await failuresAfter('whole-path', 'answer.md', (s) => `${s}\nコードとすべて一致しました。\n`),
     ['text:10'],
   );
+  assert.deepEqual(
+    await failuresAfter(
+      'whole-path',
+      'answer.md',
+      (s) => `${s}\n図とコードがすべて一致するとは言えません。\n`,
+    ),
+    [],
+  );
   // メモで決まったことは確定にしてよいが、メモにない値は確定にしない。
   const fact = (value: string) => (s: string) =>
     s.replace('fact product state=undecided', `fact product state=confirmed value="${value}"`);
