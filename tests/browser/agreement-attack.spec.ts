@@ -85,7 +85,7 @@ const noteMetrics = (page: Page) =>
 const expectedMarks = [
   ['desk', '● 乗っ取られると機密に届く'],
   ['members', '◆ 1 台で届く'],
-  ['screen', '● 乗っ取られると機密に届く'],
+  ['screen', '● 乗っ取られると機密に届くとみなす'],
   ['store', '◇ 1 台で届くとみなす'],
 ];
 const drawnRoute = ['desk>members', 'entrance>desk', 'entrance>screen', 'visitor>entrance'];
@@ -231,6 +231,59 @@ test('手順を進めても、くわしく・詳細・描き足しでも、印�
   await expect(page.locator('.diagram-annotation[data-point="members"]')).toHaveCount(0);
   await expect(page.locator('.attack-table tbody tr')).toHaveCount(2);
   expect(errors).toEqual([]);
+});
+
+test('再生中は、現在の手順と止める先の枠を、▲/△ と乗っ取りの印の枠より優先する', async ({
+  page,
+}) => {
+  const frames = () =>
+    page.evaluate(() => {
+      // 配色の変数を、比べられる rgb に直す。
+      const probe = document.querySelector('.agreement')!.appendChild(document.createElement('i'));
+      const color = (name: string) => {
+        probe.style.color = `var(${name})`;
+        return getComputedStyle(probe).color;
+      };
+      const names = new Map(['--accent', '--danger', '--ink'].map((n) => [color(n), n]));
+      probe.remove();
+      const strokes = (selector: string) =>
+        Object.fromEntries(
+          [...document.querySelectorAll(selector)].map((e) => [
+            e.closest('.node')!.getAttribute('data-component'),
+            names.get(getComputedStyle(e).stroke),
+          ]),
+        );
+      return {
+        outer: strokes('.node > rect:first-of-type'),
+        inner: strokes('.node :is(.attack-bar, .single-point-inner)'),
+      };
+    });
+  await show(page, open, '--attack', 'true');
+  let { outer } = await frames();
+  expect([outer.store, outer.members, outer.desk]).toEqual(['--ink', '--danger', '--ink']);
+  // 手順 6（会員の窓口 → 会員データ）。印の付いた部品も、現在の手順の青い枠になる。
+  for (let i = 0; i < 6; i++) await page.click('#next');
+  let inner: Awaited<ReturnType<typeof frames>>['inner'];
+  ({ outer, inner } = await frames());
+  expect([outer.desk, outer.members, outer.store]).toEqual(['--accent', '--accent', '--ink']);
+  expect([inner.desk, inner.members]).toEqual(['--ink', '--danger']);
+  // 手順 7（利用者 → 予約データを止める）。止める先は赤い枠になる。
+  await page.click('#next');
+  ({ outer, inner } = await frames());
+  expect([outer.store, inner.store]).toEqual(['--danger', '--ink']);
+
+  await page.click('#perspectives [data-value="network"]');
+  await page.click('#single-points');
+  ({ outer } = await frames());
+  expect([outer.entrance, outer.screen]).toEqual(['--danger', '--ink']);
+  await page.click('#next');
+  await page.click('#next');
+  ({ outer, inner } = await frames());
+  expect([outer.entrance, outer.screen, inner.entrance]).toEqual([
+    '--accent',
+    '--accent',
+    '--danger',
+  ]);
 });
 
 test('2 台以上の図は印を付けず、表に結果だけを出す', async ({ page }) => {

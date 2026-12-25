@@ -709,12 +709,15 @@ export function agreementAttackView(
           ? { kind: 'reached', text: `◆ ${reachText(reach)}` }
           : { kind: 'assumed', text: `◇ ${reachText(reach)}` },
       ]);
-  for (const id of new Set(
-    reaches.flatMap(({ reach }) => reach.route.filter((s) => s.taken).map((s) => s.id)),
-  ))
+  // 線だけで届く経路に 1 つでも入っていれば言い切り、みなした経路だけなら「とみなす」を付ける。
+  const footholds = new Map<string, boolean>();
+  for (const { reach } of reaches)
+    for (const { id, taken } of reach.route)
+      if (taken) footholds.set(id, reach.status === 'fail' || !!footholds.get(id));
+  for (const [id, sure] of footholds)
     marks.set(id, [
       ...(marks.get(id) ?? []),
-      { kind: 'foothold', text: '● 乗っ取られると機密に届く' },
+      { kind: 'foothold', text: `● 乗っ取られると機密に届く${sure ? '' : 'とみなす'}` },
     ]);
   const segments = new Map<string, AttackSegment>();
   for (const { reach } of reaches)
@@ -758,7 +761,9 @@ export function attackLegend(
         ]
       : []),
     ...(kinds.has('foothold')
-      ? ['●（太枠と左の帯）：表の経路で乗っ取る部品。経路は機密データごとに 1 つだけ示す']
+      ? [
+          '●（太枠と左の帯）：表の経路で乗っ取る部品。◇ の機密データへの経路だけにあるなら「とみなす」を付ける。経路は機密データごとに 1 つだけ示す',
+        ]
       : []),
     ...(view.segments.length > missing.length
       ? ['太線と大きい矢じり：表の経路のうち、図に描いた線']

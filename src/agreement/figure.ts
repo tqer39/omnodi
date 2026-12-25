@@ -75,6 +75,8 @@ const pointNoteGap = 16 + 0.5 / 2 + 5 / 2;
  * 9 は「変更・▲ 止まると」と「全体停止」に分かれる幅。
  */
 const narrowPointColumns = [6, 9];
+/** 乗っ取りの届き方の文は長いので、行数が増えないよう、広い幅から順に試す。 */
+const attackPointColumns = [11, 10, 9, 8, 7, 6];
 /** 部品の中の名前・補助行・設定値の行の間。 */
 const nodeTextGap = 2;
 /** 図に描く箱。1 台あれば動く組をまとめた箱は、入っている部品と箱に書く文を持つ。 */
@@ -622,7 +624,7 @@ export function drawAgreementFigure(
       const node = layout.nodes.find((n) => n.component.id === id)!;
       const { anchor } = request;
       const usual = annotations;
-      const fits = narrowPointColumns.some((columns) => {
+      const fits = (attack ? attackPointColumns : narrowPointColumns).some((columns) => {
         const height = wrap(request.text, columns).length * (font + 4) + 8;
         request.columns = columns;
         request.anchor = { x: anchor.x, y: node.y - pointNoteGap - height / 2 };

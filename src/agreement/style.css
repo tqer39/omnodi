@@ -967,6 +967,23 @@ nav button {
 .node.attack-reached .attack-bar {
   stroke: var(--danger);
 }
+/* 現在の手順と止める先の枠を、印の枠より優先する。印は内側の枠・帯と注記で残す。 */
+.node:is(.single-point, .attack-foothold, .attack-assumed, .attack-reached):is(
+    .active,
+    .blocked-target
+  )
+  > rect:first-of-type {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.node:is(.single-point, .attack-foothold, .attack-assumed, .attack-reached).blocked-target
+  > rect:first-of-type {
+  stroke: var(--danger);
+}
+/* 止める先の赤枠と同じ色にせず、印と見分けられるようにする。 */
+.node:is(.single-point, .attack-reached).blocked-target :is(.single-point-inner, .attack-bar) {
+  stroke: var(--ink);
+}
 .edge.attack-route > path:first-of-type {
   stroke-width: 4;
 }

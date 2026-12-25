@@ -855,7 +855,7 @@ test('図の印・太線・表は、CLI と同じ判定から作る', () => {
   assert.deepEqual(open.marks, {
     store: ['◇ 1 台で届くとみなす'],
     members: ['◆ 1 台で届く'],
-    screen: ['● 乗っ取られると機密に届く'],
+    screen: ['● 乗っ取られると機密に届くとみなす'],
     desk: ['● 乗っ取られると機密に届く'],
   });
   // みなした近道（予約の画面 → 予約データ）は、太線にする線に入れない。
@@ -873,7 +873,10 @@ test('図の印・太線・表は、CLI と同じ判定から作る', () => {
 
   // セキュリティの観点の図に出ない部品の印と線は、文で残す。
   const assumed = viewOf(edited(removed('stopScreen')));
-  assert.match(assumed.legend, /図に出ていない部品の印：予約の画面（● 乗っ取られると機密に届く）/);
+  assert.match(
+    assumed.legend,
+    /図に出ていない部品の印：予約の画面（● 乗っ取られると機密に届くとみなす）/,
+  );
   assert.match(assumed.legend, /図に線がない経路：利用者 → 予約の入口、予約の入口 → 予約の画面/);
   assert.doesNotMatch(assumed.legend, /太線と大きい矢じり/);
 
