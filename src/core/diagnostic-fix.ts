@@ -1,3 +1,4 @@
+import type { AgreementStatement } from './agreement-names.js';
 import type { AttributeSpec, AttributeSpecs } from './attribute-schema.js';
 import type { Attribute, SourceLocation } from './model.js';
 
@@ -43,12 +44,16 @@ export interface FixHint {
   names?: readonly string[];
   /** names と比べる、今の名前。省略すると今の値。 */
   name?: string;
+  /** 属性の値ではなく、接続の両端に書く ID。引用符を付けると読めない。 */
+  bareId?: boolean;
   /** 値の中で、名前の前に付く文字。 */
   prefix?: string;
   /** 配列に足す値。 */
   insert?: string;
   target?: DiagnosticFix['target'];
   example?: string;
+  /** この宣言の書き方を、例として示す。 */
+  syntaxOf?: AgreementStatement;
   text?: string;
 }
 
@@ -267,6 +272,11 @@ export function fixFrom(
   const replaced = { ...base, action: 'replace' as const, target, ...detail, location } as const;
   if (hint.to !== undefined || (!names && !item)) {
     const to = hint.to ?? (spec && converted(spec, value));
+    const disclosed =
+      hint.to === undefined ||
+      typeof value.value === 'number' ||
+      typeof value.value === 'boolean' ||
+      similarNames(String(value.value), [hint.to]).length > 0;
     return to === undefined
       ? {
           ...replaced,
@@ -277,9 +287,10 @@ export function fixFrom(
         }
       : {
           ...replaced,
-          from: value.raw,
+          // 決まった値に替えるときも、似ていない値は写さない。貼り間違えた秘密の値を広げないため。
+          ...(disclosed ? { from: value.raw } : {}),
           to,
-          text: say(`${attribute} の値を ${value.raw} から ${to} に変える。`),
+          text: say(`${attribute} の値を${disclosed ? ` ${value.raw} から` : ''} ${to} に変える。`),
         };
   }
   const list = spec && !item && !reference ? converted(spec, value) : undefined;
@@ -302,7 +313,9 @@ export function fixFrom(
   const best = closestName(name, names);
   const to =
     best !== undefined && !(reference && onlyNumberDiffers(best, name))
-      ? written(prefix + best, current.raw)
+      ? hint.bareId
+        ? prefix + best
+        : written(prefix + best, current.raw)
       : undefined;
   // 近い値がなければ、書いてある値は返さない。貼り間違えた秘密の値を広げないため。
   const from = candidates.length ? { from: current.raw } : {};
@@ -344,8 +357,9 @@ export function unknownAttributeFix(
 ): DiagnosticFix {
   const names = Object.keys(specs).filter((key) => !place.keys.has(key));
   const candidates = similarNames(name, names);
+  const taken = custom !== undefined && place.keys.has(custom + name);
   const own =
-    custom !== undefined && typeof place.values.get(name)?.value === 'string'
+    custom !== undefined && !taken && typeof place.values.get(name)?.value === 'string'
       ? custom + name
       : undefined;
   const to = closestName(name, names) ?? (candidates.length ? undefined : own);
@@ -353,15 +367,21 @@ export function unknownAttributeFix(
     target: 'attribute' as const,
     ...(owner === undefined ? {} : { owner }),
     attribute: name,
-    ...(names.length ? { values: names } : {}),
+    ...listed(names),
     location: place.keys.get(name)!,
   };
   if (to === undefined && !candidates.length)
-    return {
-      ...base,
-      action: 'remove',
-      text: `${name} は使えないので消す。${text ?? ''}`,
-    };
+    return taken
+      ? {
+          ...base,
+          action: 'edit',
+          text: `${custom + name} は既にある。どちらの値を残すか決めて、${name} を消す。`,
+        }
+      : {
+          ...base,
+          action: 'remove',
+          text: `${name} は使えないので消す。${text ?? ''}`,
+        };
   return {
     ...base,
     action: 'replace',

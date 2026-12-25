@@ -428,8 +428,16 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
     context: keyof typeof attributeSpecs,
     place: DeclarationPlace,
     owner?: string,
+    type?: string,
   ): void => {
     const specs = attributeSpecs[context];
+    // ほかの種別にしか書けない属性は、候補にしない。
+    const usable = (): AttributeSpecs =>
+      Object.fromEntries(
+        Object.entries(specs).filter(
+          ([, { onlyTypes }]) => !onlyTypes || (type !== undefined && onlyTypes.includes(type)),
+        ),
+      );
     for (const [key, val] of Object.entries(attributes)) {
       const token = positions.get(key)!;
       const spec = Object.hasOwn(specs, key) ? specs[key] : undefined;
@@ -464,7 +472,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
           [
             unknownAttributeFix(key, {
               owner,
-              specs,
+              specs: usable(),
               place,
               ...(context === 'resource' ? { custom: customAttributePrefix } : {}),
             }),
@@ -555,7 +563,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
   const referenceFix = (token: Token, names: string[], attribute = '接続'): DiagnosticFix => {
     const at = positionOf(token);
     const { attribute: _, ...fix } = fixFrom(
-      { attribute, names },
+      { attribute, names, bareId: attribute === '接続' },
       {
         specs: {},
         at,
@@ -764,7 +772,20 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
         flows,
         location: start,
       };
-      diagnostics.push(...agreementDiagnostics(result, agreementPlaces));
+      diagnostics.push(
+        ...agreementDiagnostics(result, (hint, { name, location }, position) => {
+          const place = agreementPlaces.get(location);
+          return fixFrom(
+            hint.syntaxOf ? { ...hint, example: agreementStatements[hint.syntaxOf].syntax } : hint,
+            {
+              ...(name === undefined ? {} : { owner: name }),
+              specs: place ? agreementStatements[place.statement].attributes : {},
+              place,
+              at: place?.at ?? positionOf(position),
+            },
+          );
+        }),
+      );
       return result as unknown as Agreement;
     } finally {
       agreementSyntax = false;
@@ -879,7 +900,14 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
             attributes.subnetType = take().value;
           const parsed = attrs(first);
           Object.assign(attributes, parsed.attributes);
-          validateAttrs(parsed.attributes, parsed.positions, 'resource', parsed.place, id.value);
+          validateAttrs(
+            parsed.attributes,
+            parsed.positions,
+            'resource',
+            parsed.place,
+            id.value,
+            first.value,
+          );
           places.set(`resource:${id.value}`, { place: parsed.place, specs: resourceAttributes });
           const resource: Resource = {
             id: id.value,

@@ -99,14 +99,20 @@ export function validateArchitecture(diagram: Diagram): void {
         text: 'note を両端に使う接続を消す。注記を付けるなら note の anchor に相手の ID を書く。',
       });
     const visited = new Set([resource.id]);
+    let child = resource.id;
     let parent: unknown = attrs.logicalService;
     while (typeof parent === 'string') {
-      if (visited.has(parent))
-        throw new RuleError('logicalService が循環しています。', {
+      if (visited.has(parent)) {
+        const error = new RuleError('logicalService が循環しています。', {
           attribute: 'logicalService',
           action: 'remove',
         });
+        // たどり始めた部品は循環の外にあり得るので、循環を閉じている部品を直す。
+        error.owner = { kind: 'resource', id: child };
+        throw error;
+      }
       visited.add(parent);
+      child = parent;
       parent = resources.get(parent)?.attributes.logicalService;
     }
   };

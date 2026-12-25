@@ -79,3 +79,20 @@ test('Playwright または Chromium がない実行環境では配布上の制�
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('共有 HTML のスクリプトに、書き方の表と直し方の処理を入れない', async () => {
+  const { metafile } = await build({
+    entryPoints: ['src/agreement/share-main.ts'],
+    bundle: true,
+    minify: true,
+    platform: 'browser',
+    format: 'iife',
+    write: false,
+    metafile: true,
+    outfile: 'player.js',
+  });
+  const { inputs } = metafile.outputs['player.js'];
+  assert.ok(inputs['src/core/agreement-view.ts'].bytesInOutput > 0);
+  for (const name of ['attribute-schema', 'agreement-names', 'diagnostic-fix'])
+    assert.equal(inputs[`src/core/${name}.ts`]?.bytesInOutput ?? 0, 0, name);
+});

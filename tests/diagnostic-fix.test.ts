@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { agreementDiagnostics } from '../src/core/agreement.js';
 import { closestName, similarNames, type DiagnosticFix } from '../src/core/diagnostic-fix.js';
 import type { Diagnostic } from '../src/core/model.js';
 import { parseDSL } from '../src/core/parser.js';
@@ -246,4 +247,89 @@ test('近い綴りは、長さに見合う違いだけを、使える名前か�
   assert.deepEqual(similarNames('x'.repeat(10_000), icons), []);
   assert.equal(closestName('aws.exs', icons), undefined);
   assert.equal(closestName('aws.lamda', icons), 'aws.lambda');
+});
+
+const only = (source: string, code: string): DiagnosticFix =>
+  diagnose(source).find((d) => d.code === code)!.fixes![0]!;
+
+test('当てはめても直らない直し方を出さない', () => {
+  // 循環の外から参照しているだけの部品ではなく、循環を閉じている部品を直す。
+  const cycle = `diagram "例" {
+  custom.part entry logicalService=a
+  custom.part a logicalService=b
+  custom.part b logicalService=a
+}`;
+  assert.deepEqual(diagnose(repair(cycle)), []);
+  assert.match(repair(cycle), /entry logicalService=a/);
+  // 書いていない boundary を消すとは言わない。
+  for (const key of ['fields', 'operations'])
+    assert.equal(
+      only(`diagram "例" { uml.class c ${key}=123 }`, 'resource.content').attribute,
+      key,
+    );
+  // sg にしか書けない属性は、ほかの種別の候補にしない。
+  const rule = 'ingres=["tcp 443 0.0.0.0/0"]';
+  assert.equal(only(`diagram "例" { sg a ${rule} }`, 'attribute.unknown').to, 'ingress');
+  const other = only(`diagram "例" { custom.part a ${rule} }`, 'attribute.unknown');
+  assert.equal(other.to, undefined);
+  assert.equal(other.candidates?.includes('ingress') ?? false, false);
+  // すでにある meta. の名前へは変えない。
+  const custom = (more: string) =>
+    only(`diagram "例" { custom.part a zzqq="x"${more} }`, 'attribute.unknown');
+  assert.equal(custom('').to, 'meta.zzqq');
+  assert.equal(custom(' meta.zzqq="y"').action, 'edit');
+  assert.equal(custom(' meta.zzqq="y"').to, undefined);
+  // 接続の両端は ID なので、引用符を付けない。
+  const edge = 'diagram "例" { custom.part true; custom.part db; ture -> db }';
+  assert.deepEqual(diagnose(repair(edge)), []);
+});
+
+test('決まった値に替えるときも、似ていない値は写さず、長い一覧は付けない', () => {
+  const version = only('diagram "例" version="SENTINEL-token" {}', 'attribute.type');
+  assert.equal(version.to, '1');
+  assert.doesNotMatch(JSON.stringify(version), /SENTINEL/);
+  const long = only('diagram "例" { custom.part a colur="red" }', 'attribute.unknown');
+  assert.equal(long.values, undefined);
+});
+
+test('読み込んだデータの ID が文字列でなくても、例外にせず診断を返す', () => {
+  const broken = { toString: 0 };
+  const base = { source: 'a', target: 'a', perspective: 'process', action: '例', intent: 'allow' };
+  const found = agreementDiagnostics({
+    components: [{ id: 'a', label: '例', role: '例', facts: [] }],
+    flows: [
+      {
+        id: 'f',
+        label: '例',
+        chapters: [
+          {
+            id: 'c',
+            label: '例',
+            components: ['a'],
+            steps: [
+              {
+                ...base,
+                id: broken,
+                description: '例',
+                facts: [],
+                decision: '例',
+                outcomes: ['x', 'y'],
+              },
+              {
+                ...base,
+                id: 's',
+                description: '例',
+                facts: [],
+                branch: { toString: 0 },
+                outcome: 'x',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const codes = found.map((d) => d.code);
+  for (const code of ['id', 'branch', 'decision.empty'])
+    assert.ok(codes.includes(`agreement.${code}`), codes.join());
 });

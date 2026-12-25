@@ -51,6 +51,7 @@ const together: Record<string, Record<string, string>> = {
   items: { display: 'list' },
   polarity: { kind: 'cause' },
   delay: { kind: 'cause' },
+  fixed: { x: '24', y: '24' },
 };
 function withRequired(attributes: Attribute[], name: string): Record<string, string> {
   const attribute = attributes.find((a) => a.name === name)!;
@@ -171,6 +172,14 @@ test('構成図の種別とアイコンは、一覧にあれば注意が出ず�
   assert.equal(icon.code, 'icon.unlisted');
   assert.equal(icon.fixes![0].to, '"aws.lambda"');
   assert.deepEqual(icon.fixes![0].location, { line: 2, column: 24 });
+  // JSON の location は元の .infra の位置なので、入力の位置としては出さない。
+  const { diagram: stored } = parseDSL('diagram "例" { custom.part run icon="lambda" }');
+  const [fromJSON] = catalogNotices(stored!, new Map());
+  assert.equal(fromJSON.location, undefined);
+  assert.equal(fromJSON.fixes![0].location, undefined);
+  assert.equal(fromJSON.fixes![0].action, 'replace');
+  assert.equal(fromJSON.fixes![0].from, '"lambda"');
+  assert.equal(fromJSON.fixes![0].to, '"aws.lambda"');
   // 実在する別のサービスや独自の種別を、綴りの誤りとして扱わない。
   for (const name of ['aws.efs', 'aws.nat', 'gcp.dns', 'custom.api', 'software.component'])
     assert.deepEqual(notices(`diagram "例" { ${name} a }`), [], name);

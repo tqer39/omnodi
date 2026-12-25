@@ -19,7 +19,7 @@ Omnodi 自体の開発指示ではなく、図を作るためのスキルであ�
 
 ## 作成・修正・検証
 
-1. `.infra` を書くか直す前に、`node dist/cli.js schema agreement` で書き方の一覧を取る（CLI の場所は 2 で確認する）。従来の構成図は `schema architecture`、AWS 構成図は `schema aws-board` を使う。宣言・属性・決まった値・アイコンは、この一覧にあるものだけを使い、覚えや推測で書かない。一覧の `example` はそのまま検査を通る。`schema` を知らない旧 CLI は終了コード 1 になるので、そのときは参照先の例と DSL 仕様に従う。
+1. `.infra` を書くか直す前に、`node dist/cli.js schema agreement` で書き方の一覧を取る（CLI の場所は 2 で確認する）。従来の構成図は `schema architecture`、AWS 構成図は `schema aws-board` を使う。宣言・属性・決まった値は、この一覧にあるものだけを使い、覚えや推測で書かない。`open: true` の種別とアイコンは一覧にない名前も書けるので、新しく書くときは一覧から選び、既存の図にある独自の名前は残す。一覧の `example` はそのまま検査を通る。`schema` を知らない旧 CLI は終了コード 1 になるので、そのときは参照先の例と DSL 仕様に従う。
    [合意用 DSL の例](references/agreement.md) を読み、要望に合わせて `.infra` を書く。「やさしく」の文は製品名・内部名をそのまま出さず、誰が何をして何が起きるかを書く。新しい図では `simpleDescription` に非エンジニア向け、`description` にエンジニア向けの文を両方必ず書く。`simpleDescription` を省略した既存ファイルの `description` は変えない。架空の修正前後の例は参照先にある。既存ファイルの修正では ID・参照・依頼外の内容を保持する。追加・削除した部品を章の `components` とステップにも反映する。
    ポート・タイムアウト・IAM の権限などの設定値や AWS のアイコンまで合意する図は [詳細の例](references/parameters.md) を読む。設定値は `fact`、アイコンは製品を決めた部品の `icon` に書き（どの詳しさでも出る）、資料にない値は作らない。
    再生途中で結果を選ぶ図は [分岐とシーケンスの例](references/branch.md) を読む。共通手順を複製せず、判定の `decision` と `outcomes`、各経路の `branch` と `outcome`、最後の応答の `terminal=true` を指定する。

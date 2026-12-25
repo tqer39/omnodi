@@ -1,5 +1,16 @@
 import { agreementPerspectives, edgeKinds, boundaryTypes, telemetrySignals } from './model.js';
 import { agreementIconTypes } from './agreement-icons.js';
+import {
+  factStates,
+  sourceVisibilities,
+  stepIntents,
+  traceItemStates,
+  traceStates,
+  type AgreementStatement,
+  type agreementAttributeNames,
+} from './agreement-names.js';
+
+export * from './agreement-names.js';
 
 /**
  * DSL の書き方の表。parser と検証が読む名前・型・決まった値をここだけに置き、
@@ -24,6 +35,10 @@ export interface AttributeSpec {
   example?: string;
 }
 export type AttributeSpecs = Record<string, AttributeSpec>;
+type StatementAttributes<S extends AgreementStatement> = Record<
+  (typeof agreementAttributeNames)[S][number],
+  AttributeSpec
+>;
 
 export const nodeShapes = ['rectangle', 'rounded', 'ellipse', 'diamond'] as const;
 export const appearanceTypes = [
@@ -50,13 +65,11 @@ export const routeDirections = ['forward', 'return'] as const;
 export const viewLevels = ['overview', 'service', 'subnet', 'resource'] as const;
 export const viewOverlays = ['sg'] as const;
 export const viewDirections = ['RIGHT', 'DOWN'] as const;
-export const factStates = ['tentative', 'confirmed', 'undecided'] as const;
-export const stepIntents = ['allow', 'block'] as const;
-export const sourceVisibilities = ['public', 'private'] as const;
-export const traceStates = ['confirmed', 'tentative', 'unavailable'] as const;
-export const traceItemStates = ['confirmed', 'tentative'] as const;
 
 const classTypes = ['uml.class', 'uml.interface'];
+
+// 共有 HTML は決まった値だけを使う。表が残らないよう、展開や関数の呼び出しは印なしで書かない。
+const listRule = (text: string, names: readonly string[]): string => text + names.join('・');
 
 /** 順番は、属性を選ぶ画面の並びにも使う。 */
 export const resourceAttributes: AttributeSpecs = {
@@ -125,7 +138,7 @@ export const resourceAttributes: AttributeSpecs = {
   subnetType: {
     type: 'string',
     description: 'subnet の公開区分。subnet ID public のように短く書ける',
-    rule: `決まった表示になるのは ${subnetTypes.join('・')}`,
+    rule: /* @__PURE__ */ listRule('決まった表示になるのは ', subnetTypes),
     example: 'private',
   },
   terraformType: { type: 'string', description: 'Terraform のリソースの種類' },
@@ -271,7 +284,7 @@ export const resourceAttributes: AttributeSpecs = {
   },
   public: { type: 'boolean', description: '公開しているか' },
   unknown: { type: 'boolean', description: '分からないことがあるか' },
-  fixed: { type: 'boolean', description: '位置を固定する', requires: ['x', 'y'] },
+  fixed: { type: 'boolean', description: '位置を固定する', rule: 'true なら x と y も書く' },
   boundary: {
     type: 'boolean',
     description: 'true なら、どの種別でも中に部品を入れられる境界にする',
@@ -377,7 +390,7 @@ export const diagramAttributes: AttributeSpecs = {
   },
 };
 
-const traceItemAttributes: AttributeSpecs = {
+const traceItemAttributes: StatementAttributes<'call'> = {
   function: { type: 'string', description: 'ID に使えない記号を含む関数名など、本来の名前' },
   file: {
     type: 'string',
@@ -397,7 +410,7 @@ const traceItemAttributes: AttributeSpecs = {
     type: 'string',
     description: '読んだ範囲の内容から計算した値',
     rule: 'trace-check が表示した値だけを書く。自分で作らない',
-    example: `"sha256:${'0'.repeat(64)}"`,
+    example: '"sha256:0000000000000000000000000000000000000000000000000000000000000000"',
   },
   description: { type: 'string', description: '何をする処理か', required: true },
   state: {
@@ -429,7 +442,7 @@ export interface StatementSpec {
   attributes: AttributeSpecs;
   rules?: readonly string[];
 }
-export const factAttributes: AttributeSpecs = {
+export const factAttributes: StatementAttributes<'fact'> = {
   state: {
     type: 'string',
     description: '仮（tentative）・確定（confirmed）・未定（undecided）',
@@ -444,204 +457,207 @@ export const factAttributes: AttributeSpecs = {
   },
 };
 /** 合意用の設計（agreement）の宣言。 */
-export const agreementStatements = {
-  source: {
-    syntax: 'source ID',
-    description: '手順と対応付けるコードのリポジトリ',
-    parent: 'agreement',
-    attributes: {
-      repository: {
-        type: 'string',
-        description: 'リポジトリの URL',
-        required: true,
-        rule: '認証情報・? 以降・# 以降を含まない https の URL',
-        example: '"https://git.example.com/sample/shop"',
-      },
-      commit: {
-        type: 'string',
-        description: '読んだコミット',
-        required: true,
-        rule: '省略しない小文字の 16 進数 40 桁か 64 桁を、二重引用符で囲む',
-        example: '"0123456789abcdef0123456789abcdef01234567"',
-      },
-      visibility: {
-        type: 'string',
-        description: '公開範囲。省略すると非公開として扱う',
-        values: sourceVisibilities,
-      },
-    },
-  },
-  component: {
-    syntax: 'component ID "表示名" { fact ... }',
-    description: '部品。役割で書き、製品は決まってから足す',
-    parent: 'agreement',
-    attributes: {
-      role: { type: 'string', description: '役割', required: true },
-      product: {
-        type: 'string',
-        description: '決まった製品。候補は fact product state=tentative に書く',
-        rule: 'fact product と同時に書けない',
-      },
-      icon: {
-        type: 'string',
-        description: 'AWS サービスのアイコン',
-        values: agreementIconTypes,
-        requires: ['product'],
-      },
-      code: {
-        type: 'string[]',
-        description: 'Terraform のアドレスなど。[] はコードの外の相手',
-        example: '["aws_ecs_service.api"]',
+export const agreementStatements = /* @__PURE__ */ (() =>
+  ({
+    source: {
+      syntax: 'source ID',
+      description: '手順と対応付けるコードのリポジトリ',
+      parent: 'agreement',
+      attributes: {
+        repository: {
+          type: 'string',
+          description: 'リポジトリの URL',
+          required: true,
+          rule: '認証情報・? 以降・# 以降を含まない https の URL',
+          example: '"https://code.example.com/sample/shop"',
+        },
+        commit: {
+          type: 'string',
+          description: '読んだコミット',
+          required: true,
+          rule: '省略しない小文字の 16 進数 40 桁か 64 桁を、二重引用符で囲む',
+          example: '"a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5a1b2c3d4e5"',
+        },
+        visibility: {
+          type: 'string',
+          description: '公開範囲。省略すると非公開として扱う',
+          values: sourceVisibilities,
+        },
       },
     },
-    rules: ['{ } の中には fact を書ける。fact がなければ { } を省く'],
-  },
-  flow: {
-    syntax: 'flow ID "表示名" { chapter ... }',
-    description: '流れ。1 つ以上の chapter を持つ',
-    parent: 'agreement',
-    attributes: {},
-  },
-  chapter: {
-    syntax: 'chapter ID "表示名" components=[部品の ID, ...] { step ... }',
-    description: '章。1 つ以上の step を持つ',
-    parent: 'flow',
-    attributes: {
-      components: {
-        type: 'string[]',
-        description: 'この章に出す部品',
-        required: true,
-        reference: 'component',
-        rule: '1 つ以上で重複なし',
+    component: {
+      syntax: 'component ID "表示名" { fact ... }',
+      description: '部品。役割で書き、製品は決まってから足す',
+      parent: 'agreement',
+      attributes: {
+        role: { type: 'string', description: '役割', required: true },
+        product: {
+          type: 'string',
+          description: '決まった製品。候補は fact product state=tentative に書く',
+          rule: 'fact product と同時に書けない',
+        },
+        icon: {
+          type: 'string',
+          description: 'AWS サービスのアイコン',
+          values: agreementIconTypes,
+          requires: ['product'],
+        },
+        code: {
+          type: 'string[]',
+          description: 'Terraform のアドレスなど。[] はコードの外の相手',
+          example: '["aws_ecs_service.api"]',
+        },
+      },
+      rules: ['{ } の中には fact を書ける。fact がなければ { } を省く'],
+    },
+    flow: {
+      syntax: 'flow ID "表示名" { chapter ... }',
+      description: '流れ。1 つ以上の chapter を持つ',
+      parent: 'agreement',
+      attributes: {},
+    },
+    chapter: {
+      syntax: 'chapter ID "表示名" components=[部品の ID, ...] { step ... }',
+      description: '章。1 つ以上の step を持つ',
+      parent: 'flow',
+      attributes: {
+        components: {
+          type: 'string[]',
+          description: 'この章に出す部品',
+          required: true,
+          reference: 'component',
+          rule: '1 つ以上で重複なし',
+        },
+      },
+      rules: [
+        '1 つの観点の図は 12 部品まで。その観点の step の両端と、どの step にも出ない部品を数える',
+      ],
+    },
+    step: {
+      syntax: 'step ID 送り手の ID -> 受け手の ID { fact ... }',
+      description: '手順。送り手と受け手は章の components にある部品',
+      parent: 'chapter',
+      attributes: {
+        perspective: {
+          type: 'string',
+          description: '観点。処理の流れ・ネットワーク・認証・セキュリティ',
+          required: true,
+          values: agreementPerspectives,
+        },
+        action: { type: 'string', description: '動作の短い名前', required: true },
+        description: {
+          type: 'string',
+          description: 'エンジニア向けの 1 文の説明',
+          required: true,
+        },
+        simpleDescription: {
+          type: 'string',
+          description: '専門用語を知らない人向けの 1 文の説明。新しい図では必ず書く',
+        },
+        intent: {
+          type: 'string',
+          description: '通す設計（allow）か止める設計（block）か',
+          required: true,
+          values: stepIntents,
+        },
+        decision: {
+          type: 'string',
+          description: '判定の条件',
+          requires: ['outcomes'],
+          rule: 'terminal=true と同時に書けない',
+        },
+        outcomes: {
+          type: 'string[]',
+          description: '判定の結果',
+          requires: ['decision'],
+          rule: '重複のない 2 つ以上。どの結果にも、branch と outcome を書いた step が要る',
+          example: '["成功", "失敗"]',
+        },
+        branch: {
+          type: 'string',
+          description: 'この手順へ進む判定の step の ID',
+          reference: 'step',
+          requires: ['outcome'],
+          rule: '同じ章・観点で先に書いた判定',
+        },
+        outcome: {
+          type: 'string',
+          description: 'この手順へ進む判定の結果',
+          reference: 'outcome',
+          requires: ['branch'],
+          rule: 'branch の step の outcomes のどれか',
+        },
+        terminal: { type: 'boolean', description: 'この応答で経路を終える' },
+      },
+      rules: ['{ } の中には fact と、1 つまでの trace を書ける'],
+    },
+    fact: {
+      syntax: 'fact 情報名',
+      description: '部品か手順の情報。設定値もここに書く',
+      parent: 'component・step',
+      attributes: factAttributes,
+      rules: ['情報名は ID の形で、同じ部品か手順の中で一意にする'],
+    },
+    trace: {
+      syntax: 'trace { call ... }',
+      description: '手順とコードの対応。頼まれたときだけ書く',
+      parent: 'step',
+      attributes: {
+        source: {
+          type: 'string',
+          description: '読んだ source',
+          reference: 'source',
+          rule: 'state=unavailable のほかでは必須',
+        },
+        state: {
+          type: 'string',
+          description: 'コードで確認・推測・コードなし',
+          required: true,
+          values: traceStates,
+          rule: 'confirmed では call か check が 1 つ以上必要',
+        },
+        endpoint: { type: 'string', description: 'API の名前', example: '"POST /orders"' },
+        reason: {
+          type: 'string',
+          description: '推測やコードなしとした理由',
+          rule: 'tentative と unavailable では必須。confirmed では書けない',
+        },
       },
     },
-    rules: [
-      '1 つの観点の図は 12 部品まで。その観点の step の両端と、どの step にも出ない部品を数える',
-    ],
-  },
-  step: {
-    syntax: 'step ID 送り手の ID -> 受け手の ID { fact ... }',
-    description: '手順。送り手と受け手は章の components にある部品',
-    parent: 'chapter',
-    attributes: {
-      perspective: {
-        type: 'string',
-        description: '観点。処理の流れ・ネットワーク・認証・セキュリティ',
-        required: true,
-        values: agreementPerspectives,
-      },
-      action: { type: 'string', description: '動作の短い名前', required: true },
-      description: {
-        type: 'string',
-        description: 'エンジニア向けの 1 文の説明',
-        required: true,
-      },
-      simpleDescription: {
-        type: 'string',
-        description: '専門用語を知らない人向けの 1 文の説明。新しい図では必ず書く',
-      },
-      intent: {
-        type: 'string',
-        description: '通す設計（allow）か止める設計（block）か',
-        required: true,
-        values: stepIntents,
-      },
-      decision: {
-        type: 'string',
-        description: '判定の条件',
-        requires: ['outcomes'],
-        rule: 'terminal=true と同時に書けない',
-      },
-      outcomes: {
-        type: 'string[]',
-        description: '判定の結果',
-        requires: ['decision'],
-        rule: '重複のない 2 つ以上。どの結果にも、branch と outcome を書いた step が要る',
-        example: '["成功", "失敗"]',
-      },
-      branch: {
-        type: 'string',
-        description: 'この手順へ進む判定の step の ID',
-        reference: 'step',
-        requires: ['outcome'],
-        rule: '同じ章・観点で先に書いた判定',
-      },
-      outcome: {
-        type: 'string',
-        description: 'この手順へ進む判定の結果',
-        reference: 'outcome',
-        requires: ['branch'],
-        rule: 'branch の step の outcomes のどれか',
-      },
-      terminal: { type: 'boolean', description: 'この応答で経路を終える' },
+    call: {
+      syntax: 'call 名前',
+      description: '呼ぶ関数。書いた順が処理の順',
+      parent: 'trace',
+      attributes: traceItemAttributes,
+      rules: ['state=unavailable の trace には書けない'],
     },
-    rules: ['{ } の中には fact と、1 つまでの trace を書ける'],
-  },
-  fact: {
-    syntax: 'fact 情報名',
-    description: '部品か手順の情報。設定値もここに書く',
-    parent: 'component・step',
-    attributes: factAttributes,
-    rules: ['情報名は ID の形で、同じ部品か手順の中で一意にする'],
-  },
-  trace: {
-    syntax: 'trace { call ... }',
-    description: '手順とコードの対応。頼まれたときだけ書く',
-    parent: 'step',
-    attributes: {
-      source: {
-        type: 'string',
-        description: '読んだ source',
-        reference: 'source',
-        rule: 'state=unavailable のほかでは必須',
+    check: {
+      syntax: 'check 名前',
+      description: 'コードの中の判定',
+      parent: 'trace',
+      attributes: {
+        ...traceItemAttributes,
+        outcome: outcomeAttribute,
+        response: { type: 'string', description: '返す応答' },
       },
-      state: {
-        type: 'string',
-        description: 'コードで確認・推測・コードなし',
-        required: true,
-        values: traceStates,
-        rule: 'confirmed では call か check が 1 つ以上必要',
-      },
-      endpoint: { type: 'string', description: 'API の名前', example: '"POST /orders"' },
-      reason: {
-        type: 'string',
-        description: '推測やコードなしとした理由',
-        rule: 'tentative と unavailable では必須。confirmed では書けない',
+      rules: ['state=unavailable の trace には書けない'],
+    },
+    result: {
+      syntax: 'result',
+      description: '処理の結果',
+      parent: 'trace',
+      attributes: {
+        description: traceItemAttributes.description,
+        outcome: outcomeAttribute,
+        state: traceItemAttributes.state,
+        reason: traceItemAttributes.reason,
       },
     },
-  },
-  call: {
-    syntax: 'call 名前',
-    description: '呼ぶ関数。書いた順が処理の順',
-    parent: 'trace',
-    attributes: traceItemAttributes,
-    rules: ['state=unavailable の trace には書けない'],
-  },
-  check: {
-    syntax: 'check 名前',
-    description: 'コードの中の判定',
-    parent: 'trace',
-    attributes: {
-      ...traceItemAttributes,
-      outcome: outcomeAttribute,
-      response: { type: 'string', description: '返す応答' },
-    },
-    rules: ['state=unavailable の trace には書けない'],
-  },
-  result: {
-    syntax: 'result',
-    description: '処理の結果',
-    parent: 'trace',
-    attributes: {
-      description: traceItemAttributes.description,
-      outcome: outcomeAttribute,
-      state: traceItemAttributes.state,
-      reason: traceItemAttributes.reason,
-    },
-  },
-} satisfies Record<string, StatementSpec>;
-export type AgreementStatement = keyof typeof agreementStatements;
-export const traceItemKinds = ['call', 'check', 'result'] as const;
+  }) satisfies {
+    [S in AgreementStatement]: StatementSpec & {
+      attributes: StatementAttributes<S>;
+    };
+  })();
 
 /** 種別が形や書ける属性を変えるもの。境界とアイコンは、それぞれの表から足す。 */
 export const defaultShapes: Record<string, (typeof nodeShapes)[number]> = {

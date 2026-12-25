@@ -39,20 +39,27 @@ export function resourceContent(resource: Resource): ResourceContent | undefined
       (operations !== undefined && !strings(operations)) ||
       [display, columns, rows, items].some((value) => value !== undefined) ||
       isBoundary(resource)
-    )
+    ) {
+      const uml = ['uml.class', 'uml.interface'].includes(resource.type);
+      const malformed = Object.entries({ fields, operations }).find(
+        ([, value]) => value !== undefined && !strings(value),
+      )?.[0];
       throw new RuleError(
         'fields / operations は UML クラス・インターフェースの文字列配列です。表・リストや境界と併用できません。',
-        {
-          attribute: ['uml.class', 'uml.interface'].includes(resource.type)
-            ? (['display', 'columns', 'rows', 'items'].find((key) =>
-                Object.hasOwn(resource.attributes, key),
-              ) ?? 'boundary')
-            : fields !== undefined
-              ? 'fields'
-              : 'operations',
-          action: 'remove',
-        },
+        uml && malformed !== undefined
+          ? { attribute: malformed }
+          : {
+              attribute: uml
+                ? (['display', 'columns', 'rows', 'items'].find((key) =>
+                    Object.hasOwn(resource.attributes, key),
+                  ) ?? 'boundary')
+                : fields !== undefined
+                  ? 'fields'
+                  : 'operations',
+              action: 'remove',
+            },
       );
+    }
     return {
       kind: 'table',
       columns: ['属性'],

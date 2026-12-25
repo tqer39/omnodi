@@ -10,12 +10,12 @@ import type {
 } from './model.js';
 
 import {
-  agreementStatements,
+  agreementAttributeNames,
   sourceVisibilities,
   traceItemKinds,
   traceStates,
   traceItemStates,
-} from './attribute-schema.js';
+} from './agreement-names.js';
 import type { FixHint } from './diagnostic-fix.js';
 
 type Row = Record<string, unknown>;
@@ -65,7 +65,7 @@ export function isSourcePath(value: unknown): value is string {
 
 /** call・check・result のどれかに書ける属性。書けない組み合わせは項目ごとに確かめる。 */
 export const traceItemNames = (): string[] => [
-  ...new Set(traceItemKinds.flatMap((kind) => Object.keys(agreementStatements[kind].attributes))),
+  ...new Set<string>(traceItemKinds.flatMap((kind) => agreementAttributeNames[kind])),
 ];
 const strength: Record<AgreementTraceState, number> = {
   confirmed: 2,
@@ -82,7 +82,7 @@ export function agreementSourceIds(sources: unknown, validator: SourceValidator)
     return ids;
   }
   for (const source of sources) {
-    if (!shape(source, ['id', ...Object.keys(agreementStatements.source.attributes)])) continue;
+    if (!shape(source, ['id', ...agreementAttributeNames.source])) continue;
     register(source);
     if (name(source.id)) ids.add(source.id);
     if (!isSourceRepository(source.repository))
@@ -121,7 +121,7 @@ export function validateAgreementTrace(
 ): void {
   const trace = step.trace;
   if (trace === undefined) return;
-  if (!shape(trace, [...Object.keys(agreementStatements.trace.attributes), 'items'])) return;
+  if (!shape(trace, [...agreementAttributeNames.trace, 'items'])) return;
   const fail = (owner: Row, code: string, message: string, hints: FixHint[]): void => {
     const kind = typeof owner.kind === 'string' ? owner.kind : undefined;
     const label = name(owner.id) ? ` ${owner.id.slice(0, 128)}` : '';

@@ -23,7 +23,12 @@ import {
   connectBoardNodes,
   emptyAWSBoard,
 } from './core/aws-board.js';
-import { fixFrom, similarNames, type DeclarationPlace } from './core/diagnostic-fix.js';
+import {
+  fixFrom,
+  similarNames,
+  type DeclarationPlace,
+  type DiagnosticFix,
+} from './core/diagnostic-fix.js';
 import {
   boundaryTypes,
   type Diagnostic,
@@ -309,9 +314,10 @@ export function catalogNotices(
 ): (Omit<Diagnostic, 'line' | 'column'> & { location?: SourceLocation; owner: string })[] {
   const types = listedTypes();
   return diagram.resources.flatMap((resource) => {
-    const { id, type, attributes, location } = resource;
+    const { id, type, attributes } = resource;
     const place = places.get(resource);
-    const at = place?.at ?? (location && { line: location.line, column: location.column });
+    // JSON の location は元の .infra の位置なので、入力の位置としては出さない。
+    const at = place?.at;
     const base = {
       severity: 'warning' as const,
       owner: id,
@@ -357,15 +363,7 @@ export function catalogNotices(
               message: `アイコン ${icon} は同梱していません。代わりの表示になります。`,
               fixes: [
                 {
-                  ...fixFrom(
-                    { attribute: 'icon', names: iconTypes },
-                    {
-                      owner: id,
-                      specs: resourceAttributes,
-                      place,
-                      at: at ?? { line: 1, column: 1 },
-                    },
-                  ),
+                  ...iconFix(resource, icon, place),
                   target: 'value' as const,
                   text: 'candidates か、schema の icons にある名前に変える。なければ icon を消す。',
                 },
@@ -375,6 +373,28 @@ export function catalogNotices(
         : []),
     ];
   });
+}
+/** 位置が分からない JSON でも、書いてある icon を書き換える直し方にする。 */
+function iconFix(
+  resource: Resource,
+  icon: string,
+  place: DeclarationPlace | undefined,
+): DiagnosticFix {
+  const at = { line: 1, column: 1 };
+  const { location, ...fix } = fixFrom(
+    { attribute: 'icon', names: iconTypes },
+    {
+      owner: resource.id,
+      specs: resourceAttributes,
+      at,
+      place: place ?? {
+        at,
+        keys: new Map([['icon', at]]),
+        values: new Map([['icon', { value: icon, raw: JSON.stringify(icon), at, items: [] }]]),
+      },
+    },
+  );
+  return place ? { ...fix, location } : fix;
 }
 const vendor = (type: string): string => type.slice(0, type.indexOf('.') + 1);
 const sameLetters = (a: string, b: string): boolean => {

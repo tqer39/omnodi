@@ -1,12 +1,7 @@
 import { agreementPerspectives } from './model.js';
 import type { AgreementStep, Diagnostic, SourceLocation } from './model.js';
-import {
-  agreementStatements,
-  factStates,
-  stepIntents,
-  type AgreementStatement,
-} from './attribute-schema.js';
-import { fixFrom, type DeclarationPlace, type FixHint } from './diagnostic-fix.js';
+import { agreementAttributeNames, factStates, stepIntents } from './agreement-names.js';
+import type { DiagnosticFix, FixHint } from './diagnostic-fix.js';
 import { agreementSourceIds, validateAgreementTrace } from './agreement-source.js';
 import { unreachableAgreementSteps } from './agreement-playback.js';
 import { isAgreementIconType } from './agreement-icons.js';
@@ -29,15 +24,13 @@ const validLocation = (value: unknown): value is SourceLocation =>
   Number(value.column) > 0 &&
   (value.file === undefined || typeof value.file === 'string');
 
-const attributeNames = (statement: AgreementStatement): string[] =>
-  Object.keys(agreementStatements[statement].attributes);
 const emptyLabel: FixHint = {
   target: 'syntax',
   text: 'ID の後の二重引用符の中に、空でない表示名を書く。',
 };
 const missingBlock = (name: 'chapter' | 'step'): FixHint => ({
   text: `{ } の中に ${name} を 1 つ以上書く。`,
-  example: agreementStatements[name].syntax,
+  syntaxOf: name,
 });
 function decisionHints(step: Record<string, unknown>): FixHint[] {
   const { decision, outcomes, terminal } = step;
@@ -61,16 +54,24 @@ function branchHints(
 ): FixHint[] {
   const names = [...preceding.values()]
     .filter((item) => item.perspective === step.perspective && text(item.decision))
-    .map((item) => String(item.id));
-  if (!names.includes(String(step.branch))) return [{ attribute: 'branch', names }];
+    .map((item) => item.id)
+    .filter(id);
+  if (!id(step.branch) || !names.includes(step.branch)) return [{ attribute: 'branch', names }];
   return [{ attribute: 'outcome', names: [...(outcomes.get(step.branch) ?? [])].filter(text) }];
 }
+
+export type AgreementFixer = (
+  hint: FixHint,
+  /** 直す宣言の ID か情報名と、宣言の位置。 */
+  target: { name?: string; location?: unknown },
+  position: SourceLocation,
+) => DiagnosticFix;
 
 /** DSL と外部 JSON で同じ検証を使い、未定値を推測で補完しない。 */
 export function agreementDiagnostics(
   value: unknown,
-  /** DSL を読んだときの、宣言ごとの属性の位置。あるときだけ直し方を付ける。 */
-  places?: ReadonlyMap<unknown, DeclarationPlace & { statement: AgreementStatement }>,
+  /** 直し方を作る処理。共有 HTML に含めないよう、DSL を読む側から受け取る。 */
+  fix?: AgreementFixer,
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const report = (
@@ -89,19 +90,18 @@ export function agreementDiagnostics(
       code: `agreement.${code}`,
       message: `${message}${id(subject) ? ` 対象: ${subject.slice(0, 128)}` : ''}`,
       severity: 'error',
-      ...(places ? { fixes: hints.map((hint) => fixOf(hint, target, position)) } : {}),
+      ...(fix ? { fixes: hints.map((hint) => fixOf(fix, hint, target, position)) } : {}),
     });
   };
-  const fixOf = (hint: FixHint, owner: unknown, position: SourceLocation) => {
+  const fixOf = (
+    fix: AgreementFixer,
+    hint: FixHint,
+    owner: unknown,
+    position: SourceLocation,
+  ): DiagnosticFix => {
     const row = record(owner) ? owner : {};
-    const place = places?.get(row.location);
     const name = id(row.id) ? row.id : id(row.key) ? row.key : undefined;
-    return fixFrom(hint, {
-      ...(name === undefined ? {} : { owner: name }),
-      specs: place ? agreementStatements[place.statement].attributes : {},
-      place,
-      at: place?.at ?? { line: position.line, column: position.column },
-    });
+    return fix(hint, { name, location: row.location }, position);
   };
   const shape = (owner: unknown, keys: string[]): owner is Record<string, unknown> => {
     if (
@@ -137,7 +137,7 @@ export function agreementDiagnostics(
     }
     const keys = new Set<string>();
     for (const fact of owner.facts) {
-      if (!shape(fact, ['key', ...attributeNames('fact')])) continue;
+      if (!shape(fact, ['key', ...agreementAttributeNames.fact])) continue;
       if (!id(fact.key) || keys.has(fact.key))
         report(fact, 'fact.key', '情報名は ID 形式で、同じ部品・ステップ内で一意にしてください。', [
           { target: 'id', text: '同じ名前の fact のどちらかを消すか、別の情報名にする。' },
@@ -173,6 +173,7 @@ export function agreementDiagnostics(
     }
   };
   const endpointFixes = (
+    fix: AgreementFixer,
     chapter: Record<string, unknown>,
     step: Record<string, unknown>,
     position: SourceLocation,
@@ -183,12 +184,14 @@ export function agreementDiagnostics(
       if (members.includes(component as string)) return [];
       // 宣言した部品なら、章に入れ忘れている。
       return typeof component === 'string' && componentIds.has(component)
-        ? [fixOf({ attribute: 'components', insert: component }, chapter, position)]
+        ? [fixOf(fix, { attribute: 'components', insert: component }, chapter, position)]
         : [
             fixOf(
+              fix,
               {
                 attribute,
                 names: members,
+                bareId: true,
               },
               step,
               position,
@@ -229,7 +232,7 @@ export function agreementDiagnostics(
   const sourceIds = agreementSourceIds(value.sources, validator);
   const componentIds = new Set<string>();
   for (const component of value.components) {
-    if (!shape(component, ['id', 'label', ...attributeNames('component'), 'facts'])) continue;
+    if (!shape(component, ['id', 'label', ...agreementAttributeNames.component, 'facts'])) continue;
     register(component);
     if (id(component.id)) componentIds.add(component.id);
     if (
@@ -301,7 +304,7 @@ export function agreementDiagnostics(
       continue;
     }
     for (const chapter of flow.chapters) {
-      if (!shape(chapter, ['id', 'label', ...attributeNames('chapter'), 'steps'])) continue;
+      if (!shape(chapter, ['id', 'label', ...agreementAttributeNames.chapter, 'steps'])) continue;
       register(chapter);
       if (
         !text(chapter.label) ||
@@ -329,7 +332,16 @@ export function agreementDiagnostics(
       const byPerspective = new Map<unknown, Set<unknown>>();
       let canCount = true;
       for (const step of chapter.steps) {
-        if (!shape(step, ['id', 'source', 'target', ...attributeNames('step'), 'trace', 'facts'])) {
+        if (
+          !shape(step, [
+            'id',
+            'source',
+            'target',
+            ...agreementAttributeNames.step,
+            'trace',
+            'facts',
+          ])
+        ) {
           canCount = false;
           continue;
         }
@@ -353,7 +365,8 @@ export function agreementDiagnostics(
             'step.reference',
             'ステップの送り手と受け手は、その章の components に含めてください。',
           );
-          if (places) diagnostics.at(-1)!.fixes = endpointFixes(chapter, step, diagnostics.at(-1)!);
+          if (fix)
+            diagnostics.at(-1)!.fixes = endpointFixes(fix, chapter, step, diagnostics.at(-1)!);
         }
         if (
           !perspectiveValid ||
@@ -445,6 +458,8 @@ export function agreementDiagnostics(
       }
       for (const step of chapter.steps) {
         if (!record(step) || !text(step.decision) || invalidDecisions.has(step.id)) continue;
+        // 読み込んだ JSON では、ID が文字列でないことがある。
+        const branch = id(step.id) ? step.id : 'この判定の ID';
         for (const outcome of outcomesByDecision.get(step.id) ?? [])
           if (!referencedOutcomes.get(step.id)?.has(outcome))
             report(
@@ -453,8 +468,8 @@ export function agreementDiagnostics(
               '判定のすべての結果に、branch と outcome を持つステップを 1 つ以上指定してください。',
               [
                 {
-                  text: `この判定より後に、branch=${String(step.id)} outcome=${JSON.stringify(outcome)} を書いた step を足す。`,
-                  example: `branch=${String(step.id)} outcome=${JSON.stringify(outcome)}`,
+                  text: `この判定より後に、branch=${branch} outcome=${JSON.stringify(outcome)} を書いた step を足す。`,
+                  example: `branch=${branch} outcome=${JSON.stringify(outcome)}`,
                 },
               ],
             );
