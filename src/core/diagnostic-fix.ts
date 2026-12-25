@@ -338,7 +338,9 @@ export function fixFrom(
           (name) =>
             !Object.hasOwn(specs, name) &&
             !isSecretAttribute(name, available) &&
-            certainName(name, available, attributeCertainty(name, available, specs)) === attribute,
+            (urlAttribute(name, available) ??
+              certainName(name, available, attributeCertainty(name, available, specs))) ===
+              attribute,
         );
   if (typo !== undefined) return unknownAttributeFix(typo, { owner, specs, place: place! });
   if (!value)

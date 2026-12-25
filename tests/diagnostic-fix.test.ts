@@ -522,11 +522,13 @@ test('repository_url のような名前は、秘密とみなさず repository �
     'git_url',
     'url',
   ]) {
-    const fix = diagnose(source(name))
-      .flatMap((d) => d.fixes ?? [])
-      .find((f) => f.target === 'attribute')!;
-    assert.deepEqual([fix.action, fix.from, fix.to], ['replace', name, 'repository'], name);
-    assert.doesNotMatch(fix.text, /秘密|meta\./, name);
+    // 足りない repository の誤りも、足すのではなく名前を直す。
+    const fixes = diagnose(source(name)).flatMap((d) => d.fixes ?? []);
+    assert.ok(fixes.length > 0);
+    for (const fix of fixes) {
+      assert.deepEqual([fix.action, fix.from, fix.to], ['replace', name, 'repository'], name);
+      assert.doesNotMatch(fix.text, /秘密|meta\./, name);
+    }
   }
   // 名前が近くても、秘密の値そのものを表す名前と、ほかの URL は残さない。
   for (const name of [
