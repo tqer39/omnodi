@@ -809,6 +809,27 @@ test('RDS の SG がほかの SG だけを許可し、画面がその SG にい�
     'pass',
   );
 });
+/** 線のない部品を足し、RDS の SG がその部品の SG を許可する。 */
+const admin = (rules: string): [string, string][] => [
+  [
+    '      aws.ecs web1',
+    '      aws.ecs admin1 "予約の管理" subnets=[application_a, application_c] securityGroups=[admin_sg]\n      aws.ecs web1',
+  ],
+  [
+    'ingress=["tcp 5432 sg:app_sg"]',
+    `ingress=["tcp 5432 sg:app_sg", "tcp 5432 sg:admin_sg"]\n      sg admin_sg "管理" ${rules}`,
+  ],
+];
+test('線のない部品があっても、画面からしか届かない規則なら問題なしのままにする', () => {
+  // 画面 1 台、管理 1 台で、合わせて 2 台になる。
+  assert.equal(ingressReach(...admin('ingress=["tcp 443 sg:web_sg"]')).status, 'pass');
+  // RDS に届かない監視が外に開いていても、台数は減らない。
+  const [part, group] = admin('ingress=["tcp 443 0.0.0.0/0"]');
+  assert.equal(
+    ingressReach(part, [group[0], group[1].replace(', "tcp 5432 sg:admin_sg"', '')]).status,
+    'pass',
+  );
+});
 test('SG の受信の規則から止まると言い切れない図は、問題なしにしない', () => {
   const db = 'ingress=["tcp 5432 sg:app_sg"]';
   const cases: [RegExp, ...[string | RegExp, string][]][] = [
@@ -858,7 +879,7 @@ test('SG の受信の規則から止まると言い切れない図は、問題�
     ],
     // 処理の SG が外を許可していれば、線がなくても処理から乗っ取られるかもしれない。
     [
-      /予約の処理 は、SG の受信で CIDR を許可していて、外からの入口かもしれない/,
+      /予約の処理 は、SG「処理」が CIDR を許可しているため、外からの入口かもしれない/,
       ['["tcp 443 sg:web_sg"]', '["tcp 443 0.0.0.0/0"]'],
     ],
     // 複製の線の先にも、同じ機密データがある。
@@ -875,6 +896,51 @@ test('SG の受信の規則から止まると言い切れない図は、問題�
       ],
       ['    vpc vpc', '    aws.waf waf1 "WAF"\n    vpc vpc'],
       ['  app1 -> rds1', '  app1 -> rds1\n  waf1 -> alb2\n  alb2 -> app1'],
+    ],
+    // 許可した SG の使い手が図になければ、外に開いた踏み台かもしれない。
+    ...['ingress=["tcp 22 0.0.0.0/0"]', ''].map((rules): [RegExp, ...[string, string][]] => [
+      /許可した SG「別」を使う部品が図にない/,
+      [
+        db,
+        `ingress=["tcp 5432 sg:app_sg", "tcp 5432 sg:other_sg"]\n      sg other_sg "別" ${rules}`,
+      ],
+    ]),
+    [
+      /予約の処理 は、許可した SG「別」を使う部品が図にないため、外からの入口かもしれない/,
+      [
+        '["tcp 443 sg:web_sg"]',
+        '["tcp 443 sg:web_sg", "tcp 22 sg:other_sg"]\n      sg other_sg "別"',
+      ],
+    ],
+    // 線がなくても、規則がつなぐ経路で 1 台になる。
+    [
+      /予約の入口 → 予約の処理 は、線がないのに SG が許可していて/,
+      ['["tcp 443 sg:web_sg"]', '["tcp 443 sg:web_sg", "tcp 443 sg:lb_sg"]'],
+    ],
+    [
+      /予約の入口 → 予約の管理 は、線がないのに SG が許可していて/,
+      ...admin('ingress=["tcp 443 sg:lb_sg"]'),
+    ],
+    [
+      /予約の管理 は、SG「管理」に受信の規則が書かれていないため、外からの入口かもしれない/,
+      ...admin(''),
+    ],
+    // 線があっても、処理の SG の規則が書かれていなければ、外から届かないとは言えない。
+    [
+      /予約の処理 は、SG「処理」に受信の規則が書かれていないため、外からの入口かもしれない/,
+      [' ingress=["tcp 443 sg:web_sg"]', ''],
+    ],
+    // 入口の ALB から別の ALB を経る規則の経路も、つないで確かめる。
+    [
+      /予約の入口 → 内部の入口 は、線がない.*。内部の入口 → 予約の処理 は、線がない/,
+      [
+        '["tcp 443 sg:web_sg"]',
+        '["tcp 443 sg:web_sg", "tcp 443 sg:in_sg"]\n      sg in_sg "内部" ingress=["tcp 443 sg:lb_sg"]',
+      ],
+      [
+        '      aws.ecs web1',
+        '      aws.alb alb2 "内部の入口" subnets=[public_a, public_c] securityGroups=[in_sg]\n      aws.ecs web1',
+      ],
     ],
   ];
   for (const [reason, ...edits] of cases) {
@@ -912,39 +978,69 @@ test('SG の付け方と規則をたくさん変えても、設計の条件を�
   // 続きが決まった擬似乱数。落ちたときに同じ図を作り直せる。
   let seed = 7;
   const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-  const ids = ['lb_sg', 'web_sg', 'app_sg', 'db_sg'];
-  const peers = [...ids.map((id) => `sg:${id}`), '10.0.0.0/16'];
-  const { diagram } = parseDSL(ingressSample);
-  let passed = 0;
-  for (let i = 0; i < 3000; i++) {
+  // bastion_sg を使う部品はなく、admin1 には線がない。
+  const ids = ['lb_sg', 'web_sg', 'app_sg', 'admin_sg', 'db_sg', 'bastion_sg'];
+  const parts = ['alb1', 'web1', 'app1', 'admin1', 'rds1'];
+  const { diagram } = parseDSL(
+    ingressSample
+      .replace(...admin('ingress=["tcp 443 sg:web_sg"]')[0])
+      .replace(
+        'sg lb_sg "入口"',
+        'sg lb_sg "入口"\n      sg admin_sg "管理"\n      sg bastion_sg "踏み台"',
+      ),
+  );
+  const drawn = [
+    ['alb1', 'web1'],
+    ['web1', 'app1'],
+    ['app1', 'rds1'],
+  ];
+  const seen = { pass: 0, unused: 0, undrawn: 0 };
+  for (let i = 0; i < 12000; i++) {
     const board: AWSBoard = { mode: 'wa', exceptions: [], diagram: structuredClone(diagram!) };
     const of = (id: string) => board.diagram.resources.find((r) => r.id === id)!.attributes;
-    for (const id of ['alb1', 'web1', 'app1', 'rds1'])
-      if (!next(3)) of(id).securityGroups = ids.filter(() => !next(3));
+    of('admin_sg').ingress = ['tcp 443 sg:web_sg'];
+    of('bastion_sg').ingress = ['tcp 22 0.0.0.0/0'];
+    for (const id of parts) if (!next(8)) of(id).securityGroups = ids.filter(() => !next(3));
     for (const id of ids)
-      if (!next(3)) {
-        delete of(id).ingress;
-        if (next(4)) of(id).ingress = peers.filter(() => !next(4)).map((p) => `tcp 443 ${p}`);
+      if (!next(4)) {
+        const peers = [...ids.map((peer) => `sg:${peer}`), '10.0.0.0/16'].filter(() => !next(5));
+        if (next(8)) of(id).ingress = peers.map((p) => `tcp 443 ${p}`);
+        else delete of(id).ingress;
       }
     const groups = (id: string) => of(id).securityGroups as string[];
-    const rules = (id: string) =>
-      (of(id).ingress as string[] | undefined)?.map((r) => r.split(' ')[2]);
-    const allowed = groups('rds1').flatMap((id) => rules(id) ?? []);
-    const inside = (id: string) => groups(id).some((g) => allowed.includes(`sg:${g}`));
+    const peersOf = (id: string) =>
+      groups(id).flatMap((g) => ((of(g).ingress ?? []) as string[]).map((r) => r.split(' ')[2]));
+    const used = (peer: string) => parts.some((p) => groups(p).includes(peer.slice(3)));
+    /** 受信の規則だけで、送り手を言い切れる部品。 */
+    const known = (id: string) =>
+      groups(id).length > 0 &&
+      groups(id).every((g) => (of(g).ingress as string[] | undefined)?.length) &&
+      peersOf(id).every((p) => p.startsWith('sg:') && used(p));
+    const permits = (from: string, to: string) =>
+      from !== to && groups(from).some((g) => peersOf(to).includes(`sg:${g}`));
+    const sends = (from: string, to: string) =>
+      permits(from, to) || drawn.some(([a, b]) => a === from && b === to);
+    // 乗っ取らずに着く部品：入口の ALB と、そこから届くか、送り手を言い切れない部品。
+    const computes = ['web1', 'app1', 'admin1'];
+    const outside = (id: string) => id === 'alb1' || !known(id) || sends('alb1', id);
+    // 機密データを読む部品と、そこから先へ渡る部品。
+    const holders = new Set(computes.filter((id) => sends(id, 'rds1') || sends('rds1', id)));
+    for (const id of holders)
+      for (const to of ['alb1', ...computes]) if (sends(id, to)) holders.add(to);
+    if (sends('rds1', 'alb1')) holders.add('alb1');
     const expected =
-      groups('rds1').length > 0 &&
-      groups('rds1').every((id) => rules(id)?.length) &&
-      allowed.every((p) => p.startsWith('sg:')) &&
-      groups('web1').length > 0 &&
-      !inside('web1') &&
-      !inside('alb1') &&
-      inside('app1') &&
-      !groups('app1').some((id) => rules(id)?.some((p) => !p.startsWith('sg:')));
+      known('rds1') &&
+      permits('app1', 'rds1') &&
+      !permits('alb1', 'rds1') &&
+      computes.every((id) => groups(id).length > 0 || !outside(id)) &&
+      ![...holders].some(outside);
     const [result] = boardAttack(board);
     assert.equal(result.status, expected ? 'pass' : 'unknown', JSON.stringify([i, result]));
-    if (expected) passed++;
+    if (expected) seen.pass++;
+    if (peersOf('rds1').includes('sg:bastion_sg') && !used('sg:bastion_sg')) seen.unused++;
+    if (known('rds1') && permits('admin1', 'rds1') && permits('alb1', 'admin1')) seen.undrawn++;
   }
-  assert.ok(passed > 100, String(passed));
+  for (const [shape, count] of Object.entries(seen)) assert.ok(count > 100, `${shape} ${count}`);
 });
 
 test('要件から作る構成図は、利用者からの経路がある RDS を 1 台で届くと出す', () => {

@@ -55,6 +55,39 @@ test('AWS 構成図の台数は、減れば悪くなった、増えれば良く�
     afterReach: { status: 'fail', count: 1 },
   });
 });
+test('どちらも 1 台で届く図でも、増えた届き方を注意と details に出す', () => {
+  const opened = edit(one, [['["tcp 443 sg:web_sg"]', '["tcp 443 0.0.0.0/0"]']]);
+  const [item] = boards(one, opened);
+  assert.equal(item.status, 'same');
+  const opening = '予約の処理 は、SG「処理」が CIDR を許可しているため、外からの入口かもしれない';
+  assert.equal(item.notes[0], `修正後の図で増えた、線のない届き方：${opening}`);
+  assert.deepEqual(item.details!.addedOpenings, [opening]);
+  const more = edit(one, [['  alb1 -> web1', '  alb1 -> web1\n  alb1 -> app1']]);
+  const [foothold] = boards(one, more);
+  assert.equal(foothold.status, 'same');
+  assert.match(foothold.notes[0], /1 台で届くとみなす足がかり：予約の処理$/);
+  assert.deepEqual(foothold.details!.addedFootholds, ['app1']);
+  for (const [before, after] of [
+    [one, one],
+    [more, one],
+    [opened, one],
+  ]) {
+    const { details } = boards(before, after)[0];
+    assert.deepEqual([details!.addedFootholds, details!.addedOpenings], [undefined, undefined]);
+  }
+});
+test('使い手のいない SG や線のない規則の経路を足した図を、変わらないとしない', () => {
+  for (const after of [
+    edit(two, [
+      [
+        '["tcp 5432 sg:app_sg"]',
+        '["tcp 5432 sg:app_sg", "tcp 5432 sg:bastion_sg"]\n      sg bastion_sg "踏み台"',
+      ],
+    ]),
+    edit(two, [['["tcp 443 sg:web_sg"]', '["tcp 443 sg:web_sg", "tcp 443 sg:lb_sg"]']]),
+  ])
+    assert.equal(boards(two, after)[0].status, 'unknown');
+});
 test('どちらか片方でも判断できなければ、増減に数えない', () => {
   for (const [before, after] of [
     [unknown, unknown],
@@ -79,8 +112,15 @@ test('足した機密データは、1 台以下で届けば悪くなったとし
     boards(before, after).map((i) => [i.id, i.status]);
   const same = ['attack:rds1', 'same'];
   assert.deepEqual(status(two, added()), [same, ['attack:rds2', 'only']]);
-  assert.deepEqual(status(two, added('\n  web1 -> rds2')), [same, ['attack:rds2', 'worse']]);
-  assert.deepEqual(status(added('\n  web1 -> rds2'), two), [same, ['attack:rds2', 'only']]);
+  assert.deepEqual(status(two, added('\n  web1 -> rds2')), [
+    // 処理が控えへ写せば、画面 1 台で届くかもしれない。
+    ['attack:rds1', 'unknown'],
+    ['attack:rds2', 'worse'],
+  ]);
+  assert.deepEqual(status(added('\n  web1 -> rds2'), two), [
+    ['attack:rds1', 'unknown'],
+    ['attack:rds2', 'only'],
+  ]);
 });
 test('機密かどうかが分からない部品や、機密データのない図は、判断できないにする', () => {
   const bucket = edit(two, [['    vpc vpc', '    aws.s3 s31 "写真"\n    vpc vpc']]);

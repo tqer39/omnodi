@@ -1942,6 +1942,16 @@
               },
               "description": "AWS 構成図の inspect --attack true：SG の受信の規則から、直接の通信が止まるとみなした組。図に線があれば、線のほうを使う。"
             },
+            "addedFootholds": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "compare --attack true：両方の図が fail のとき、修正後の図で増えた、1 台で届くとみなす足がかりの部品の ID。なければ出ない。"
+            },
+            "addedOpenings": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "AWS 構成図の compare --attack true：両方の図が fail のとき、修正後の図で増えた、線のない届き方の文。なければ出ない。"
+            },
             "beforeReach": {
               "$ref": "#/$defs/reach",
               "description": "compare --attack true：修正前の判定。修正前の図で機密データの部品でなければ出ない。"

@@ -22,6 +22,7 @@ import { checkStatusLabels, type CheckResult } from './inspection.js';
 interface Side {
   /** 図にあるすべての部品の名前。機密データの印だけが変わった部品を見分ける。 */
   names: Map<string, string>;
+  label: (id: string) => string;
   reaches: Map<string, { reach: AttackReach; result: CheckResult }>;
   others: CheckResult[];
 }
@@ -71,6 +72,7 @@ function reachItem(key: string, sides: [Side, Side]): CompareItem {
       ? [`両方の図：${said[0]}`]
       : said.flatMap((text, i) => (text ? [`${i ? '修正後' : '修正前'}：${text}`] : []));
   let status: CompareStatus;
+  const more: Record<string, string[]> = {};
   if (x && y) {
     status = reachStatus(x.reach, y.reach);
     if (x.reach.status === 'pass' && y.reach.status === 'pass' && status !== 'same')
@@ -79,6 +81,22 @@ function reachItem(key: string, sides: [Side, Side]): CompareItem {
       );
     else if (x.reach.status === 'fail' && y.reach.status === 'fail' && status === 'unknown')
       notes.unshift('修正後も、図から分からない部品しだいで、もっと少ない台数で届くおそれがある');
+    // 台数が同じ「問題あり」でも、届く道が増えたことは隠さない。
+    if (x.reach.status === 'fail' && y.reach.status === 'fail') {
+      const added = (list: 'footholds' | 'openings') =>
+        (y.reach[list] ?? []).filter((v) => !x.reach[list]?.includes(v));
+      const [footholds, openings] = [added('footholds'), added('openings')];
+      if (openings.length) {
+        notes.unshift(`修正後の図で増えた、線のない届き方：${openings.join('／')}`);
+        more.addedOpenings = openings;
+      }
+      if (footholds.length) {
+        notes.unshift(
+          `修正後の図で増えた、1 台で届くとみなす足がかり：${footholds.map((id) => sides[1].label(id)).join('、')}`,
+        );
+        more.addedFootholds = footholds;
+      }
+    }
   } else if (sides.every((s) => s.names.has(key))) {
     // 印を外しただけの図を、届かなくなったと取り違えない。
     status = 'unknown';
@@ -98,6 +116,7 @@ function reachItem(key: string, sides: [Side, Side]): CompareItem {
     details: {
       ...(x ? { beforeReach: reachDetails(x.reach) } : {}),
       ...(y ? { afterReach: reachDetails(y.reach) } : {}),
+      ...more,
     },
   };
 }
@@ -157,6 +176,7 @@ export function compareBoardAttack(
     const key = (id: string) => `${id}/${nodes.find((n) => n.id === id)!.kind}`;
     const { reaches, others } = boardAttack(board);
     return {
+      label: (id) => labelWithId(nodes, id),
       names: new Map(nodes.map((n) => [key(n.id), labelWithId(nodes, n.id)])),
       reaches: new Map(reaches.map((r) => [key(r.reach.target), r])),
       others,
@@ -174,6 +194,7 @@ export function compareAgreementAttack(
     const parts = agreement.components.filter((c) => chapter.components.includes(c.id));
     const { reaches, others } = chapterAttack(agreement, chapter);
     return {
+      label: (id) => labelWithId(parts, id),
       names: new Map(parts.map((c) => [c.id, labelWithId(parts, c.id)])),
       reaches: new Map(reaches.map((r) => [r.reach.target, r])),
       others,

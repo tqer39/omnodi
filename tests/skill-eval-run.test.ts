@@ -282,7 +282,7 @@ test('全課題の実行は --yes を、閉じ込めを確かめられない設�
       }),
     );
     for (const [args, message] of [
-      [['--runs', '2'], /40 回.*--yes/],
+      [['--runs', '2'], /44 回.*--yes/],
       [['--runs', '6'], /1〜5/],
       [['--jobs', '5'], /1〜4/],
       [['--cases', 'add-redis', '--agent', path], /--unconfined/],

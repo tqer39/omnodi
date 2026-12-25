@@ -1,4 +1,4 @@
-import { boardNodes, type AWSBoard, type BoardKind } from './aws-board.js';
+import { boardNodes, type AWSBoard, type BoardKind, type BoardNode } from './aws-board.js';
 import { boardFlowGraph } from './aws-board-failure.js';
 import {
   checkStatusLabels,
@@ -47,15 +47,15 @@ export interface AttackGraph {
   blocks: Map<string, true | string>;
   /** 外から届くかもしれないが、入口かどうかが書かれていない部品。 */
   maybeEntries: string[];
-  /** SG の受信で CIDR を許可していて、線がなくても外から届くかもしれない部品。 */
-  openParts?: string[];
   /** 止まる所を、手順ではなく SG の規則から読んだか。理由の文だけに使う。 */
   fromRules?: true;
 }
 /** 図の一部の線だけで問題なしになるときに、残りの線も足して確かめる図。 */
 export interface WholeGraph {
   graph: AttackGraph;
-  /** 足すと 2 台以上と言えなくなるときの理由。 */
+  /** 足した線の組ごとの理由。経路に使われたものを出す。 */
+  why: Map<string, string>;
+  /** 使われた線の理由がないときの文。 */
   reason: string;
 }
 export interface AttackStep {
@@ -80,6 +80,10 @@ export interface AttackReach {
   least?: number;
   /** 種類の分からない部品を 1 台と数えたときの台数。問題なしのときだけ付く。 */
   most?: number;
+  /** 1 台で届くとみなす、描いた線で外から着ける部品。2 つの図で足がかりの増減を比べる。 */
+  footholds?: string[];
+  /** 線がなくても外や別の部品から届くかもしれない所の文。 */
+  openings?: string[];
 }
 
 /** 経路を、描いた線の向きの組に分ける。 */
@@ -301,10 +305,6 @@ export function attackReaches(graph: AttackGraph, whole?: WholeGraph): AttackRea
   const started = entries.some((id) => index.out.has(id));
   const wholeIndex = whole && indexOf(whole.graph);
   const wholeVisits = whole && spread(whole.graph, wholeIndex!, lowest);
-  // 描いた線で外から届く部品は、入口としてすでに数えている。
-  const openParts = (graph.openParts ?? []).filter(
-    (id) => visits.get(lowest)!.get(id)?.count !== 0,
-  );
   const least = (target: string): number | undefined => {
     const counts = [
       find(target, lowest),
@@ -312,10 +312,23 @@ export function attackReaches(graph: AttackGraph, whole?: WholeGraph): AttackRea
       whole && routeTo(wholeIndex!, wholeVisits!, target, handed),
     ].flatMap((f) => (f ? [f.count] : []));
     // 入口かもしれない部品があれば、乗っ取らずに届く可能性が残る。
-    if (graph.maybeEntries.length || openParts.length) return 0;
+    if (graph.maybeEntries.length) return 0;
     return counts.length ? Math.min(...counts) : undefined;
   };
 
+  const footholds = (target: string): string[] => {
+    const holders = receivers(index, target, handed);
+    return graph.parts
+      .filter(
+        (p) =>
+          isTakeable(p, assumed) &&
+          visits.get(lowest)!.get(p.id)?.count === 0 &&
+          (holders.has(p.id) ||
+            !isBlocked(graph, p.id, target) ||
+            (index.out.get(p.id) ?? []).some((l) => l.target === target)),
+      )
+      .map((p) => p.id);
+  };
   /** 経路のとなり合う部品の組。機密データから受ける線は、向きを戻して返す。 */
   const linesOf = (route: AttackStep[]) =>
     routePairs(route).flatMap((p) =>
@@ -375,6 +388,7 @@ export function attackReaches(graph: AttackGraph, whole?: WholeGraph): AttackRea
           status: 'fail',
           ...sure,
           least: least(target),
+          footholds: footholds(target),
           tentative: linesOf(sure.route).some((l) => l.tentative),
         };
       const shown = find(target, assumed);
@@ -452,13 +466,14 @@ export function attackReaches(graph: AttackGraph, whole?: WholeGraph): AttackRea
         reasons.push(
           `${nameList(graph.maybeEntries.map(label))} は、どこからも受けない送り手で、外からの入口かもしれない`,
         );
-      if (openParts.length)
-        reasons.push(
-          `${nameList(openParts.map(label))} は、SG の受信で CIDR を許可していて、外からの入口かもしれない`,
-        );
       if (!reasons.length && whole) {
         const joined = routeTo(wholeIndex!, wholeVisits!, target, handed);
-        if (joined && joined.count <= 1) reasons.push(whole.reason);
+        if (joined && joined.count <= 1) {
+          const used = routePairs(joined.route).flatMap(
+            (l) => whole.why.get(pairKey(l.source, l.target)) ?? [],
+          );
+          reasons.push(...(used.length ? new Set(used) : [whole.reason]));
+        }
       }
       // 理由を数え漏らしても、2 台以上と言えない図を問題なしにしない。
       if (!reasons.length && close) reasons.push('2 台以上になる根拠が図にない');
@@ -646,6 +661,7 @@ export function agreementAttackReaches(
   whole.blocks = new Map([...graph.blocks].filter(([key]) => !open.has(key)));
   return attackReaches(graph, {
     graph: whole,
+    why: new Map(),
     reason: 'ほかの章の線をつなぐと、2 台以上とは言えない',
   });
 }
@@ -901,6 +917,44 @@ const ingressOf = (group: Resource) =>
 /** 読めなかったことや推測が残る宣言は、止まる根拠にしない。 */
 const uncertain = (r: Resource) =>
   !!r.unresolved?.length || ['inferred', 'unknown'].includes(String(r.attributes.evidence));
+const groupName = (r: Resource) => `SG「${r.label}」`;
+/**
+ * 部品への受信の規則が、送り手を言い切れない理由。言い切れるときは undefined。
+ * SG は許可の足し算なので、付いた SG が 1 つでも分からなければ、誰から届くかは言えない。
+ */
+function rulesGap(board: AWSBoard, node: BoardNode): string | undefined {
+  const nodes = boardNodes(board);
+  const resources = new Map(board.diagram.resources.map((r) => [r.id, r]));
+  const vpcOf = (id: string | undefined): string | undefined => {
+    for (let at = id && resources.get(id); at; at = at.parentId && resources.get(at.parentId))
+      if (at.type === 'vpc') return at.id;
+    return undefined;
+  };
+  if (uncertain(resources.get(node.id)!)) return `${node.label} に読めていない情報か推測がある`;
+  if (!node.groups.length) return `${node.label} の SG が図にない`;
+  for (const id of node.groups) {
+    const group = resources.get(id)!;
+    const ingress = ingressOf(group);
+    if (uncertain(group)) return `${groupName(group)}に読めていない情報か推測がある`;
+    if (![undefined, vpcOf(node.id)].includes(vpcOf(id)))
+      return `${groupName(group)}が別の VPC にある`;
+    // 空の一覧も、まだ書いていないだけかもしれないので、すべて止める設計とは読まない。
+    if (!ingress?.length) return `${groupName(group)}に受信の規則が書かれていない`;
+    if (ingress.some((r) => !r.group)) return `${groupName(group)}が CIDR を許可している`;
+    for (const { group: peer } of ingress) {
+      const allowed = resources.get(peer!)!;
+      if (uncertain(allowed)) return `許可した ${groupName(allowed)}に読めていない情報か推測がある`;
+      // 使い手が図にない SG は、外に開いた踏み台などに付いているかもしれない。
+      if (
+        !nodes.some(
+          (n) => n.groups.includes(peer!) && (boardAttackKinds[n.kind] || n.kind === 'rds'),
+        )
+      )
+        return `許可した ${groupName(allowed)}を使う部品が図にない`;
+    }
+  }
+  return undefined;
+}
 /**
  * 機密データの部品へ、乗っ取った部品や利用者から直接届くのを、SG の受信の規則が止めるか。
  * 止まるとみなすのは、付いた SG がすべて規則を持ち、相手がどれも sg:ID で、送り手がその SG に入っていないときだけ。
@@ -911,12 +965,6 @@ function boardStops(board: AWSBoard, target: string): BoardStops {
   const resources = new Map(board.diagram.resources.map((r) => [r.id, r]));
   const node = nodes.find((n) => n.id === target)!;
   const groups = node.groups.map((id) => resources.get(id)!);
-  const name = (r: Resource) => `SG「${r.label}」`;
-  const vpcOf = (id: string | undefined): string | undefined => {
-    for (let at = id && resources.get(id); at; at = at.parentId && resources.get(at.parentId))
-      if (at.type === 'vpc') return at.id;
-    return undefined;
-  };
   const rules = groups.map((group) => ({ group, ingress: ingressOf(group) }));
   const allowed = new Set(rules.flatMap((r) => r.ingress ?? []).flatMap((r) => r.group ?? []));
   const permitted = (n: (typeof nodes)[number]) => n.groups.find((id) => allowed.has(id));
@@ -932,15 +980,8 @@ function boardStops(board: AWSBoard, target: string): BoardStops {
   // 規則が 1 つも書かれていなければ、今までどおり「止めると書かれていない」とする。
   if (!rules.some((r) => r.ingress)) return stops;
   const whole = (): string | undefined => {
-    if (uncertain(resources.get(target)!)) return `${node.label} に読めていない情報か推測がある`;
-    for (const { group, ingress } of rules) {
-      if (uncertain(group)) return `${name(group)}に読めていない情報か推測がある`;
-      if (![undefined, vpcOf(target)].includes(vpcOf(group.id)))
-        return `${name(group)}が別の VPC にある`;
-      // 空の一覧も、まだ書いていないだけかもしれないので、すべて止める設計とは読まない。
-      if (!ingress?.length) return `${name(group)}に受信の規則が書かれていない`;
-      if (ingress.some((r) => !r.group)) return `${name(group)}が CIDR を許可している`;
-    }
+    const gap = rulesGap(board, node);
+    if (gap) return gap;
     // 素通りする部品は外から直接使えるので、規則で許されていれば、外からの通信が止まるとは言えない。
     const door = nodes.find((n) => boardAttackKinds[n.kind] === 'pass' && permitted(n));
     if (door) return `素通りする ${door.label} の SG を許可している`;
@@ -961,7 +1002,7 @@ function boardStops(board: AWSBoard, target: string): BoardStops {
     const reason =
       why ??
       (group
-        ? `許可した ${name(resources.get(group)!)}に ${n.label} が入っている`
+        ? `許可した ${groupName(resources.get(group)!)}に ${n.label} が入っている`
         : uncertain(resources.get(n.id)!)
           ? `${n.label} に読めていない情報か推測がある`
           : !entry && !n.groups.length
@@ -1042,32 +1083,77 @@ export function boardAttackReaches(
           !flows.some((l) => l.target === n.id),
       )
       .map((n) => n.id),
-    openParts: nodes
-      .filter(
-        (n) =>
-          boardAttackKinds[n.kind] &&
-          n.groups.some((id) => ingressOf(resources.get(id)!)?.some((r) => !r.group)),
-      )
-      .map((n) => n.id),
     fromRules: true,
   };
-  const copies = board.diagram.connections
-    .filter((e) => e.attributes.purpose === 'replication')
-    .map(({ source, target }): AttackLine => ({
-      source,
-      target,
-      sure: false,
-      tentative: false,
-      authOnly: false,
-    }));
-  if (!copies.length) return attackReaches(graph);
-  // 複製の線は通信の経路に数えないが、写した先にも同じ機密データがある。
+  // 図の線だけでは問題なしになるときに足して確かめる線。規則と複製の線は、描いた通信とは扱わない。
+  const extra = new Map<string, { source: string; target: string; why: string }>();
+  const drawn = new Set(lines.map((l) => pairKey(l.source, l.target)));
+  const add = (source: string, target: string, why: string) => {
+    const key = pairKey(source, target);
+    if (source !== target && !drawn.has(key) && !extra.has(key))
+      extra.set(key, { source, target, why });
+  };
+  const label = (id: string) => nodes.find((n) => n.id === id)!.label;
+  // 写した先にも同じ機密データがある。
+  for (const { source, target, attributes } of board.diagram.connections)
+    if (attributes.purpose === 'replication')
+      add(
+        source,
+        target,
+        `${label(source)} → ${label(target)} の複製の線の先にも機密データがあり、2 台以上とは言えない`,
+      );
+  const entries = nodes.filter((n) => n.kind === 'user');
+  const gaps = new Map<string, string>();
+  for (const node of nodes) {
+    if (!boardAttackKinds[node.kind] && node.kind !== 'rds') continue;
+    const gap = rulesGap(board, node);
+    if (gap) gaps.set(node.id, `${node.label} は、${gap}ため、外からの入口かもしれない`);
+    // RDS へ届くかは、上の blocks で部品ごとに決めている。
+    if (gap && node.kind !== 'rds')
+      for (const entry of entries) add(entry.id, node.id, gaps.get(node.id)!);
+    const peers = node.groups.flatMap((id) =>
+      (ingressOf(resources.get(id)!) ?? []).flatMap((r) => r.group ?? []),
+    );
+    for (const from of nodes)
+      if (from.groups.some((id) => peers.includes(id)))
+        add(
+          from.id,
+          node.id,
+          `${from.label} → ${node.label} は、線がないのに SG が許可していて、2 台以上とは言えない`,
+        );
+  }
   const open = new Map(blocks);
-  for (const l of copies) open.delete(pairKey(l.source, l.target));
-  return attackReaches(graph, {
-    graph: { ...graph, lines: [...lines, ...copies], blocks: open },
-    reason: '複製の線の先にも機密データがあり、2 台以上とは言えない',
+  for (const key of extra.keys()) open.delete(key);
+  const reaches = attackReaches(graph, {
+    graph: {
+      ...graph,
+      lines: [
+        ...lines,
+        ...[...extra.values()].map(({ source, target }): AttackLine => ({
+          source,
+          target,
+          sure: false,
+          tentative: false,
+          authOnly: false,
+        })),
+      ],
+      blocks: open,
+    },
+    why: new Map([...extra].map(([key, { why }]) => [key, why])),
+    reason: '線のない経路を足すと、2 台以上とは言えない',
   });
+  // ほかの RDS の規則は、この RDS に届くかとは別に示す。
+  const shared = [...extra.values()].filter((l) => !stops.has(l.target)).map((l) => l.why);
+  return reaches.map((reach) => ({
+    ...reach,
+    openings: [
+      ...new Set([
+        ...shared,
+        ...[...extra.values()].filter((l) => l.target === reach.target).map((l) => l.why),
+        ...(gaps.has(reach.target) ? [gaps.get(reach.target)!] : []),
+      ]),
+    ],
+  }));
 }
 export const boardAttackUnread = ['SG の送信の規則（egress）とポート', ...agreementAttackUnread];
 /** AWS 構成図の判定。RDS ごとの結果と、RDS がない・機密か分からないという項目を分けて返す。 */
