@@ -42,7 +42,14 @@ SKILL.md の手順 4 から 6 で、JSON の項目を詳しく読むときに使
 - 普通の 3 段構成（利用者 → ALB → ECS → RDS）は 1 台で届き、`fail` になる。必ず直す違反とは伝えない。
 - 「1 台で届くとみなす」は `unknown` である。止める設計が書かれていないだけで、届くと確かめたわけではない。
 - 結果をよくするために、決まっていない `block`・`runtime`・`trustLevel` を書き足さない。足りない所を質問する。
-- AWS 構成図の結果は `fail` か `unknown` だけで、SG の許可の中身は読まない。
+
+AWS 構成図では、利用者を入口、RDS を機密データ、ECS・EC2 を乗っ取られうる部品とし、RDS に付いた SG の `ingress` から止まる所を読む。
+
+- 止まるとみなすのは、RDS の SG がすべて規則を持ち、相手がどれも `sg:ID` で、乗っ取った部品がその SG に入っていないときだけである。例：`sg db_sg "DB" ingress=["tcp 5432 sg:app_sg"]`
+- CIDR の許可、規則のない SG、SG の付いていない部品、使う部品が図にない SG の許可は、届くとみなす。RDS に届く処理の部品の SG も同じに読むので、規則がなければ `unknown` になる。線がなくても、規則がつなぐ所は確かめる。ポートと `egress` は読まない。
+- 読んだ規則は `details.securityGroups`、規則で止まるとみなした組は `details.ruleBlocks` にある。
+- `pass` は「図に書いた規則では 2 台以上」という意味で、実際の設定は確かめていない。
+- SG の規則は、資料かコードに書かれているものだけを写す。`unknown` を消すために規則を作らず、「どの SG からの通信を許しますか」と聞く。実在の CIDR は図に書かない。CIDR の許可があるのに省いて書くと結果を誤るので、その SG には `unresolved=["CIDR の許可を省いた"]` と書く。
 
 ## 比較（compare）
 
@@ -52,6 +59,9 @@ SKILL.md の手順 4 から 6 で、JSON の項目を詳しく読むときに使
 - 2 つのファイルで章の ID が違うときも `--with-chapter` を付ける。新しく足した章は、比べる相手がないので「比べていない」と伝える。
 - 部品の ID を変えると、削除と追加に見える。ID を変えずに直した図を比べる。
 - `status` は、`worse` 悪くなった、`unknown` 判断できない、`better` 良くなった、`same` 変わらない、`only` 片方の図だけ、`excepted` 例外にした。`kind` が `change` の項目は、`added`・`removed`・`modified` である。
+- `--attack true` を付けると、機密データごとの項目 `attack:<部品の ID>` が増える。乗っ取る台数が減れば `worse`、増えれば `better`、どちらかの図で判断できなければ `unknown` である。`unknown` を「変わらない」「減っていない」と伝えない。
+- `same` でも、`details.addedFootholds` か `details.addedOpenings` があれば届き方が増えている。必ず伝える。
+- 台数は `details.beforeReach` と `details.afterReach` で読む。`status` が `unknown` の `count` は、届くとみなした台数である。
 - 稼働率や処理能力は計算していない。聞かれても数字を作らない。
 - `ok` を「問題がない」と伝えない。修正後の図の点検は `inspect` で行う。
 

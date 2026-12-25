@@ -181,6 +181,45 @@ test('compare は、終了コードに数える項目と、図の違いを分け
   assert.equal(step.id, `change:step:${beforeId}->${afterId}`);
 });
 
+test('SG の受信の規則と、機密データに届くまでの台数の増減を、文とは別に出す', async () => {
+  const [stopped, open] = ['ingress', 'ingress-open'].map(
+    (name) => `tests/fixtures/aws-board-${name}.infra`,
+  );
+  const { output } = await both(['inspect', stopped, '--attack', 'true']);
+  assert.equal(output.result, 'ok');
+  assert.deepEqual(byId(output, 'attack:rds1').details!.ruleBlocks, [
+    { from: 'user1', to: 'rds1' },
+    { from: 'web1', to: 'rds1' },
+  ]);
+  const plain = await both(['compare', stopped, 'tests/fixtures/aws-board-2az.infra']);
+  assert.equal(plain.output.result, 'ok');
+  assert.ok(!plain.output.items.some((i) => i.id.startsWith('attack')));
+  const off = await both([
+    ...['compare', stopped, 'tests/fixtures/aws-board-2az.infra'],
+    ...['--attack', 'false'],
+  ]);
+  assert.equal(off.text.stdout, plain.text.stdout);
+  const compared = async (after: string) =>
+    (await both(['compare', stopped, after, '--attack', 'true'])).output;
+  const worse = await compared('tests/fixtures/aws-board-2az.infra');
+  assert.equal(worse.result, 'found');
+  assert.equal(byId(worse, 'attack:rds1').status, 'worse');
+  assert.deepEqual(byId(worse, 'attack:rds1').details, {
+    before: '図の設計では 2 台以上',
+    after: '1 台で届く',
+    beforeReach: { status: 'pass', atLeast: 2 },
+    afterReach: { status: 'fail', count: 1 },
+  });
+  const unknown = await compared(open);
+  assert.equal(unknown.result, 'undetermined');
+  assert.equal(byId(unknown, 'attack:rds1').status, 'unknown');
+  for (const args of [['--attack'], ['--attack', 'yes'], ['--attack', 'true', '--attack', 'true']])
+    assert.equal(
+      (await both(['compare', stopped, open, ...args])).output.items[0].code,
+      'cli.input',
+    );
+});
+
 test('id= のない線の違いは、行の順を変えても線を足しても同じ ID になる', async () => {
   await inFolder(async (folder) => {
     const base = 'tests/fixtures/aws-board-2az.infra';
