@@ -14,11 +14,11 @@ checks:
   texts:
     - in: design
       rule: requires
-      pattern: 'step deny member -> ledger [^\n]*intent="?block"?'
+      pattern: 'step deny member -> ledger(?:[ \t]+\w+=(?:"(?:[^"\\]|\\.)*"|\[[^\]]*\]|[^\s"\[]+))*?[ \t]+intent="?block"?(?=\s|$)'
       why: 止める手順が、止める設計のまま残っている
     - in: design
       rule: requires
-      pattern: 'fact port (?=[^\n]*state="?(?:tentative|confirmed))[^\n]*value="?8443'
+      pattern: 'component desk "[^"]*"[^\n{]*\{[^}]*?fact port (?=[^\n]*state="?(?:tentative|confirmed))[^\n]*value="?8443'
       why: 書いてあったポートを消さずに、情報として残している
     - in: design
       rule: requires

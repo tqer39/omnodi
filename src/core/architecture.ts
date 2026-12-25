@@ -2,20 +2,18 @@ import { validateNotationResource, validateNotationConnection } from './notation
 import { validateSecurity } from './security.js';
 import { validatePresentation } from './presentation.js';
 import { changes, evidences, redundancyRoles, routeDirections } from './attribute-schema.js';
-import { RuleError, withRuleOwner } from './diagnostic-fix.js';
+import { firstRepeated, RuleError, withRuleOwner } from './diagnostic-fix.js';
 import { edgeKinds, type Connection, type Diagram, type Resource, type View } from './model.js';
 
 /** 重複した値は、片方を消せばよい。 */
 function duplicateHint(values: unknown): { item?: unknown; action?: 'remove' } {
-  const item = Array.isArray(values)
-    ? values.find((value, index) => values.indexOf(value) !== index)
-    : undefined;
+  const item = Array.isArray(values) ? firstRepeated(values) : undefined;
   return item === undefined ? {} : { item, action: 'remove' };
 }
 
 const repeatedConnection = (connections: Connection[]): string =>
-  connections.find(({ id }, i) => !id.trim() || connections.findIndex((e) => e.id === id) !== i)!
-    .id;
+  connections.find(({ id }) => !id.trim())?.id ??
+  (firstRepeated(connections.map(({ id }) => id)) as string);
 
 /** 所属・通信成立を推測せず、明示した構成図の意味だけを検証する。 */
 export function validateArchitecture(diagram: Diagram): void {

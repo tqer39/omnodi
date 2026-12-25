@@ -1,7 +1,7 @@
 import { agreementPerspectives } from './model.js';
 import type { AgreementStep, Diagnostic, SourceLocation } from './model.js';
 import { agreementAttributeNames, factStates, stepIntents } from './agreement-names.js';
-import type { DiagnosticFix, FixHint } from './diagnostic-fix.js';
+import { firstRepeated, type DiagnosticFix, type FixHint } from './diagnostic-fix.js';
 import { agreementSourceIds, validateAgreementTrace } from './agreement-source.js';
 import { unreachableAgreementSteps } from './agreement-playback.js';
 import { isAgreementIconType } from './agreement-icons.js';
@@ -34,9 +34,7 @@ const missingBlock = (name: 'chapter' | 'step'): FixHint => ({
 });
 function decisionHints(step: Record<string, unknown>): FixHint[] {
   const { decision, outcomes, terminal } = step;
-  const repeated = Array.isArray(outcomes)
-    ? outcomes.find((item, i) => outcomes.indexOf(item) !== i)
-    : undefined;
+  const repeated = Array.isArray(outcomes) ? firstRepeated(outcomes) : undefined;
   return [
     ...(text(decision) ? [] : [{ attribute: 'decision' }]),
     ...(repeated !== undefined

@@ -409,6 +409,14 @@ test('配列の属性に 1 つの値を書いたときは、綴りと一緒に 1
   assert.match(reference.text, /^接続の stroe を/);
 });
 
+test('to を付けた直し方には、書き換える from と candidates も付く', () => {
+  const fix = only(
+    'diagram "例" { custom.part backend.a; custom.part client; client -> bakcend.a }',
+    'reference.missing',
+  );
+  assert.deepEqual([fix.from, fix.to, fix.candidates], ['bakcend.a', 'backend.a', ['backend.a']]);
+});
+
 test('境界にできない種別では、別のサービスを勧めず boundary=true を足す', () => {
   for (const type of ['ecs', 'efs', 'ebs', 'service', 'ECS', 'aws.ecs', 'aws.rds', 'custom.site']) {
     const source = `diagram "例" {\n  ${type} a "API" {\n    custom.part b\n  }\n}`;

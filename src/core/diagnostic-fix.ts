@@ -170,7 +170,7 @@ const parts = (name: string): string[] =>
  * 1 文字で別の語になりやすい違いは含めない。
  */
 function slipped(from: string, to: string, reference: boolean): boolean {
-  if (distance(from, to) !== 1) return false;
+  if (Math.abs(from.length - to.length) > 1 || distance(from, to) !== 1) return false;
   let start = 0;
   while (from[start] === to[start]) start++;
   const longer = Math.max(from.length, to.length);
@@ -207,6 +207,24 @@ export function certainName(
     return changed.length === 1 && slipped(from[changed[0]!]!, to[changed[0]!]!, reference);
   });
   return found.length === 1 ? found[0] : undefined;
+}
+
+/** to に決めた名前は、candidates にも必ず入れる。 */
+function matching(
+  input: string,
+  names: readonly string[],
+  reference = false,
+): { best?: string; candidates: string[] } {
+  const best = certainName(input, names, reference);
+  const near = similarNames(input, names);
+  return best === undefined
+    ? { candidates: near }
+    : { best, candidates: [...new Set([best, ...near])].slice(0, 3) };
+}
+/** 2 度目に出た最初の値。長い一覧でも 1 回の走査で探す。 */
+export function firstRepeated(values: readonly unknown[]): unknown {
+  const seen = new Set<unknown>();
+  return values.find((value) => seen.has(value) || !seen.add(value));
 }
 
 const bare = /^[A-Za-z_][A-Za-z0-9_.:/@+-]*$/;
@@ -358,8 +376,7 @@ export function fixFrom(
     };
   const prefix = hint.prefix ?? '';
   const name = hint.name ?? String(current.value);
-  const candidates = similarNames(name, names);
-  const best = certainName(name, names, reference);
+  const { best, candidates } = matching(name, names, reference);
   // 配列の属性に 1 つの値を書いたときは、綴りと一緒に配列に直す。
   const wrap = (value: string): string =>
     spec?.type === 'string[]' && !item && !Array.isArray(current.value) ? `[${value}]` : value;
@@ -410,13 +427,13 @@ export function unknownAttributeFix(
   },
 ): DiagnosticFix {
   const names = Object.keys(specs).filter((key) => !place.keys.has(key));
-  const candidates = similarNames(name, names);
+  const { best, candidates } = matching(name, names);
   const taken = custom !== undefined && place.keys.has(custom + name);
   const own =
     custom !== undefined && !taken && typeof place.values.get(name)?.value === 'string'
       ? custom + name
       : undefined;
-  const to = certainName(name, names) ?? (candidates.length ? undefined : own);
+  const to = best ?? (candidates.length ? undefined : own);
   const keep =
     text ??
     (custom === undefined ? '' : `独自の情報として残すなら ${custom}${name} に文字列で書く。`);
@@ -460,8 +477,7 @@ export function keywordFix(
   names: readonly string[],
   target: 'keyword' | 'type' = 'keyword',
 ): DiagnosticFix {
-  const candidates = similarNames(token.value, names);
-  const to = certainName(token.value, names, target === 'type');
+  const { best: to, candidates } = matching(token.value, names, target === 'type');
   return {
     action: candidates.length ? 'replace' : 'edit',
     target,
