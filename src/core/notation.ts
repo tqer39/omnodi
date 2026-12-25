@@ -1,5 +1,5 @@
 import { defaultShapes, nodeShapes, polarities } from './attribute-schema.js';
-import { RuleError } from './diagnostic-fix.js';
+import { RuleError, type FixHint } from './diagnostic-fix.js';
 import { isBoundary, type Connection, type Resource } from './model.js';
 
 export { nodeShapes };
@@ -26,6 +26,11 @@ export function validateNotationResource(resource: Resource): void {
   if (stereotype !== undefined && (typeof stereotype !== 'string' || !stereotype.trim()))
     throw new RuleError('stereotype は空でない文字列です。', { attribute: 'stereotype' });
 }
+const causeOnly = (attribute: string): FixHint => ({
+  attribute,
+  action: 'edit',
+  text: `因果関係の線なら kind=cause にする。違うなら ${attribute} を消す。`,
+});
 export function validateNotationConnection(edge: Connection): void {
   const { polarity, delay, sourceMultiplicity, targetMultiplicity } = edge.attributes;
   if (
@@ -36,12 +41,12 @@ export function validateNotationConnection(edge: Connection): void {
   )
     throw new RuleError(
       'polarity は kind=cause に positive・negative を指定してください。',
-      edge.kind === 'cause' ? { attribute: 'polarity' } : { attribute: 'kind', to: 'cause' },
+      edge.kind === 'cause' ? { attribute: 'polarity' } : causeOnly('polarity'),
     );
   if (delay !== undefined && (edge.kind !== 'cause' || typeof delay !== 'boolean'))
     throw new RuleError(
       'delay は kind=cause に boolean を指定してください。',
-      edge.kind === 'cause' ? { attribute: 'delay' } : { attribute: 'kind', to: 'cause' },
+      edge.kind === 'cause' ? { attribute: 'delay' } : causeOnly('delay'),
     );
   for (const [attribute, value] of Object.entries({ sourceMultiplicity, targetMultiplicity })) {
     if (

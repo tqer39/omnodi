@@ -16,7 +16,7 @@ function contentHint({ attributes }: Resource): FixHint {
   const [own, other] =
     display === 'table' ? [{ columns, rows }, { items }] : [{ items }, { columns, rows }];
   const extra = Object.entries(other).find(([, value]) => value !== undefined);
-  if (extra) return { attribute: extra[0], action: 'remove' };
+  if (extra) return { attribute: extra[0], action: 'edit' };
   const missing = Object.entries(own).find(
     ([key, value]) => !Array.isArray(value) || (key === 'columns' && !value.length),
   );
@@ -56,7 +56,7 @@ export function resourceContent(resource: Resource): ResourceContent | undefined
                 : fields !== undefined
                   ? 'fields'
                   : 'operations',
-              action: 'remove',
+              action: 'edit',
             },
       );
     }
@@ -98,7 +98,7 @@ export function resourceContent(resource: Resource): ResourceContent | undefined
       attribute: ['display', 'columns', 'rows', 'items'].find((key) =>
         Object.hasOwn(resource.attributes, key),
       )!,
-      action: 'remove',
+      action: 'edit',
     });
   if (
     display === 'table' &&

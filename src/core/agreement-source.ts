@@ -162,7 +162,15 @@ export function validateAgreementTrace(
         required
           ? '推測とコードなしには、そう判断した理由を reason に書いてください。'
           : 'reason は state=tentative または state=unavailable と一緒に指定してください。',
-        [required ? { attribute: 'reason' } : { attribute: 'reason', action: 'remove' }],
+        [
+          required
+            ? { attribute: 'reason' }
+            : {
+                attribute: 'reason',
+                action: 'edit',
+                text: '推測なら state=tentative にして reason を残す。コードで確かめたなら reason を消す。',
+              },
+        ],
       );
   };
   reason(trace);
@@ -268,7 +276,7 @@ export function validateAgreementTrace(
         'result には description と outcome だけを対応として書けます。',
         ['function', 'file', 'lines', 'digest', 'response']
           .filter((key) => item[key] !== undefined)
-          .map((attribute) => ({ attribute, action: 'remove' })),
+          .map((attribute) => ({ attribute, action: 'edit' })),
       );
     if (item.kind === 'call' && (item.outcome !== undefined || item.response !== undefined))
       fail(
@@ -277,7 +285,7 @@ export function validateAgreementTrace(
         'outcome と response は check に書いてください。',
         ['outcome', 'response']
           .filter((key) => item[key] !== undefined)
-          .map((attribute) => ({ attribute, action: 'remove' })),
+          .map((attribute) => ({ attribute, action: 'edit' })),
       );
     if (item.response !== undefined && !text(item.response))
       fail(item, 'trace.item', 'response は空でない文字列で指定してください。', [
@@ -296,7 +304,7 @@ export function validateAgreementTrace(
         [
           text(step.decision) && Array.isArray(step.outcomes)
             ? { attribute: 'outcome', names: step.outcomes.filter(text) }
-            : { attribute: 'outcome', action: 'remove' },
+            : { attribute: 'outcome', action: 'edit' },
         ],
       );
     if (item.state !== undefined) {
@@ -308,7 +316,7 @@ export function validateAgreementTrace(
     }
     if (unavailable && item.state !== undefined)
       fail(item, 'trace.unavailable', 'コードなしの手順では、個別の state を省略してください。', [
-        { attribute: 'state', action: 'remove' },
+        { attribute: 'state', action: 'edit' },
       ]);
     else reason(item);
   }

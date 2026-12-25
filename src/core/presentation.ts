@@ -159,7 +159,11 @@ export function validatePresentation(resource: Resource): void {
       throw new RuleError(
         `${resource.id}: countMin / countMax を組で指定し、count と併用しないでください。`,
         attrs.count !== undefined
-          ? { attribute: 'count', action: 'remove' }
+          ? {
+              attribute: 'count',
+              action: 'edit',
+              text: '台数が 1 つに決まっているなら count だけ、幅があるなら countMin と countMax だけを残す。',
+            }
           : { attribute: attrs.countMin === undefined ? 'countMin' : 'countMax' },
       );
   if (attrs.columnsBy !== undefined && !isBoundary(resource))
@@ -172,14 +176,19 @@ export function validatePresentation(resource: Resource): void {
   if (resource.type !== 'note' && (attrs.anchor !== undefined || attrs.anchorEdge !== undefined))
     throw new RuleError('anchor / anchorEdge は note に指定してください。', {
       attribute: attrs.anchor === undefined ? 'anchorEdge' : 'anchor',
-      action: 'remove',
+      action: 'edit',
     });
   if (
     resource.type === 'note' &&
     (isBoundary(resource) || (attrs.anchor !== undefined && attrs.anchorEdge !== undefined))
   )
     throw new RuleError('note は境界にできず、anchor と anchorEdge は併用できません。', {
-      attribute: isBoundary(resource) ? 'boundary' : 'anchorEdge',
-      action: 'remove',
+      ...(isBoundary(resource)
+        ? { attribute: 'boundary', action: 'remove' }
+        : {
+            attribute: 'anchorEdge',
+            action: 'edit',
+            text: '注記の相手を 1 つに決め、anchor か anchorEdge のどちらかを消す。',
+          }),
     });
 }

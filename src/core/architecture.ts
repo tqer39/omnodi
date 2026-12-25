@@ -105,7 +105,8 @@ export function validateArchitecture(diagram: Diagram): void {
       if (visited.has(parent)) {
         const error = new RuleError('logicalService が循環しています。', {
           attribute: 'logicalService',
-          action: 'remove',
+          action: 'edit',
+          text: '循環している logicalService のうち、間違っているものを消すか、別の部品に変える。',
         });
         // たどり始めた部品は循環の外にあり得るので、循環を閉じている部品を直す。
         error.owner = { kind: 'resource', id: child };
@@ -191,12 +192,16 @@ export function validateArchitecture(diagram: Diagram): void {
     withRuleOwner('connection', edge.id, () => connectionRules(edge));
   for (const path of paths.values()) {
     path.sort((a, b) => Number(a.attributes.step) - Number(b.attributes.step));
+    const steps = path.map((edge) => edge.attributes.step);
+    // 番号が重なると進む順が分からないので、書いた順では決めない。
+    const ordered =
+      steps.every((step) => typeof step === 'number') && new Set(steps).size === steps.length;
     path.forEach((edge, index) =>
       withRuleOwner('connection', edge.id, () => {
         if (edge.attributes.step !== index + 1)
           throw new RuleError(`${edge.attributes.route}: step は1から連続する一意の番号です。`, {
             attribute: 'step',
-            to: String(index + 1),
+            ...(ordered ? { to: String(index + 1) } : { action: 'edit' as const }),
             text: `経路「${edge.attributes.route}」の step を、進む順に 1 から 1 ずつ増やす。`,
           });
         if (index && path[index - 1]!.target !== edge.source)
@@ -283,7 +288,6 @@ export function validateResourceExpressions(resource: Resource): void {
     )
       throw new RuleError(`${resource.id}: ${key} は有限座標、親境界内では24以上にしてください。`, {
         attribute: key,
-        ...(resource.parentId && typeof attrs[key] === 'number' ? { to: '24' } : {}),
       });
   if (attrs.fixed === true && (typeof attrs.x !== 'number' || typeof attrs.y !== 'number'))
     throw new RuleError(`${resource.id}: fixed=true には x と y が必要です。`, {

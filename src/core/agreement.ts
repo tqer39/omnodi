@@ -44,7 +44,15 @@ function decisionHints(step: Record<string, unknown>): FixHint[] {
       : Array.isArray(outcomes) && outcomes.length >= 2 && outcomes.every(text)
         ? []
         : [{ attribute: 'outcomes' }]),
-    ...(terminal === true ? [{ attribute: 'terminal', action: 'remove' as const }] : []),
+    ...(terminal === true
+      ? [
+          {
+            attribute: 'terminal',
+            action: 'edit' as const,
+            text: '判定で経路が続くなら terminal を消す。ここで終わるなら decision と outcomes を消す。',
+          },
+        ]
+      : []),
   ];
 }
 function branchHints(
@@ -159,7 +167,7 @@ export function agreementDiagnostics(
               ? [
                   {
                     attribute: 'value',
-                    action: 'remove',
+                    action: 'edit',
                     text: '未定のままなら value を消す。値が仮で決まっているなら state=tentative にする。',
                   },
                 ]
@@ -271,7 +279,7 @@ export function agreementDiagnostics(
         [
           {
             attribute: 'product',
-            action: 'remove',
+            action: 'edit',
             text: '製品が候補なら product を消す。決まったなら fact product を消す。',
           },
         ],
@@ -288,7 +296,7 @@ export function agreementDiagnostics(
       report(component, 'icon', 'icon は製品を決めた部品（product を指定）にだけ付けられます。', [
         {
           attribute: 'icon',
-          action: 'remove',
+          action: 'edit',
           text: '製品が決まっていなければ icon を消す。決まっているなら product を足す。',
         },
       ]);

@@ -2,7 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { agreementDiagnostics } from '../src/core/agreement.js';
-import { closestName, similarNames, type DiagnosticFix } from '../src/core/diagnostic-fix.js';
+import { certainName, similarNames, type DiagnosticFix } from '../src/core/diagnostic-fix.js';
+import { iconTypes } from '../src/assets/icon-types.js';
+import {
+  agreementStatements,
+  connectionAttributes,
+  knownResourceTypes,
+  resourceAttributes,
+  viewAttributes,
+  type AttributeSpecs,
+} from '../src/core/attribute-schema.js';
 import type { Diagnostic } from '../src/core/model.js';
 import { parseDSL } from '../src/core/parser.js';
 
@@ -71,8 +80,8 @@ test('綴りの誤りは、fixes を当てはめるだけで元の図に戻る',
     ['perspective=process', 'perspectiv=process'],
     ['perspective=process', 'perspective=proces'],
     ['intent=allow', 'intent=alow'],
-    ['components=[user, api]', 'components=[user, aip]'],
-    ['user -> api perspective', 'usr -> api perspective'],
+    ['components=[user, api]', 'components=[usre, api]'],
+    ['user -> api perspective', 'uesr -> api perspective'],
     ['user -> api perspective', 'user → api perspective'],
     ['user -> api perspective', 'user -> "api" perspective'],
     ['component user "利用者"', 'component user 利用者'],
@@ -93,14 +102,15 @@ test('綴りの誤りは、fixes を当てはめるだけで元の図に戻る',
 test('図の値・参照・型・余分な属性の誤りも、fixes を当てはめるだけで通る', () => {
   const wrap = (body: string) => `diagram "例" {\n${body}\n}`;
   for (const source of [
-    wrap('subnet net\naws.ecs api subnets=[nett]'),
+    wrap('subnet inner\naws.ecs api subnets=[innner]'),
     wrap('subnet net\naws.ecs api subnets=net'),
-    wrap('sg web_group\naws.ecs api securityGroups=[web_grup]'),
-    wrap('aws.ecs api\naws.rds store\napi -> stor'),
+    wrap('sg web_group\naws.ecs api securityGroups=[web_gruop]'),
+    wrap('aws.ecs api\naws.rds store\napi -> stroe'),
     wrap('aws.ecs api\naws.rds store\napi -> store kind=trafic'),
     wrap('aws.ecs api\naws.rds store\napi -> store kind=traffic port="443"'),
     wrap('aws.ecs api\naws.rds store\napi -> store signals=[metric, logs]'),
-    wrap('aws.ecs api\naws.rds store\napi -> store delay=true'),
+    wrap('aws.ecs api\naws.rds store\napi -> store signals=log'),
+    wrap('aws.ecs api\naws.rds store\napi -> store kind=traffic\nview look kinds=traffc'),
     wrap('aws.ecs api\naws.rds store\napi -> store evidence=desgin'),
     wrap('aws.ecs api\naws.rds store\napi -> store route=main step=2'),
     wrap('aws.ecs api\nview look levl=resource'),
@@ -110,24 +120,20 @@ test('図の値・参照・型・余分な属性の誤りも、fixes を当て�
     wrap('aws.ecs api public="true"'),
     wrap('aws.ecs api team="受付"'),
     wrap('aws.ecs api shape=elipse'),
-    wrap('aws.ecs api launchType=FARGET'),
+    wrap('aws.ecs api launchType=FARGAE'),
     wrap('aws.ecs api columnsBy=az'),
     wrap('aws.ecs api display=tabel columns=["a"] rows=["b"]'),
     wrap('aws.ecs api items=["a"]'),
-    wrap('aws.ecs api display=list items=["a"] rows=["b"]'),
-    wrap('aws.ecs api description="a" description="b"'),
     wrap('aws.ecs api ports=[a, a]'),
     wrap('regoin tokyo { aws.ecs api }'),
     wrap('custom.site tokyo {\naws.ecs api\n}'),
-    wrap('sg web_group\nsg db ingress=["tcp 5432 sg:web_grup"]'),
-    wrap('aws.ecs api\nnote memo anchor=apii'),
+    wrap('sg web_group\nsg db ingress=["tcp 5432 sg:web_gruop"]'),
+    wrap('aws.ecs api\nnote memo anchor=sotre\naws.rds store'),
     'diagram "例" version="1" { aws.ecs api }',
     'diagram "例" { aws.ecs api',
     'diagam "例" { aws.ecs api }',
-    agreement(step, 'product="Lambda" icon=lambda'),
-    agreement(step, 'icon=aws.lambda'),
+    agreement(step, 'product="Lambda" icon=aws.lamdba'),
     agreement(step.replace('-> api', '-> store')),
-    agreement(`${step} { fact port state=undecided value=443 }`),
   ]) {
     assert.ok(diagnose(source).length, source);
     repair(source);
@@ -170,7 +176,8 @@ test('候補と values は、その場所で実際に使える値だけを出す
         ${step.replace('send', 'bad')} branch=send outcome="失敗でず"`),
   );
   const outcome = branch.find((d) => d.code === 'agreement.branch')!.fixes![0]!;
-  assert.equal(outcome.to, '"失敗です"');
+  assert.equal(outcome.to, undefined);
+  assert.deepEqual(outcome.candidates, ['失敗です']);
   assert.deepEqual(outcome.values, ['成功です', '失敗です']);
 });
 
@@ -245,22 +252,20 @@ test('近い綴りは、長さに見合う違いだけを、使える名前か�
   assert.deepEqual(similarNames('postgresql', icons), []);
   assert.deepEqual(similarNames('', icons), []);
   assert.deepEqual(similarNames('x'.repeat(10_000), icons), []);
-  assert.equal(closestName('aws.exs', icons), undefined);
-  assert.equal(closestName('aws.lamda', icons), 'aws.lambda');
+  assert.equal(certainName('aws.exs', icons), undefined);
+  assert.equal(certainName('aws.lamda', icons), 'aws.lambda');
 });
 
 const only = (source: string, code: string): DiagnosticFix =>
   diagnose(source).find((d) => d.code === code)!.fixes![0]!;
 
 test('当てはめても直らない直し方を出さない', () => {
-  // 循環の外から参照しているだけの部品ではなく、循環を閉じている部品を直す。
-  const cycle = `diagram "例" {
-  custom.part entry logicalService=a
-  custom.part a logicalService=b
-  custom.part b logicalService=a
-}`;
-  assert.deepEqual(diagnose(repair(cycle)), []);
-  assert.match(repair(cycle), /entry logicalService=a/);
+  // 循環の外から参照しているだけの部品ではなく、循環を閉じている部品を示す。
+  const cycle = only(
+    'diagram "例" { custom.part entry logicalService=a; custom.part a logicalService=b; custom.part b logicalService=a }',
+    'architecture.invalid',
+  );
+  assert.deepEqual([cycle.action, cycle.owner], ['edit', 'b']);
   // 書いていない boundary を消すとは言わない。
   for (const key of ['fields', 'operations'])
     assert.equal(
@@ -286,7 +291,7 @@ test('当てはめても直らない直し方を出さない', () => {
 
 test('決まった値に替えるときも、似ていない値は写さず、長い一覧は付けない', () => {
   const version = only('diagram "例" version="SENTINEL-token" {}', 'attribute.type');
-  assert.equal(version.to, '1');
+  assert.equal(version.to, undefined);
   assert.doesNotMatch(JSON.stringify(version), /SENTINEL/);
   const long = only('diagram "例" { custom.part a colur="red" }', 'attribute.unknown');
   assert.equal(long.values, undefined);
@@ -332,4 +337,116 @@ test('読み込んだデータの ID が文字列でなくても、例外にせ�
   const codes = found.map((d) => d.code);
   for (const code of ['id', 'branch', 'decision.empty'])
     assert.ok(codes.includes(`agreement.${code}`), codes.join());
+});
+
+/** to を 1 つでも当てると、書いた意味が変わる書き方。 */
+test('綴りが近くても意味が違う語には to を付けず、候補にとどめる', () => {
+  const wrap = (body: string) => `diagram "例" {\n${body}\n}`;
+  const edge = (attributes: string) => wrap(`custom.part a\ncustom.part b\na -> b ${attributes}`);
+  const fact = (body: string) => agreement(`${step} { fact port ${body} }`);
+  const cases: [source: string, candidate?: string][] = [
+    [fact('state=unconfirmed value="x"'), 'confirmed'],
+    [fact('state=decided'), 'undecided'],
+    [wrap('custom.part a change=move'), 'remove'],
+    [wrap('custom.part a change=remote'), 'remove'],
+    [edge('change=move'), 'remove'],
+    [wrap('custom.part a note="メモ"'), 'role'],
+    [wrap('custom.part a title="受付"'), 'file'],
+    [wrap('custom.part a tier="web"'), 'cidr'],
+    [wrap('custom.part a mode="web"'), 'role'],
+    [wrap('custom.part a node="web"'), 'role'],
+    [wrap('custom.part a hosts=[web]'), 'ports'],
+    [wrap('custom.part a protect="web"'), 'project'],
+    [edge('router="web"'), 'route'],
+    ...['zone', 'mode', 'node'].map((name): [string, string] => [
+      agreement(step, `${name}="private"`),
+      'code',
+    ]),
+    // 別の部品を指しているかもしれない ID。
+    [wrap('subnet db_a\ncustom.part api subnets=[db_c]'), 'db_a'],
+    [wrap('custom.part users\ncustom.part api\napi -> user'), 'users'],
+    [wrap('custom.part async\ncustom.part api\napi -> sync'), 'async'],
+    // 一方を選ぶと、もう一方の判断を捨てることになる書き方。
+    [edge('kind=traffic polarity=positive')],
+    [edge('delay=true')],
+    [wrap('custom.part a description="a" description="b"')],
+    [wrap('custom.part a count=1 countMin=1 countMax=2')],
+    [wrap('custom.part a display=list items=["a"] rows=["b"]')],
+    [wrap('custom.part a\ncustom.part b\na -> b route=r step=1\nb -> a route=r step=1')],
+    [fact('state=undecided value=443')],
+    [agreement(step, 'icon=aws.lambda')],
+    [agreement(step, 'security="none"')],
+    ['diagram "例" version=2 { custom.part a }'],
+  ];
+  for (const [source, candidate] of cases) {
+    const fixes = diagnose(source).flatMap((d) => d.fixes!);
+    assert.ok(fixes.length, source);
+    for (const fix of fixes) assert.ok(!mechanical(fix), `${source}\n${JSON.stringify(fix)}`);
+    if (candidate)
+      assert.ok(
+        fixes.some((f) => f.candidates?.includes(candidate)),
+        source,
+      );
+  }
+  // 進む順が決まっている番号だけ、詰めて振り直す。
+  const gap = 'custom.part a\ncustom.part b\na -> b route=r step=1\nb -> a route=r step=3';
+  assert.match(repair(wrap(gap)), /b -> a route=r step=2/);
+});
+
+test('配列の属性に 1 つの値を書いたときは、綴りと一緒に 1 回で直す', () => {
+  const edge = 'custom.part a\ncustom.part b\na -> b';
+  for (const [source, to] of [
+    [`${edge} signals=log`, '[logs]'],
+    [`${edge} signals=logs`, '[logs]'],
+    [`${edge}\nview look kinds=traffc`, '[traffic]'],
+  ]) {
+    const text = `diagram "例" {\n${source}\n}`;
+    const [fix] = diagnose(text).flatMap((d) => d.fixes!);
+    assert.equal(fix!.to, to);
+    assert.deepEqual(diagnose(apply(text, fix!)), []);
+  }
+  const reference = only('diagram "例" { custom.part store; stroe -> store }', 'reference.missing');
+  assert.match(reference.text, /^接続の stroe を/);
+});
+
+test('境界にできない種別では、別のサービスを勧めず boundary=true を足す', () => {
+  for (const type of ['ecs', 'efs', 'ebs', 'service', 'ECS', 'aws.ecs', 'aws.rds', 'custom.site']) {
+    const source = `diagram "例" {\n  ${type} a "API" {\n    custom.part b\n  }\n}`;
+    const [fix] = diagnose(source).flatMap((d) => d.fixes!);
+    assert.deepEqual([fix!.action, fix!.to], ['add', 'boundary=true'], type);
+    assert.match(repair(source), new RegExp(`${type.replace('.', '\\.')} a "API" boundary=true`));
+  }
+  const near = only('diagram "例" { vcp a { custom.part b } }', 'resource.boundary');
+  assert.equal(near.to, undefined);
+  assert.deepEqual(near.candidates, ['vpc']);
+  assert.match(near.text, /boundary=true/);
+  // 自由に付けられる種別なので、短い名前は打ち間違いと決めない。
+  assert.equal(
+    only('diagram "例" { suite a { custom.part b } }', 'resource.boundary').to,
+    undefined,
+  );
+});
+
+/** 表の中の名前どうしと、否定や別の語が、打ち間違いとして扱われないことを確かめる。 */
+test('一覧にある名前を、同じ一覧の別の名前の打ち間違いとみなさない', () => {
+  const statements = Object.values(agreementStatements).map((s): AttributeSpecs => s.attributes);
+  const tables = [resourceAttributes, connectionAttributes, viewAttributes, ...statements];
+  const lists = tables.flatMap((specs) => [
+    Object.keys(specs),
+    ...Object.values(specs).flatMap((spec) => (spec.values ? [spec.values] : [])),
+  ]);
+  for (const names of [...lists, [...knownResourceTypes(), ...iconTypes]])
+    for (const name of names) {
+      const others = names.filter((other) => other.replace(/s$/, '') !== name.replace(/s$/, ''));
+      assert.equal(certainName(name, others), undefined, name);
+      for (const prefix of [
+        'un',
+        'in',
+        'non-',
+        'not_',
+        're',
+        ...(name.startsWith('a') ? [] : ['a']),
+      ])
+        assert.notEqual(certainName(prefix + name, names), name, prefix + name);
+    }
 });

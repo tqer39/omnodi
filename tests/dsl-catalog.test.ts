@@ -170,15 +170,23 @@ test('構成図の種別とアイコンは、一覧にあれば注意が出ず�
   assert.deepEqual(type.location, { line: 2, column: 3 });
   const [icon] = notices('diagram "例" {\n  custom.part run icon="lambda"\n}');
   assert.equal(icon.code, 'icon.unlisted');
-  assert.equal(icon.fixes![0].to, '"aws.lambda"');
+  // 前を省いた名前は、どのクラウドのものか決められない。
+  assert.equal(icon.fixes![0].to, undefined);
+  assert.deepEqual(icon.fixes![0].candidates, ['aws.lambda']);
+  const [typo] = notices('diagram "例" { custom.part run icon="aws.lamdba" }');
+  assert.equal(typo.fixes![0].to, '"aws.lambda"');
+  // 近い名前がなければ、candidates があるようには言わない。
+  const [unknown] = notices('diagram "例" { custom.part run icon="zzqq" }');
+  assert.equal(unknown.fixes![0].candidates, undefined);
+  assert.doesNotMatch(unknown.fixes![0].text, /candidates/);
   assert.deepEqual(icon.fixes![0].location, { line: 2, column: 24 });
   // JSON の location は元の .infra の位置なので、入力の位置としては出さない。
-  const { diagram: stored } = parseDSL('diagram "例" { custom.part run icon="lambda" }');
+  const { diagram: stored } = parseDSL('diagram "例" { custom.part run icon="aws.lamdba" }');
   const [fromJSON] = catalogNotices(stored!, new Map());
   assert.equal(fromJSON.location, undefined);
   assert.equal(fromJSON.fixes![0].location, undefined);
   assert.equal(fromJSON.fixes![0].action, 'replace');
-  assert.equal(fromJSON.fixes![0].from, '"lambda"');
+  assert.equal(fromJSON.fixes![0].from, '"aws.lamdba"');
   assert.equal(fromJSON.fixes![0].to, '"aws.lambda"');
   // 実在する別のサービスや独自の種別を、綴りの誤りとして扱わない。
   for (const name of ['aws.efs', 'aws.nat', 'gcp.dns', 'custom.api', 'software.component'])
@@ -305,4 +313,19 @@ test('AWS 構成図の種別は、一覧にあれば読め、一覧になけれ�
   for (const { name } of names.filter((t) => !t.zone))
     assert.match(board.example, new RegExp(`^ *${name} `, 'm'));
   assert.throws(() => readAWSBoard(add('aws.lambda', 'service'), true), /扱えない部品/);
+});
+
+test('facts の values にない値も通ることを、open で示す', () => {
+  const withValues = agreement.facts!.names.filter(({ values }) => values);
+  assert.deepEqual(withValues.map(({ name }) => name).sort(), ['authenticationKind', 'trustLevel']);
+  for (const { name, open } of withValues) {
+    assert.equal(open, true);
+    passes(
+      agreement.example.replace(
+        /( role="[^"]*")\n/,
+        `$1 { fact ${name} state=tentative value="zzz" }\n`,
+      ),
+      name,
+    );
+  }
 });

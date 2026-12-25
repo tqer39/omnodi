@@ -15,12 +15,14 @@ import {
   type AttributeSpec,
   type AttributeSpecs,
 } from './attribute-schema.js';
+import { iconTypes } from '../assets/icon-types.js';
 import { traceItemNames } from './agreement-source.js';
 import {
   fixFrom,
   keywordFix,
   RuleError,
   similarNames,
+  similarTypes,
   unknownAttributeFix,
   type DeclarationPlace,
   type DiagnosticFix,
@@ -407,7 +409,8 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
       if (Object.hasOwn(attributes, key.value))
         report(key, 'attribute.duplicate', `属性 ${key.value} が重複しています。`, [
           {
-            action: 'remove',
+            // 値が違えば、どちらを残すかは決められない。
+            action: 'edit',
             target: 'attribute',
             attribute: key.value,
             location: positionOf(key),
@@ -486,7 +489,11 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
             : [];
         const hints: FixHint[] = wrong.length
           ? wrong.map((item) => ({ attribute: key, item }))
-          : [context === 'diagram' ? { attribute: key, to: '1' } : { attribute: key }];
+          : [
+              context === 'diagram' && val === '1'
+                ? { attribute: key, to: '1' }
+                : { attribute: key },
+            ];
         report(
           token,
           'attribute.type',
@@ -541,9 +548,18 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
     ];
   };
   const boundaryFix = (resource: Resource, type: Token): DiagnosticFix => {
-    const known = knownResourceTypes().includes(resource.type);
-    if (!known && similarNames(resource.type, [...boundaryTypes]).length)
-      return keywordFix(written(type), [...boundaryTypes], 'type');
+    // ecs のように、一覧にある種別の前を省いた名前は、境界の綴り違いではない。
+    const listed = [...knownResourceTypes(), ...iconTypes].some(
+      (name) => name === resource.type || name.endsWith(`.${resource.type.toLowerCase()}`),
+    );
+    if (!listed && similarTypes(resource.type, [...boundaryTypes]).length) {
+      const fix = keywordFix(written(type), [...boundaryTypes], 'type');
+      return {
+        ...fix,
+        owner: resource.id,
+        text: `${fix.text}境界の種別の綴りの誤りでなければ、{ の前に boundary=true を足す。`,
+      };
+    }
     return resource.type === 'sg' || resource.type === 'note'
       ? syntaxFix(type, '{ } を外し、中の宣言を外に出す。sg には members=[ID] で結ぶ。', {
           target: 'declaration',

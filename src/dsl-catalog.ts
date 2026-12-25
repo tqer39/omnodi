@@ -25,7 +25,8 @@ import {
 } from './core/aws-board.js';
 import {
   fixFrom,
-  similarNames,
+  certainName,
+  similarTypes,
   type DeclarationPlace,
   type DiagnosticFix,
 } from './core/diagnostic-fix.js';
@@ -68,7 +69,11 @@ export interface CatalogDiagram {
   types?: { open: boolean; names: CatalogType[] };
   icons?: { open: boolean; names: string[] };
   /** よく使う情報名。ほかの名前も書ける。 */
-  facts?: { open: true; names: { name: string; label: string; values?: Named[] }[] };
+  facts?: {
+    open: true;
+    /** open が true の情報は、values にない値でも検査を通る。 */
+    names: { name: string; label: string; open?: true; values?: Named[] }[];
+  };
   rules: string[];
 }
 /** どの図でも同じ書き方。 */
@@ -203,15 +208,19 @@ const catalog: Record<DiagramKind, () => Omit<CatalogDiagram, 'id'>> = {
         name,
         label,
         ...(name === 'trustLevel'
-          ? { values: trust.map((value) => ({ name: value, label: trustLabel(value) })) }
+          ? {
+              open: true as const,
+              values: trust.map((value) => ({ name: value, label: trustLabel(value) })),
+            }
           : name === 'authenticationKind'
-            ? { values: authenticationKinds.map((value) => ({ name: value })) }
+            ? { open: true as const, values: authenticationKinds.map((value) => ({ name: value })) }
             : {}),
       })),
     },
     rules: [
       'ID は英字か _ で始め、agreement の中で重ならないようにする',
       '分からない値は書かず、fact 情報名 state=undecided にする',
+      'facts の values はよく使う値で、ほかの値も注意なしで検査を通る。書いた後に綴りを確かめる',
     ],
   }),
   architecture: () => ({
@@ -323,15 +332,14 @@ export function catalogNotices(
       owner: id,
       ...(at ? { location: at } : {}),
     };
-    // 短い名前では、aws.efs と aws.ecs のように、1 文字違いの別のサービスが多い。
     const near = types.includes(type)
       ? []
-      : similarNames(type, types).filter(
+      : similarTypes(type, types).filter(
           (name) =>
-            (type.slice(type.lastIndexOf('.') + 1).length > 4 || sameLetters(type, name)) &&
             // gcp.service-account のように、前の部分が正しければ、ほかのクラウドの種別を勧めない。
-            (!types.some((t) => t.startsWith(vendor(type))) || name.startsWith(vendor(type))),
+            !types.some((t) => t.startsWith(vendor(type))) || name.startsWith(vendor(type)),
         );
+    const to = certainName(type, near, true);
     const icon = attributes.icon;
     return [
       ...(near.length
@@ -346,7 +354,7 @@ export function catalogNotices(
                   target: 'type' as const,
                   owner: id,
                   from: type,
-                  ...(near.length === 1 ? { to: near[0]! } : {}),
+                  ...(to === undefined ? {} : { to }),
                   candidates: near,
                   ...(at ? { location: at } : {}),
                   text: `綴りの誤りなら ${near.join('・')} に変える。独自の種別なら、そのままでよい。`,
@@ -365,7 +373,6 @@ export function catalogNotices(
                 {
                   ...iconFix(resource, icon, place),
                   target: 'value' as const,
-                  text: 'candidates か、schema の icons にある名前に変える。なければ icon を消す。',
                 },
               ],
             },
@@ -394,10 +401,7 @@ function iconFix(
       },
     },
   );
-  return place ? { ...fix, location } : fix;
+  const text = `${fix.candidates ? 'candidates か、' : ''}schema の icons にある名前に変える。なければ icon を消す。`;
+  return { ...fix, text, ...(place ? { location } : {}) };
 }
 const vendor = (type: string): string => type.slice(0, type.indexOf('.') + 1);
-const sameLetters = (a: string, b: string): boolean => {
-  const letters = (name: string) => [...name.toLowerCase().replace(/[-_]/g, '')].sort().join('');
-  return letters(a) === letters(b);
-};

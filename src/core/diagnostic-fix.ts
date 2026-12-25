@@ -35,8 +35,9 @@ export interface DiagnosticFix {
 /** 検証器が、位置を知らずに伝える直し方。位置は parser が足す。 */
 export interface FixHint {
   attribute?: string;
+  /** remove は、消しても書いた意味が変わらないときだけ。情報や判断を失うときは edit。 */
   action?: 'remove' | 'edit';
-  /** 値がこれに決まるとき。 */
+  /** 値がこれに決まり、書いた意味も変わらないとき。 */
   to?: string;
   /** 配列の中の、直す値。 */
   item?: unknown;
@@ -150,14 +151,63 @@ export const similarNames = (input: string, names: readonly string[]): string[] 
   nearNames(input, names)
     .slice(0, 3)
     .map(({ name }) => name);
-/** 1 つだけが最も近いときの、その名前。 */
-export function closestName(input: string, names: readonly string[]): string | undefined {
-  const [first, second] = nearNames(input, names);
-  return first && first.score !== second?.score ? first.name : undefined;
+const sameLetters = (a: string, b: string): boolean =>
+  [...plain(a)].sort().join('') === [...plain(b)].sort().join('');
+/** 短い種別では、aws.efs と aws.ecs のような 1 文字違いの別のサービスが多いので、入れ替えだけを近いとみなす。 */
+export const similarTypes = (type: string, names: readonly string[]): string[] =>
+  similarNames(type, names).filter((name) => lastPart(type).length > 4 || sameLetters(type, name));
+const digits = (name: string): string => (name.match(/\d+/g) ?? []).join();
+/** 区切りと、小文字から大文字に変わる所で分ける。 */
+const parts = (name: string): string[] =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[-_.:/\s]+/);
+
+/**
+ * 打ち間違いと言い切れる 1 文字の違いか。隣との入れ替え、抜け、余分だけを認める。
+ * mode と code、protect と project、sync と async、router と route のように、
+ * 1 文字で別の語になりやすい違いは含めない。
+ */
+function slipped(from: string, to: string, reference: boolean): boolean {
+  if (distance(from, to) !== 1) return false;
+  let start = 0;
+  while (from[start] === to[start]) start++;
+  const longer = Math.max(from.length, to.length);
+  if (from.length === to.length)
+    return longer >= 4 && from[start] === to[start + 1] && from[start + 1] === to[start];
+  if (start === 0 || longer < (reference ? 6 : 4)) return false;
+  if (start < longer - 1) return true;
+  // 末尾の違いは別の語になりやすい。ID では user と users も別の部品かもしれない。
+  if (reference) return false;
+  return from.length < to.length || from.endsWith('s') || from.at(-1) === from.at(-2);
 }
-/** web1 と web2 のように番号だけが違う ID は、綴りの誤りではなく別の部品かもしれない。 */
-const onlyNumberDiffers = (a: string, b: string): boolean =>
-  a.replace(/\d+/g, '') === b.replace(/\d+/g, '');
+
+/**
+ * 置き換えても書いた意味が変わらないと言える、ただ 1 つの名前。
+ * 近いだけの名前は similarNames で候補として出し、ここでは返さない。
+ */
+export function certainName(
+  input: string,
+  names: readonly string[],
+  /** ID や種別など、書いた人が自由に付けられる名前。別のものを指していることがある。 */
+  reference = false,
+): string | undefined {
+  if (!input || input.length > maxCompared) return undefined;
+  const near = [...new Set(names)].filter((name) => digits(name) === digits(input));
+  const same = near.filter((name) => plain(name) === plain(input));
+  if (same.length) return same.length === 1 ? same[0] : undefined;
+  // 日本語では「成功」と「不成功」のように、1 文字で意味が変わる。
+  if (/[^\x20-\x7e]/.test(input)) return undefined;
+  const from = parts(input);
+  const found = near.filter((name) => {
+    const to = parts(name);
+    if (to.length !== from.length) return false;
+    const changed = from.flatMap((part, i) => (part === to[i] ? [] : [i]));
+    return changed.length === 1 && slipped(from[changed[0]!]!, to[changed[0]!]!, reference);
+  });
+  return found.length === 1 ? found[0] : undefined;
+}
 
 const bare = /^[A-Za-z_][A-Za-z0-9_.:/@+-]*$/;
 /** 元の書き方に合わせて引用符を付ける。 */
@@ -201,8 +251,13 @@ export function fixFrom(
       target: hint.target ?? 'declaration',
       ...(attribute === undefined ? {} : { attribute }),
       ...whole,
+      location: (attribute === undefined ? undefined : place?.keys.get(attribute)) ?? at,
       ...(hint.example === undefined ? {} : { example: hint.example }),
-      text: hint.text ?? '宣言を直す。',
+      text:
+        hint.text ??
+        (attribute === undefined
+          ? '宣言を直す。'
+          : `${attribute} はここに書けない。書いてある情報をどこに残すか決めてから直す。`),
     };
   const spec = Object.hasOwn(specs, attribute) ? specs[attribute] : undefined;
   const value = place?.values.get(attribute);
@@ -251,7 +306,7 @@ export function fixFrom(
     value || !place
       ? undefined
       : [...place.keys.keys()].find(
-          (name) => !Object.hasOwn(specs, name) && closestName(name, available) === attribute,
+          (name) => !Object.hasOwn(specs, name) && certainName(name, available) === attribute,
         );
   if (typo !== undefined) return unknownAttributeFix(typo, { owner, specs, place: place! });
   if (!value)
@@ -272,11 +327,6 @@ export function fixFrom(
   const replaced = { ...base, action: 'replace' as const, target, ...detail, location } as const;
   if (hint.to !== undefined || (!names && !item)) {
     const to = hint.to ?? (spec && converted(spec, value));
-    const disclosed =
-      hint.to === undefined ||
-      typeof value.value === 'number' ||
-      typeof value.value === 'boolean' ||
-      similarNames(String(value.value), [hint.to]).length > 0;
     return to === undefined
       ? {
           ...replaced,
@@ -287,10 +337,9 @@ export function fixFrom(
         }
       : {
           ...replaced,
-          // 決まった値に替えるときも、似ていない値は写さない。貼り間違えた秘密の値を広げないため。
-          ...(disclosed ? { from: value.raw } : {}),
+          from: value.raw,
           to,
-          text: say(`${attribute} の値を${disclosed ? ` ${value.raw} から` : ''} ${to} に変える。`),
+          text: say(`${attribute} の値を ${value.raw} から ${to} に変える。`),
         };
   }
   const list = spec && !item && !reference ? converted(spec, value) : undefined;
@@ -310,13 +359,18 @@ export function fixFrom(
   const prefix = hint.prefix ?? '';
   const name = hint.name ?? String(current.value);
   const candidates = similarNames(name, names);
-  const best = closestName(name, names);
+  const best = certainName(name, names, reference);
+  // 配列の属性に 1 つの値を書いたときは、綴りと一緒に配列に直す。
+  const wrap = (value: string): string =>
+    spec?.type === 'string[]' && !item && !Array.isArray(current.value) ? `[${value}]` : value;
   const to =
-    best !== undefined && !(reference && onlyNumberDiffers(best, name))
-      ? hint.bareId
+    best === undefined
+      ? undefined
+      : hint.bareId
         ? prefix + best
-        : written(prefix + best, current.raw)
-      : undefined;
+        : wrap(written(prefix + best, current.raw));
+  const line = attribute === '接続';
+  const label = line ? '接続の' : `${attribute} の`;
   // 近い値がなければ、書いてある値は返さない。貼り間違えた秘密の値を広げないため。
   const from = candidates.length ? { from: current.raw } : {};
   const otherwise = reference ? '綴りの誤りでなければ、足りない宣言を足す。' : '';
@@ -327,11 +381,11 @@ export function fixFrom(
     ...(candidates.length ? { candidates: candidates.map((c) => prefix + c) } : {}),
     text: say(
       to !== undefined
-        ? `${attribute} の ${current.raw} を ${to} に変える。${otherwise}`
+        ? `${label} ${current.raw} を ${to} に変える。${otherwise}`
         : candidates.length
-          ? `${attribute} の ${current.raw} を、候補（${candidates.join('・')}）のどれかに変える。${otherwise}`
+          ? `${label} ${current.raw} は使えない。候補（${candidates.join('・')}）から、書いた意味に合うものを選ぶ。${otherwise}`
           : reference
-            ? `${attribute} に、宣言してある名前を書くか、足りない宣言を足す。`
+            ? `${line ? '接続に' : `${attribute} に`}、宣言してある名前を書くか、足りない宣言を足す。`
             : `${attribute} を、使える値のどれかに変える。`,
     ),
   };
@@ -362,7 +416,10 @@ export function unknownAttributeFix(
     custom !== undefined && !taken && typeof place.values.get(name)?.value === 'string'
       ? custom + name
       : undefined;
-  const to = closestName(name, names) ?? (candidates.length ? undefined : own);
+  const to = certainName(name, names) ?? (candidates.length ? undefined : own);
+  const keep =
+    text ??
+    (custom === undefined ? '' : `独自の情報として残すなら ${custom}${name} に文字列で書く。`);
   const base = {
     target: 'attribute' as const,
     ...(owner === undefined ? {} : { owner }),
@@ -379,8 +436,8 @@ export function unknownAttributeFix(
         }
       : {
           ...base,
-          action: 'remove',
-          text: `${name} は使えないので消す。${text ?? ''}`,
+          action: 'edit',
+          text: `${name} は使えない。書いてある情報をどこに残すか決めてから消す。${keep}`,
         };
   return {
     ...base,
@@ -393,7 +450,7 @@ export function unknownAttributeFix(
         ? `独自の情報として残すなら ${to} に変える。`
         : to !== undefined
           ? `属性名を ${name} から ${to} に変える。`
-          : `属性名を候補（${candidates.join('・')}）のどれかに変える。`,
+          : `${name} は使えない。候補（${candidates.join('・')}）に同じ意味のものがあれば変える。${keep}`,
   };
 }
 
@@ -404,7 +461,7 @@ export function keywordFix(
   target: 'keyword' | 'type' = 'keyword',
 ): DiagnosticFix {
   const candidates = similarNames(token.value, names);
-  const to = closestName(token.value, names);
+  const to = certainName(token.value, names, target === 'type');
   return {
     action: candidates.length ? 'replace' : 'edit',
     target,

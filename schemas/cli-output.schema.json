@@ -383,6 +383,10 @@
                           "type": "string",
                           "description": "画面での名前。"
                         },
+                        "open": {
+                          "type": "boolean",
+                          "description": "values にない値も書けるか。"
+                        },
                         "values": {
                           "type": "array",
                           "items": {
