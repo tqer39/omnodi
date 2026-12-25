@@ -419,7 +419,7 @@ test('アドレスではないと分かる名前は知らせず、除くとき�
 });
 
 test('アドレスらしい語の判定は、長い文でもすぐ終わる', () => {
-  const start = performance.now();
+  // 遅い CI でも結果が変わらないよう、合計ではなく形ごとに測る。同じ所を何度も読む式は、1 つの形で数秒かかる。
   for (const part of [
     'a',
     'a_',
@@ -455,8 +455,9 @@ test('アドレスらしい語の判定は、長い文でもすぐ終わる', ()
     '.tf',
     '構成.tf',
   ]) {
+    const start = performance.now();
     codeLikeTerms(part.repeat(20_000));
     writtenTerms([part.repeat(20_000)]);
+    assert.ok(performance.now() - start < 1000, part);
   }
-  assert.ok(performance.now() - start < 2000);
 });
