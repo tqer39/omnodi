@@ -82,8 +82,8 @@ export interface AttackReach {
   most?: number;
   /** 1 台で届くとみなす、描いた線で外から着ける部品。2 つの図で足がかりの増減を比べる。 */
   footholds?: string[];
-  /** 線がなくても外や別の部品から届くかもしれない所の文。 */
-  openings?: string[];
+  /** 線がなくても外や別の部品から届くかもしれない所。名前を変えても変わらない見分けから、文を引く。 */
+  openings?: Map<string, string>;
 }
 
 /** 経路を、描いた線の向きの組に分ける。 */
@@ -318,14 +318,20 @@ export function attackReaches(graph: AttackGraph, whole?: WholeGraph): AttackRea
 
   const footholds = (target: string): string[] => {
     const holders = receivers(index, target, handed);
+    // 素通りや中継の部品を経て届く先も、機密データと同じに数える。
+    const goals = gateways(index, target, lowest);
+    for (const id of holders.keys()) {
+      const part = index.parts.get(id)!;
+      if (!part.entry && isFree(part, lowest)) goals.add(id);
+    }
     return graph.parts
       .filter(
         (p) =>
           isTakeable(p, assumed) &&
           visits.get(lowest)!.get(p.id)?.count === 0 &&
           (holders.has(p.id) ||
-            !isBlocked(graph, p.id, target) ||
-            (index.out.get(p.id) ?? []).some((l) => l.target === target)),
+            [...goals].some((goal) => !isBlocked(graph, p.id, goal)) ||
+            (index.out.get(p.id) ?? []).some((l) => goals.has(l.target))),
       )
       .map((p) => p.id);
   };
@@ -917,12 +923,16 @@ const ingressOf = (group: Resource) =>
 /** 読めなかったことや推測が残る宣言は、止まる根拠にしない。 */
 const uncertain = (r: Resource) =>
   !!r.unresolved?.length || ['inferred', 'unknown'].includes(String(r.attributes.evidence));
-const groupName = (r: Resource) => `SG「${r.label}」`;
+const groupLabel = (r: Resource) => `SG「${r.label}」`;
 /**
  * 部品への受信の規則が、送り手を言い切れない理由。言い切れるときは undefined。
  * SG は許可の足し算なので、付いた SG が 1 つでも分からなければ、誰から届くかは言えない。
  */
-function rulesGap(board: AWSBoard, node: BoardNode): string | undefined {
+function rulesGap(
+  board: AWSBoard,
+  node: BoardNode,
+  groupName: (r: Resource) => string = groupLabel,
+): string | undefined {
   const nodes = boardNodes(board);
   const resources = new Map(board.diagram.resources.map((r) => [r.id, r]));
   const vpcOf = (id: string | undefined): string | undefined => {
@@ -995,14 +1005,17 @@ function boardStops(board: AWSBoard, target: string): BoardStops {
     return drawn && `${drawn.label} からの線が図にあるのに、許可した SG に入っていない`;
   };
   const why = whole();
+  // 規則が止めていても、図に線があれば線のほうを使う。
+  const lines = boardFlowGraph(board).lines.filter((l) => l.target === target);
   for (const n of nodes) {
+    if (lines.some((l) => l.source === n.id)) continue;
     const entry = n.kind === 'user';
     if (!entry && boardAttackKinds[n.kind] !== 'compute') continue;
     const group = permitted(n);
     const reason =
       why ??
       (group
-        ? `許可した ${groupName(resources.get(group)!)}に ${n.label} が入っている`
+        ? `許可した ${groupLabel(resources.get(group)!)}に ${n.label} が入っている`
         : uncertain(resources.get(n.id)!)
           ? `${n.label} に読めていない情報か推測がある`
           : !entry && !n.groups.length
@@ -1058,8 +1071,6 @@ export function boardAttackReaches(
     for (const id of stopped) blocks.set(pairKey(id, target), true);
     for (const [id, why] of open) blocks.set(pairKey(id, target), why);
   }
-  // 規則が止めていても、図に線があれば線のほうを使う。
-  for (const l of lines) blocks.delete(pairKey(l.source, l.target));
   // WAF と KMS は通信の送り手ではないので、入口にも、入口からの受け取りにも数えない。
   const flows = lines.filter(
     (l) => !['waf', 'kms'].includes(nodes.find((n) => n.id === l.source)!.kind),
@@ -1086,12 +1097,13 @@ export function boardAttackReaches(
     fromRules: true,
   };
   // 図の線だけでは問題なしになるときに足して確かめる線。規則と複製の線は、描いた通信とは扱わない。
-  const extra = new Map<string, { source: string; target: string; why: string }>();
+  const extra = new Map<string, { source: string; target: string; why: string; id: string }>();
   const drawn = new Set(lines.map((l) => pairKey(l.source, l.target)));
-  const add = (source: string, target: string, why: string) => {
+  // id は、部品や SG の名前を変えても変わらない、理由の見分け。
+  const add = (source: string, target: string, why: string, id: string) => {
     const key = pairKey(source, target);
     if (source !== target && !drawn.has(key) && !extra.has(key))
-      extra.set(key, { source, target, why });
+      extra.set(key, { source, target, why, id });
   };
   const label = (id: string) => nodes.find((n) => n.id === id)!.label;
   // 写した先にも同じ機密データがある。
@@ -1101,16 +1113,20 @@ export function boardAttackReaches(
         source,
         target,
         `${label(source)} → ${label(target)} の複製の線の先にも機密データがあり、2 台以上とは言えない`,
+        `replication ${pairKey(source, target)}`,
       );
   const entries = nodes.filter((n) => n.kind === 'user');
-  const gaps = new Map<string, string>();
+  const gaps = new Map<string, { why: string; id: string }>();
   for (const node of nodes) {
     if (!boardAttackKinds[node.kind] && node.kind !== 'rds') continue;
     const gap = rulesGap(board, node);
-    if (gap) gaps.set(node.id, `${node.label} は、${gap}ため、外からの入口かもしれない`);
-    // RDS へ届くかは、上の blocks で部品ごとに決めている。
-    if (gap && node.kind !== 'rds')
-      for (const entry of entries) add(entry.id, node.id, gaps.get(node.id)!);
+    if (gap) {
+      const why = `${node.label} は、${gap}ため、外からの入口かもしれない`;
+      const id = `gap ${node.id} ${rulesGap(board, { ...node, label: '' }, (r) => r.id)}`;
+      gaps.set(node.id, { why, id });
+      // RDS も含める。開いた RDS に、ほかの RDS のデータが写っているかもしれない。
+      for (const entry of entries) add(entry.id, node.id, why, id);
+    }
     const peers = node.groups.flatMap((id) =>
       (ingressOf(resources.get(id)!) ?? []).flatMap((r) => r.group ?? []),
     );
@@ -1120,6 +1136,7 @@ export function boardAttackReaches(
           from.id,
           node.id,
           `${from.label} → ${node.label} は、線がないのに SG が許可していて、2 台以上とは言えない`,
+          `rule ${pairKey(from.id, node.id)}`,
         );
   }
   const open = new Map(blocks);
@@ -1143,16 +1160,16 @@ export function boardAttackReaches(
     reason: '線のない経路を足すと、2 台以上とは言えない',
   });
   // ほかの RDS の規則は、この RDS に届くかとは別に示す。
-  const shared = [...extra.values()].filter((l) => !stops.has(l.target)).map((l) => l.why);
+  const shared = [...extra.values()].filter((l) => !stops.has(l.target));
   return reaches.map((reach) => ({
     ...reach,
-    openings: [
-      ...new Set([
+    openings: new Map(
+      [
         ...shared,
-        ...[...extra.values()].filter((l) => l.target === reach.target).map((l) => l.why),
+        ...[...extra.values()].filter((l) => l.target === reach.target),
         ...(gaps.has(reach.target) ? [gaps.get(reach.target)!] : []),
-      ]),
-    ],
+      ].map(({ id, why }) => [id, why]),
+    ),
   }));
 }
 export const boardAttackUnread = ['SG の送信の規則（egress）とポート', ...agreementAttackUnread];

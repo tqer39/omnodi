@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { compareAgreements } from '../src/core/agreement-compare.js';
 import { compareAgreementAttack, compareBoardAttack } from '../src/core/attack-compare.js';
 import { compareAWSBoards } from '../src/core/aws-board-compare.js';
+import { attackReaches, type AttackGraph } from '../src/core/attack-reach.js';
 import type { AWSBoard } from '../src/core/aws-board.js';
 import { comparisonExitCode, type CompareItem } from '../src/core/comparison.js';
 import { parseDSL } from '../src/core/parser.js';
@@ -75,6 +76,14 @@ test('どちらも 1 台で届く図でも、増えた届き方を注意と deta
     const { details } = boards(before, after)[0];
     assert.deepEqual([details!.addedFootholds, details!.addedOpenings], [undefined, undefined]);
   }
+});
+test('名前を変えただけの部品や SG を、届き方が増えたとしない', () => {
+  const opened = edit(one, [['["tcp 443 sg:web_sg"]', '["tcp 443 0.0.0.0/0"]']]);
+  const renamed = edit(opened, [
+    [/app1 "予約の処理"/, 'app1 "受付の処理"'],
+    [/app_sg "[^"]*"/, 'app_sg "受付"'],
+  ]);
+  assert.equal(boards(opened, renamed)[0].details!.addedOpenings, undefined);
 });
 test('使い手のいない SG や線のない規則の経路を足した図を、変わらないとしない', () => {
   for (const after of [
@@ -183,4 +192,35 @@ test('機密の印を外しただけの図を、良くなったにも片方だ�
     assert.equal(item.status, 'unknown');
     assert.match(item.notes[0], /片方の図でだけ機密データ/);
   }
+});
+
+test('素通りする部品を経て 1 台で届く足がかりも、増えたら出す', () => {
+  const graph = (extra: boolean): AttackGraph => ({
+    parts: [
+      { id: 'user', label: 'user', kind: 'relay', entry: true, target: false },
+      { id: 'web', label: 'web', kind: 'compute', entry: false, target: false },
+      { id: 'extra', label: 'extra', kind: 'compute', entry: false, target: false },
+      { id: 'alb', label: 'alb', kind: 'pass', entry: false, target: false },
+      { id: 'db', label: 'db', kind: 'relay', entry: false, target: true },
+    ],
+    lines: [
+      ['user', 'web'],
+      ['web', 'alb'],
+      ['alb', 'db'],
+      ...(extra ? [['user', 'extra']] : []),
+    ].map(([source, target]) => ({
+      source,
+      target,
+      sure: true,
+      authOnly: false,
+      tentative: false,
+    })),
+    blocks: new Map([
+      ['user\ndb', true],
+      ['extra\ndb', true],
+    ]),
+    maybeEntries: [],
+  });
+  const footholds = (extra: boolean) => attackReaches(graph(extra))[0].footholds;
+  assert.deepEqual([footholds(false), footholds(true)], [['web'], ['web', 'extra']]);
 });

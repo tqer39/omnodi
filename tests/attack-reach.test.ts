@@ -974,6 +974,32 @@ test('別の VPC にある SG の規則は、止まる根拠にしない', () =>
   assert.equal(result.status, 'unknown');
   assert.match(result.note!, /SG「DB」が別の VPC にある/);
 });
+test('複製先の RDS が外に開いていれば、元の RDS も問題なしにしない', () => {
+  const copy = (rules: string) =>
+    boardAttack({
+      mode: 'wa',
+      exceptions: [],
+      diagram: parseDSL(
+        ingressSample
+          .replace(
+            '      sg lb_sg',
+            `      aws.rds rds2 "予約の控え" subnets=[data_a, data_c] securityGroups=[copy_sg]\n      sg copy_sg "控え" ${rules}\n      sg lb_sg`,
+          )
+          .replace('  app1 -> rds1', '  app1 -> rds1\n  rds1 -> rds2 purpose=replication'),
+      ).diagram!,
+    }).find((r) => r.id === 'attack:rds1')!;
+  assert.equal(copy('ingress=["tcp 5432 sg:app_sg"]').status, 'pass');
+  for (const rules of ['ingress=["tcp 5432 10.0.0.0/16"]', 'ingress=["tcp 5432 0.0.0.0/0"]', '']) {
+    const result = copy(rules);
+    assert.equal(result.status, 'unknown', rules);
+    assert.match(result.note ?? '', /予約の控え は、.*外からの入口かもしれない/);
+  }
+});
+test('図の線が規則より優先された組を、止まるとみなした組に入れない', () => {
+  const result = ingressReach(['  app1 -> rds1', '  app1 -> rds1\n  user1 -> rds1']);
+  assert.equal(result.status, 'fail');
+  assert.deepEqual(result.details!.ruleBlocks, [{ from: 'web1', to: 'rds1' }]);
+});
 test('SG の付け方と規則をたくさん変えても、設計の条件を満たす図だけが問題なしになる', () => {
   // 続きが決まった擬似乱数。落ちたときに同じ図を作り直せる。
   let seed = 7;

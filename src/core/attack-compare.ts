@@ -83,9 +83,11 @@ function reachItem(key: string, sides: [Side, Side]): CompareItem {
       notes.unshift('修正後も、図から分からない部品しだいで、もっと少ない台数で届くおそれがある');
     // 台数が同じ「問題あり」でも、届く道が増えたことは隠さない。
     if (x.reach.status === 'fail' && y.reach.status === 'fail') {
-      const added = (list: 'footholds' | 'openings') =>
-        (y.reach[list] ?? []).filter((v) => !x.reach[list]?.includes(v));
-      const [footholds, openings] = [added('footholds'), added('openings')];
+      const footholds = (y.reach.footholds ?? []).filter((id) => !x.reach.footholds?.includes(id));
+      // 名前を変えただけの部品を、増えたと数えない。
+      const openings = [...(y.reach.openings ?? [])].flatMap(([id, why]) =>
+        x.reach.openings?.has(id) ? [] : [why],
+      );
       if (openings.length) {
         notes.unshift(`修正後の図で増えた、線のない届き方：${openings.join('／')}`);
         more.addedOpenings = openings;
