@@ -64,8 +64,8 @@ const tokens = new RegExp(
     'shp(?:at|ca|pa|ss)_\\w{16,}',
     '(?<![a-z0-9])SG\\.[\\w-]{8,}\\.[\\w-]{8,}',
     '(?<![a-z0-9])hvs\\.[\\w-]{16,}',
-    // 上限がないと、eyJ が続く長い文で同じ所を何度も読む。
-    'eyJ[\\w-]{8,1000}\\.[\\w-]{8,}(?:\\.[\\w-]*)?',
+    // 「.」が続くことを条件にすると、eyJ が続く長い文で同じ所を何度も読む。
+    'eyJ[\\w-]{16,}(?:\\.[\\w-]*)*',
     'hooks\\.slack\\.com/(?:services|workflows|triggers)/[\\w/]+',
     'discord(?:app)?\\.com/api/(?:v\\d+/)?webhooks/[\\w/-]+',
     // 「-----BEGIN」の行を省いた鍵の本体。

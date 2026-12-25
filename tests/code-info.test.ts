@@ -294,6 +294,7 @@ test('接続文字列・コマンド・トークンの接頭辞・鍵の本体�
     `${'sk'}_live_${body}`,
     `${'rk'}_test_${body}`,
     `${'npm'}_${body}SENT`,
+    `${'eyJ'}${body}.${body}.${body}`,
     `${'SG'}.${body}.${body}`,
     `https://${'discord'}.com/api/webhooks/1234/${body}`,
     `https://${'hooks.slack'}.com/workflows/${body}`,
