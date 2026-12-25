@@ -29,6 +29,8 @@ export interface AttributeSpec {
   requires?: readonly string[];
   /** 書ける種別。書いていなければ、どの種別にも書ける。 */
   onlyTypes?: readonly string[];
+  /** 確認・証拠・状態を表す。綴りが近くても、確かめたことにしないよう直し方を 1 つに決めない。 */
+  claim?: true;
   /** 型だけでは表せない条件。 */
   rule?: string;
   /** DSL に書くとおりの値の例。 */
@@ -119,7 +121,7 @@ export const resourceAttributes: AttributeSpecs = {
   account: { type: 'string', description: 'アカウント ID。実在の値は書かない' },
   project: { type: 'string', description: 'Google Cloud のプロジェクト' },
   subscription: { type: 'string', description: 'Azure のサブスクリプション' },
-  status: { type: 'string', description: '状態のメモ' },
+  status: { type: 'string', description: '状態のメモ', claim: true },
   scope: { type: 'string', description: '管理の範囲' },
   address: { type: 'string', description: 'Terraform のアドレス' },
   repository: { type: 'string', description: '取り込み元のリポジトリ' },
@@ -127,9 +129,9 @@ export const resourceAttributes: AttributeSpecs = {
   root: { type: 'string', description: '取り込み元のルート' },
   file: { type: 'string', description: '取り込み元のファイル' },
   provenance: { type: 'string', description: '取り込み元のメモ' },
-  sourceKind: { type: 'string', description: '取り込み元の種類', values: sourceKinds },
+  sourceKind: { type: 'string', description: '取り込み元の種類', values: sourceKinds, claim: true },
   network: { type: 'string', description: 'ネットワークの名前' },
-  routeEvidence: { type: 'string', description: '経路の根拠' },
+  routeEvidence: { type: 'string', description: '経路の根拠', claim: true },
   provider: { type: 'string', description: 'Terraform の provider', example: '"aws"' },
   environment: { type: 'string', description: '環境の名前' },
   role: { type: 'string', description: '役割' },
@@ -151,7 +153,7 @@ export const resourceAttributes: AttributeSpecs = {
   subnetVisibility: { type: 'string', description: '経路から読んだ subnet の公開区分' },
   exposure: { type: 'string', description: '公開範囲', values: exposures },
   trustZone: { type: 'string', description: '信頼ゾーンの名前' },
-  evidence: { type: 'string', description: '根拠の種類', values: evidences },
+  evidence: { type: 'string', description: '根拠の種類', values: evidences, claim: true },
   change: { type: 'string', description: '変更の予定', values: changes },
   appearance: { type: 'string', description: '見た目の種類', values: appearanceTypes },
   columnsBy: {
@@ -232,8 +234,8 @@ export const resourceAttributes: AttributeSpecs = {
   },
   tags: { type: 'string[]', description: 'タグ' },
   securityGroups: { type: 'string[]', description: '付ける SG', reference: 'sg' },
-  unresolved: { type: 'string[]', description: '読めなかったこと' },
-  resolved: { type: 'string[]', description: '利用者が確認済みにしたこと' },
+  unresolved: { type: 'string[]', description: '読めなかったこと', claim: true },
+  resolved: { type: 'string[]', description: '利用者が確認済みにしたこと', claim: true },
   dependsOn: { type: 'string[]', description: '構成上の依存先', reference: 'resource' },
   ingress: {
     type: 'string[]',
@@ -283,7 +285,7 @@ export const resourceAttributes: AttributeSpecs = {
     rule: '0 以上の整数で、countMin 以上',
   },
   public: { type: 'boolean', description: '公開しているか' },
-  unknown: { type: 'boolean', description: '分からないことがあるか' },
+  unknown: { type: 'boolean', description: '分からないことがあるか', claim: true },
   fixed: { type: 'boolean', description: '位置を固定する', rule: 'true なら x と y も書く' },
   boundary: {
     type: 'boolean',
@@ -298,7 +300,7 @@ export const connectionAttributes: AttributeSpecs = {
   id: { type: 'string', description: '接続の ID。省略すると並び順の番号になる' },
   encrypted: { type: 'boolean', description: '暗号化する設計か' },
   authMethod: { type: 'string', description: '認証の方式' },
-  evidence: { type: 'string', description: '根拠の種類', values: evidences },
+  evidence: { type: 'string', description: '根拠の種類', values: evidences, claim: true },
   change: { type: 'string', description: '変更の予定', values: changes },
   kind: {
     type: 'string',
@@ -417,6 +419,7 @@ const traceItemAttributes: StatementAttributes<'call'> = {
     type: 'string',
     description: 'この行だけの確かさ',
     values: traceItemStates,
+    claim: true,
     rule: '書くなら、同じ trace のすべての行に書く',
   },
   reason: {
@@ -448,6 +451,7 @@ export const factAttributes: StatementAttributes<'fact'> = {
     description: '仮（tentative）・確定（confirmed）・未定（undecided）',
     required: true,
     values: factStates,
+    claim: true,
   },
   value: {
     type: 'any',
@@ -614,6 +618,7 @@ export const agreementStatements = /* @__PURE__ */ (() =>
           description: 'コードで確認・推測・コードなし',
           required: true,
           values: traceStates,
+          claim: true,
           rule: 'confirmed では call か check が 1 つ以上必要',
         },
         endpoint: { type: 'string', description: 'API の名前', example: '"POST /orders"' },

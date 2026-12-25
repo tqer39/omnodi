@@ -557,7 +557,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
       return {
         ...fix,
         owner: resource.id,
-        text: `${fix.text}境界の種別の綴りの誤りでなければ、{ の前に boundary=true を足す。`,
+        text: `${resource.type} は、中に部品を入れられる種別ではない。${fix.candidates!.join('・')} の綴りの誤りなら、その種別に変える。独自の種別なら、{ の前に boundary=true を足す。`,
       };
     }
     return resource.type === 'sg' || resource.type === 'note'

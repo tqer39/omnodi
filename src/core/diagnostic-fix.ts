@@ -43,6 +43,8 @@ export interface FixHint {
   item?: unknown;
   /** 参照に使える名前。表の values の代わりに使う。 */
   names?: readonly string[];
+  /** names が、図の中の ID ではなく、同梱した名前の一覧であるとき。 */
+  bundled?: true;
   /** names と比べる、今の名前。省略すると今の値。 */
   name?: string;
   /** 属性の値ではなく、接続の両端に書く ID。引用符を付けると読めない。 */
@@ -165,22 +167,29 @@ const parts = (name: string): string[] =>
     .split(/[-_.:/\s]+/);
 
 /**
- * 打ち間違いと言い切れる 1 文字の違いか。隣との入れ替え、抜け、余分だけを認める。
- * mode と code、protect と project、sync と async、router と route のように、
+ * word は、一覧で決まっている語。type は種別で、独自の名前も付けられる。
+ * exact は、区切りと大文字小文字の違いだけを同じとみなす。ID の参照では、form と from のように
+ * 綴りの近い名前が、宣言し忘れた別の部品かもしれない。
+ */
+type Certainty = 'word' | 'type' | 'exact';
+/**
+ * 打ち間違いと言い切れる 1 文字の違いか。隣との入れ替え、抜け、重ね打ちだけを認める。
+ * mode と code、cider と cidr、clause と cause、router と route のように、
  * 1 文字で別の語になりやすい違いは含めない。
  */
-function slipped(from: string, to: string, reference: boolean): boolean {
+function slipped(from: string, to: string, certainty: Certainty): boolean {
   if (Math.abs(from.length - to.length) > 1 || distance(from, to) !== 1) return false;
   let start = 0;
   while (from[start] === to[start]) start++;
   const longer = Math.max(from.length, to.length);
   if (from.length === to.length)
     return longer >= 4 && from[start] === to[start + 1] && from[start + 1] === to[start];
-  if (start === 0 || longer < (reference ? 6 : 4)) return false;
-  if (start < longer - 1) return true;
-  // 末尾の違いは別の語になりやすい。ID では user と users も別の部品かもしれない。
-  if (reference) return false;
-  return from.length < to.length || from.endsWith('s') || from.at(-1) === from.at(-2);
+  if (certainty === 'word' && longer >= 4 && (from === `${to}s` || to === `${from}s`)) return true;
+  // 種別の末尾の違いは、独自の名前かもしれない。
+  if (start === 0 || (certainty === 'type' && start === longer - 1)) return false;
+  const long = from.length > to.length ? from : to;
+  const doubled = long[start] === long[start - 1];
+  return doubled ? longer >= 5 : from.length < to.length && longer >= 6;
 }
 
 /**
@@ -190,32 +199,34 @@ function slipped(from: string, to: string, reference: boolean): boolean {
 export function certainName(
   input: string,
   names: readonly string[],
-  /** ID や種別など、書いた人が自由に付けられる名前。別のものを指していることがある。 */
-  reference = false,
+  certainty: Certainty = 'word',
 ): string | undefined {
   if (!input || input.length > maxCompared) return undefined;
   const near = [...new Set(names)].filter((name) => digits(name) === digits(input));
   const same = near.filter((name) => plain(name) === plain(input));
   if (same.length) return same.length === 1 ? same[0] : undefined;
   // 日本語では「成功」と「不成功」のように、1 文字で意味が変わる。
-  if (/[^\x20-\x7e]/.test(input)) return undefined;
+  if (certainty === 'exact' || /[^\x20-\x7e]/.test(input)) return undefined;
   const from = parts(input);
   const found = near.filter((name) => {
     const to = parts(name);
     if (to.length !== from.length) return false;
     const changed = from.flatMap((part, i) => (part === to[i] ? [] : [i]));
-    return changed.length === 1 && slipped(from[changed[0]!]!, to[changed[0]!]!, reference);
+    return changed.length === 1 && slipped(from[changed[0]!]!, to[changed[0]!]!, certainty);
   });
   return found.length === 1 ? found[0] : undefined;
 }
 
+/** 属性の名前。確認や状態を表す属性には、綴りが近いだけでは決めない。 */
+const attributeCertainty = (name: string, names: readonly string[], specs: AttributeSpecs) =>
+  specs[certainName(name, names) ?? '']?.claim ? 'exact' : 'word';
 /** to に決めた名前は、candidates にも必ず入れる。 */
 function matching(
   input: string,
   names: readonly string[],
-  reference = false,
+  certainty?: Certainty,
 ): { best?: string; candidates: string[] } {
-  const best = certainName(input, names, reference);
+  const best = certainName(input, names, certainty);
   const near = similarNames(input, names);
   return best === undefined
     ? { candidates: near }
@@ -324,7 +335,9 @@ export function fixFrom(
     value || !place
       ? undefined
       : [...place.keys.keys()].find(
-          (name) => !Object.hasOwn(specs, name) && certainName(name, available) === attribute,
+          (name) =>
+            !Object.hasOwn(specs, name) &&
+            certainName(name, available, attributeCertainty(name, available, specs)) === attribute,
         );
   if (typo !== undefined) return unknownAttributeFix(typo, { owner, specs, place: place! });
   if (!value)
@@ -376,7 +389,11 @@ export function fixFrom(
     };
   const prefix = hint.prefix ?? '';
   const name = hint.name ?? String(current.value);
-  const { best, candidates } = matching(name, names, reference);
+  const { best, candidates } = matching(
+    name,
+    names,
+    hint.bundled ? 'type' : reference || spec?.claim ? 'exact' : 'word',
+  );
   // 配列の属性に 1 つの値を書いたときは、綴りと一緒に配列に直す。
   const wrap = (value: string): string =>
     spec?.type === 'string[]' && !item && !Array.isArray(current.value) ? `[${value}]` : value;
@@ -391,6 +408,10 @@ export function fixFrom(
   // 近い値がなければ、書いてある値は返さない。貼り間違えた秘密の値を広げないため。
   const from = candidates.length ? { from: current.raw } : {};
   const otherwise = reference ? '綴りの誤りでなければ、足りない宣言を足す。' : '';
+  const choices = `候補（${candidates.join('・')}）${detail.values ? 'か values ' : ''}から、書いた意味に合うものを選ぶ。`;
+  const none = reference
+    ? '合うものがなければ、足りない宣言を足す。'
+    : '合うものがなければ選ばず、何を書くかを利用者に確かめる。';
   return {
     ...replaced,
     ...from,
@@ -400,7 +421,7 @@ export function fixFrom(
       to !== undefined
         ? `${label} ${current.raw} を ${to} に変える。${otherwise}`
         : candidates.length
-          ? `${label} ${current.raw} は使えない。候補（${candidates.join('・')}）から、書いた意味に合うものを選ぶ。${otherwise}`
+          ? `${label} ${current.raw} は使えない。${choices}${none}`
           : reference
             ? `${line ? '接続に' : `${attribute} に`}、宣言してある名前を書くか、足りない宣言を足す。`
             : `${attribute} を、使える値のどれかに変える。`,
@@ -427,7 +448,7 @@ export function unknownAttributeFix(
   },
 ): DiagnosticFix {
   const names = Object.keys(specs).filter((key) => !place.keys.has(key));
-  const { best, candidates } = matching(name, names);
+  const { best, candidates } = matching(name, names, attributeCertainty(name, names, specs));
   const taken = custom !== undefined && place.keys.has(custom + name);
   const own =
     custom !== undefined && !taken && typeof place.values.get(name)?.value === 'string'
@@ -463,11 +484,11 @@ export function unknownAttributeFix(
     ...(to === undefined ? {} : { to }),
     ...(candidates.length ? { candidates } : {}),
     text:
-      to === own
+      to !== undefined && to === own
         ? `独自の情報として残すなら ${to} に変える。`
         : to !== undefined
           ? `属性名を ${name} から ${to} に変える。`
-          : `${name} は使えない。候補（${candidates.join('・')}）に同じ意味のものがあれば変える。${keep}`,
+          : `${name} は使えない。候補（${candidates.join('・')}）に同じ意味のものがあれば変える。なければ変えずに、書いてある情報をどこに残すか決める。${keep}`,
   };
 }
 
@@ -477,7 +498,11 @@ export function keywordFix(
   names: readonly string[],
   target: 'keyword' | 'type' = 'keyword',
 ): DiagnosticFix {
-  const { best: to, candidates } = matching(token.value, names, target === 'type');
+  const { best: to, candidates } = matching(
+    token.value,
+    names,
+    target === 'type' ? 'type' : 'word',
+  );
   return {
     action: candidates.length ? 'replace' : 'edit',
     target,
@@ -488,6 +513,10 @@ export function keywordFix(
     text:
       to !== undefined
         ? `${token.raw} を ${to} に変える。`
-        : `${(candidates.length ? candidates : names.slice(0, 10)).join('・')} のどれかを書く。`,
+        : candidates.length
+          ? `${token.raw} は使えない。候補（${candidates.join('・')}）に同じ意味のものがあれば変える。`
+          : names.length === 1
+            ? `ここに ${names[0]} を書く。`
+            : `${names.slice(0, 10).join('・')} のどれかを書く。`,
   };
 }

@@ -39,7 +39,7 @@ import {
 } from './core/model.js';
 import { serializeDSL } from './core/serialize.js';
 
-interface CatalogAttribute extends AttributeSpec {
+interface CatalogAttribute extends Omit<AttributeSpec, 'claim'> {
   name: string;
 }
 interface CatalogStatement extends Omit<StatementSpec, 'attributes'> {
@@ -89,7 +89,12 @@ export const diagramKinds = ['agreement', 'architecture', 'aws-board'] as const;
 export type DiagramKind = (typeof diagramKinds)[number];
 
 const listAttributes = (specs: AttributeSpecs): CatalogAttribute[] =>
-  Object.entries(specs).map(([name, spec]) => ({ name, ...spec }));
+  Object.entries(specs).map(([name, spec]) => {
+    // 直し方を決めるための内部の印は、一覧に出さない。
+    const attribute = { name, ...spec };
+    delete attribute.claim;
+    return attribute;
+  });
 const statement = (name: string, spec: StatementSpec): CatalogStatement => ({
   name,
   ...spec,
@@ -339,7 +344,7 @@ export function catalogNotices(
             // gcp.service-account のように、前の部分が正しければ、ほかのクラウドの種別を勧めない。
             !types.some((t) => t.startsWith(vendor(type))) || name.startsWith(vendor(type)),
         );
-    const to = certainName(type, near, true);
+    const to = certainName(type, near, 'type');
     const icon = attributes.icon;
     return [
       ...(near.length
@@ -389,7 +394,7 @@ function iconFix(
 ): DiagnosticFix {
   const at = { line: 1, column: 1 };
   const { location, ...fix } = fixFrom(
-    { attribute: 'icon', names: iconTypes },
+    { attribute: 'icon', names: iconTypes, bundled: true },
     {
       owner: resource.id,
       specs: resourceAttributes,
