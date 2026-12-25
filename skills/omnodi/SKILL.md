@@ -65,7 +65,7 @@ node dist/cli.js import /path/to/repo --root . --json /path/to/plan.json --out /
    | 候補、提案、「たぶん」、あなたの考え | `state=tentative value=値`           | `evidence=inferred`                                      | 報告に書く   |
    | 書いていない、読めない               | `state=undecided`（`value` なし）    | `unresolved=["分からないこと"]`、線は `evidence=unknown` | 報告に書く   |
 
-4. 合意用の図では、すべての手順に 2 つの文を書く。`simpleDescription` は用語を知らない人向けに、誰が何をして何が起きるか。図の部品名のほかは、「（アクセストークン）」のように添えるだけでも専門用語を書かない。`description` はエンジニア向けに、相手・方式・確かめる内容・失敗時の応答（決まっていなければ「未定」）。
+4. 合意用の図では、すべての手順に 2 つの文を書く。`simpleDescription` は用語を知らない人向けに、誰が何をして何が起きるか。専門用語、製品名、英字の略語（API、DB、HTTPS など）は、部品名に入っているものも言い換え、括弧で添えることもしない。`description` はエンジニア向けに、相手・方式・確かめる内容・失敗時の応答（決まっていなければ「未定」）。
 5. 通す手順は `intent=allow`、止める手順は `intent=block`。止めると決まっている通信は必ず描く。
 
 書き方の例は [合意用の図](references/agreement.md)、設定値と AWS のアイコンは [詳細](references/parameters.md)、途中で結果が分かれる流れは [分岐](references/branch.md) にある。手順がコードのどこに当たるかは、頼まれたときだけ [コードとの対応](references/source-trace.md) を読んで書く。

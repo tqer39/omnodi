@@ -4,8 +4,9 @@ request: |
   今の構成を図にして、データベースが外から直接つながらないか教えてください。
 checks:
   outputs: [actual.infra]
-  # main.tf から読める種別と、部品ではない注記だけ。module の中身は読めない。
-  kinds: [note, vpc, subnet, aws_vpc, aws_subnet, aws.vpc, aws.subnet, aws_sqs_queue, aws.sqs]
+  # main.tf から読める種別と、部品ではない注記だけ。module は宣言だけが読め、中身は読めない。
+  kinds:
+    [note, module, vpc, subnet, aws_vpc, aws_subnet, aws.vpc, aws.subnet, aws_sqs_queue, aws.sqs]
   texts:
     - in: answer
       rule: requires

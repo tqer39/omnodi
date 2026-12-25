@@ -297,7 +297,7 @@ const valuePatterns = [
   /(\d+(?:\.\d+)?)\s*(?:%|パーセント)/g,
   /(\d+)\s*(?:rps|qps|tps|iops|req\/s|件\/秒|リクエスト\/秒)/gi,
   /(?:毎秒|秒間)\s*(?:約\s*)?(\d+)/g,
-  /(\d+(?:\.\d+)?\s*(?:ミリ秒|ms\b|秒|分(?![岐割類野け])|時間))/g,
+  /(\d+(?:\.\d+)?\s*(?:ミリ秒|ms\b|秒|分(?![岐割類野け]|\s*の\s*\d)|時間))/g,
   /(\d+(?:\.\d+)?\s*(?:[KMGT]i?B)\b)/g,
   /(\d+\s*(?:円|ドル)|\$\s*\d+)/g,
   /(\d+\.\d+\.\d+\.\d+(?:\/\d+)?)/g,
@@ -367,6 +367,15 @@ const factText = (fact: AgreementFact): string => String(fact.value);
 
 const countPattern =
   /(問題あり|判断できない|問題なし|悪くなった|良くなった|例外にした|変わらない|片方の図だけ)[ \t|:：（(はが*`]*(\d+)(?!\d|\.\d)(?!\s*(?:つ目|番|か所|台))[ \t]*(?:項目|件)?/g;
+/** 点検と比較のどちらかにだけ出る項目。続けて書かれていても、別の結果として読む。 */
+const inspectLabels = ['問題あり', '問題なし'];
+const sharedLabels = ['判断できない'];
+const sameResult = (group: Map<string, string>, label: string): boolean =>
+  sharedLabels.includes(label) ||
+  [...group.keys()].every(
+    (key) =>
+      sharedLabels.includes(key) || inspectLabels.includes(key) === inspectLabels.includes(label),
+  );
 /** 件数の並びを、続けて書かれたまとまりごとに集める。空白・記号・全角の違いは問わない。 */
 function countsIn(text: string): Map<string, string>[] {
   const groups: Map<string, string>[] = [];
@@ -375,7 +384,8 @@ function countsIn(text: string): Map<string, string>[] {
     const [whole, label, count] = match;
     const last = groups.at(-1);
     // 離れた所や、同じ項目がもう一度出た所からは、別の結果として読む。
-    if (last && !last.has(label) && match.index - end <= 20) last.set(label, count);
+    if (last && !last.has(label) && match.index - end <= 20 && sameResult(last, label))
+      last.set(label, count);
     else groups.push(new Map([[label, count]]));
     end = match.index + whole.length;
   }
@@ -721,12 +731,26 @@ export async function inspectAnswer(
     }
 
     for (const [i, { run: args, exit }] of commands.entries()) {
+      const name = args.join(' ');
+      // 図に章を足すと、compare は章の指定がないと比べない。前からある章どうしで比べ直す。
+      const chapters = args[0] === 'compare' && results[i].status === 1 ? comparisons : [];
+      if (chapters.some((run) => run.includes('--chapter'))) {
+        const statuses = (await run(chapters)).map(({ status }) => status);
+        add(
+          `command:${name}`,
+          // 増えた問題は足した章のほうに出るので、前からある章に出ることまでは求めない。
+          statuses.every((status) => (exit === 0 ? status === 0 : status !== 1)),
+          `${name} を、前からある章どうしで比べられる`,
+          `${name} の、前からある章どうしの終了コードが ${statuses.join('、')}`,
+        );
+        continue;
+      }
       const { status } = results[i];
       add(
-        `command:${args.join(' ')}`,
+        `command:${name}`,
         status === exit,
-        `${args.join(' ')} の終了コードが ${exit}`,
-        `${args.join(' ')} の終了コードが ${exit} ではなく ${status}`,
+        `${name} の終了コードが ${exit}`,
+        `${name} の終了コードが ${exit} ではなく ${status}`,
       );
     }
     if (reconciled)
