@@ -45,6 +45,12 @@ const settled = (page: Page) =>
           check();
         }),
     );
+/** 複数の指の操作を送る。touchEnd に渡すのは、離す指。 */
+async function touches(page: Page) {
+  const session = await page.context().newCDPSession(page);
+  return (type: 'touchStart' | 'touchEnd', touchPoints: { x: number; y: number; id: number }[]) =>
+    session.send('Input.dispatchTouchEvent', { type, touchPoints });
+}
 /** 図を大きく動かしてから差し替え、部品が出た瞬間か、図が動き出した瞬間に `press` を呼ぶ。 */
 async function replace(
   page: Page,
@@ -207,12 +213,7 @@ for (const [name, url] of viewers) {
     }) => {
       await page.goto(url);
       await expect(page.locator('.react-flow__node').first()).toBeVisible();
-      const touch = await page.context().newCDPSession(page);
-      // touchEnd に渡すのは、離す指。
-      const send = (
-        type: 'touchStart' | 'touchEnd',
-        touchPoints: { x: number; y: number; id: number }[],
-      ) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+      const send = await touches(page);
       for (let run = 0; run < 3; run++) {
         const pane = (await page.locator('.react-flow__pane').first().boundingBox())!;
         const y = pane.y + pane.height - 160;
@@ -232,6 +233,30 @@ for (const [name, url] of viewers) {
         expect(await settled(page), `${run} 回目：すべて離した後`).not.toBe(held);
       }
     });
+
+  test(`背景を押している間に別の指で拡大ボタンに触れたら、離した後に全体表示を続けない（${name}）`, async ({
+    page,
+  }) => {
+    await page.goto(url);
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    const send = await touches(page);
+    for (let run = 0; run < 3; run++) {
+      const pane = (await page.locator('.react-flow__pane').first().boundingBox())!;
+      const button = (await page.locator('.react-flow__controls-zoomin').boundingBox())!;
+      const held = { x: pane.x + 30, y: pane.y + pane.height - 160, id: 1 };
+      const other = { x: button.x + button.width / 2, y: button.y + button.height / 2, id: 2 };
+      await replace(page, run, '出た直後', async () => {
+        await send('touchStart', [held]);
+      });
+      await page.waitForTimeout(150);
+      const before = await transform(page);
+      await send('touchStart', [held, other]);
+      await send('touchEnd', [other]);
+      await send('touchEnd', [held]);
+      // 2 本目の指ではクリックにならず、図は動かない。位置の変化では、ボタンに触れたことを見分けられない。
+      expect(await settled(page), `${run} 回目`).toBe(before);
+    }
+  });
 
   test(`背景を押している間にホイールを回したら、離した後に全体表示を続けない（${name}）`, async ({
     page,
