@@ -214,7 +214,9 @@ SVG で受け付けるものと断るものは次のとおりです。
 文字は `path` に変換し、影やぼかしは使わない形に直すと受け付けられます。
 この条件は `src/assets/icon-data-url.ts` で確かめています。
 Chromium・Firefox・WebKit で同じ結果になることを手元で確かめました。CI で流すのは Chromium だけです。
-条件を変えるときは、`mise exec -- npx playwright install firefox webkit` のあと、
+そのため、Firefox と WebKit だけに出る違いは CI では見つかりません。
+この条件やアイコンを読み込む処理を変えるときと、Playwright やブラウザーを更新するときは、
+`mise exec -- npx playwright install firefox webkit` のあと、
 `mise exec -- npx playwright test tests/browser/icon-data-url.spec.ts tests/browser/icon-export.spec.ts --browser=all` で確かめてください。
 
 ### 公式配布物との一致
