@@ -404,6 +404,56 @@ test('pack の片方のファイルがなければ、見つからないコミッ
   await unverified(clone, design('a'.repeat(40)), '記録したコミットが clone にない');
 });
 
+test('pack の片方がフォルダーなら、見つからないコミットを clone にないとしない', async (t) => {
+  const { base, clone, write, commit } = setup(t);
+  const first = commit();
+  git(clone, 'gc', '-q');
+  write(file, 'changed\n');
+  commit();
+  const pack = join(clone, '.git/objects/pack');
+  for (const suffix of ['.idx', '.pack']) {
+    const path = join(
+      pack,
+      readdirSync(pack).find((name) => name.endsWith(suffix))!,
+    );
+    renameSync(path, join(base, 'saved'));
+    // 読む権限だけを確かめると、フォルダーも読めるものとして通る。
+    mkdirSync(path);
+    assert.match(
+      await rejectsWithoutPath(check(clone, design(first)), () => {}, [clone]),
+      undecided,
+    );
+    rmSync(path, { recursive: true });
+    renameSync(join(base, 'saved'), path);
+  }
+});
+
+test('種類の違う参照の代わりに packed-refs の古いコミットを HEAD とせず、照合不可にする', async (t) => {
+  const { base, clone, write, commit } = setup(t);
+  const first = commit();
+  git(clone, 'pack-refs', '--all');
+  // 参照が本当になければ、packed-refs を読む。
+  assert.equal((await check(clone, design(first))).matched, 1);
+  write(file, 'changed\n');
+  commit();
+  await unverified(clone, design(first), 'HEAD：行が足りない');
+  for (const [name, replace] of [
+    ['refs', (path: string) => writeFileSync(path, '')],
+    ['refs/heads', (path: string) => writeFileSync(path, '')],
+    ['refs/heads/main', (path: string) => mkdirSync(path)],
+  ] as const) {
+    const path = join(clone, '.git', name);
+    renameSync(path, join(base, 'saved'));
+    replace(path);
+    assert.match(
+      await rejectsWithoutPath(check(clone, design(first)), () => {}, [clone]),
+      /種類が違う/,
+    );
+    rmSync(path, { recursive: true });
+    renameSync(join(base, 'saved'), path);
+  }
+});
+
 test(
   '権限で読めない pack と参照は、ないものとして扱わず照合不可にする',
   { skip: cannotChmod && '権限で読めない状態を作れない環境' },

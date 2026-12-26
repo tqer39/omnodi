@@ -62,7 +62,10 @@ export function parseClones(args: string[]): Map<string, string> {
   return clones;
 }
 
-/** .git の中を、途中のシンボリックリンクもたどらずに読む。ない場合は undefined。 */
+/**
+ * .git の中を、途中のシンボリックリンクもたどらずに読む。ない場合は undefined。
+ * 種類が違うものをないとすると、packed-refs の古いコミットを HEAD としてしまう。
+ */
 async function readGitFile(git: string, path: string): Promise<string | undefined> {
   let current = git;
   const parts = path.split('/');
@@ -75,7 +78,8 @@ async function readGitFile(git: string, path: string): Promise<string | undefine
     if (!stat) return undefined;
     if (stat.isSymbolicLink())
       throw new Error('.git の中にシンボリックリンクがあるため読みません。');
-    if (index < parts.length - 1 ? !stat.isDirectory() : !stat.isFile()) return undefined;
+    if (index < parts.length - 1 ? !stat.isDirectory() : !stat.isFile())
+      throw new Error('.git の中に、ファイルとフォルダーの種類が違うものがあるため読みません。');
   }
   return readFile(current, 'utf8');
 }
@@ -188,8 +192,11 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
       const names = (await readdir(pack)).filter((name) => /\.(?:pack|idx)$/.test(name));
       const stems = new Set(names.map((name) => name.replace(/\.\w+$/, '')));
       for (const stem of stems)
-        for (const suffix of ['.pack', '.idx'])
-          await access(join(pack, stem + suffix), constants.R_OK);
+        for (const suffix of ['.pack', '.idx']) {
+          const path = join(pack, stem + suffix);
+          if (!(await lstat(path)).isFile()) return false;
+          await access(path, constants.R_OK);
+        }
       return true;
     } catch (error) {
       return (
