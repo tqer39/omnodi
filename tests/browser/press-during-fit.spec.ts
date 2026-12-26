@@ -9,6 +9,17 @@ const transform = (page: Page) =>
   page
     .locator('.react-flow__viewport')
     .evaluate((element) => (element as HTMLElement).style.transform);
+const recordPressedNode = (page: Page) =>
+  page.addInitScript(() =>
+    window.addEventListener(
+      'pointerdown',
+      (event) => {
+        const node = (event.target as Element).closest<HTMLElement>('.react-flow__node');
+        (window as unknown as { pressedNode?: string }).pressedNode = node?.dataset.id;
+      },
+      true,
+    ),
+  );
 /** 最後に押した所にあった部品の ID。 */
 const pressedNode = (page: Page) =>
   page.evaluate(() => (window as unknown as { pressedNode?: string }).pressedNode);
@@ -93,20 +104,11 @@ async function replace(
 
 for (const [name, url] of viewers) {
   for (const moment of ['出た直後', '移動中'] as const)
-    test(`自動の全体表示と重なっても、押した部品を選び、離した後に全体を表示する（${moment}・${name}）`, async ({
+    test(`自動の全体表示と重なっても、押した部品を選び、離した後も動かさない（${moment}・${name}）`, async ({
       page,
     }) => {
       test.setTimeout(60_000);
-      await page.addInitScript(() =>
-        window.addEventListener(
-          'pointerdown',
-          (event) => {
-            const node = (event.target as Element).closest<HTMLElement>('.react-flow__node');
-            (window as unknown as { pressedNode?: string }).pressedNode = node?.dataset.id;
-          },
-          true,
-        ),
-      );
+      await recordPressedNode(page);
       await page.goto(url);
       await expect(page.locator('.react-flow__node').first()).toBeVisible();
       // 動き出しと押す操作の前後は毎回変わるので、くり返して確かめる。動いている部品は、位置を測ってから押すまでに
@@ -128,19 +130,81 @@ for (const [name, url] of viewers) {
         expect(await transform(page), `${run} 回目：押している間は図を動かさない`).toBe(pressed);
         await page.mouse.up();
         await expect(page.locator('.detail-panel > h2')).toHaveText(`選択対象${run}`);
-        // 部品は選んだまま、止めていた全体表示を続ける。
-        const fitted = await settled(page);
-        const nodes = page.locator('.react-flow__node');
-        await expect(nodes).toHaveCount(2);
-        expect(fitted, `${run} 回目`).not.toBe(pressed);
-        const area = (await page.locator('.react-flow').boundingBox())!;
-        for (const node of await nodes.all()) {
-          const box = (await node.boundingBox())!;
-          expect(box.x).toBeGreaterThanOrEqual(area.x);
-          expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width);
-        }
+        // 続けて同じ所を押せるように、離した後も動かさない。
+        expect(await settled(page), `${run} 回目`).toBe(pressed);
       }
     });
+
+  for (const [action, holds, gap] of [
+    ['二度押し', 150, 150],
+    ['ゆっくりした二度押し', 150, 700],
+    ['ダブルクリック', 80, 250],
+  ] as const)
+    test(`自動の全体表示と重なっても、${action}で選択を失わない（${name}）`, async ({ page }) => {
+      test.setTimeout(60_000);
+      await recordPressedNode(page);
+      await page.goto(url);
+      await expect(page.locator('.react-flow__node').first()).toBeVisible();
+      let hits = 0;
+      for (let run = 0; hits < 5; run++) {
+        expect(run, '部品の上で押せた回が少なすぎる').toBeLessThan(15);
+        await replace(page, run, '出た直後', () => page.mouse.down());
+        const hit = (await pressedNode(page)) === 'api';
+        await page.waitForTimeout(holds);
+        await page.mouse.up();
+        if (!hit) continue;
+        hits++;
+        await expect(page.locator('.detail-panel > h2')).toHaveText(`選択対象${run}`);
+        await page.waitForTimeout(gap);
+        const clickCount = action === 'ダブルクリック' ? 2 : 1;
+        await page.mouse.down({ clickCount });
+        await page.waitForTimeout(holds);
+        await page.mouse.up({ clickCount });
+        expect(await pressedNode(page), `${run} 回目：二度目も同じ部品を押す`).toBe('api');
+        await settled(page);
+        await expect(page.locator('.detail-panel > h2')).toHaveText(`選択対象${run}`);
+      }
+    });
+
+  test(`自動の全体表示と重なって背景を押したら、離した後に全体を表示する（${name}）`, async ({
+    page,
+  }) => {
+    await page.goto(url);
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    for (let run = 0; run < 4; run++) {
+      const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+      await replace(page, run, '出た直後', async () => {
+        await page.mouse.move(pane.x + 30, pane.y + pane.height - 160);
+        await page.mouse.down();
+      });
+      await page.waitForTimeout(150);
+      const pressed = await transform(page);
+      await page.mouse.up();
+      expect(await settled(page), `${run} 回目`).not.toBe(pressed);
+      const nodes = page.locator('.react-flow__node');
+      await expect(nodes).toHaveCount(2);
+      const area = (await page.locator('.react-flow').boundingBox())!;
+      for (const node of await nodes.all()) {
+        const box = (await node.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(area.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width);
+      }
+    }
+  });
+
+  test(`フォーカスした部品を Enter と Space で選ぶ（${name}）`, async ({ page }) => {
+    await page.goto(url);
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    await replace(page, 0, '出た直後', async () => {});
+    await settled(page);
+    for (const [key, id, label] of [
+      ['Enter', 'api', '選択対象0'],
+      ['Space', 'other', '別のサービス'],
+    ] as const) {
+      await page.locator(`.react-flow__node[data-id="${id}"]`).press(key);
+      await expect(page.locator('.detail-panel > h2')).toHaveText(label);
+    }
+  });
 
   test(`自動の全体表示と重なって図を動かしたら、動かした位置を保つ（${name}）`, async ({
     page,

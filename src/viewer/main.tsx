@@ -732,7 +732,8 @@ function App() {
   const magnifierZoomRef = useRef(magnifierZoom);
   magnifierZoomRef.current = magnifierZoom;
   // 図を押している間に自動で動くと、押した所と離した所がずれ、選んだつもりの部品が選ばれない。
-  // 押している間は止め、離した後、利用者が図を動かしていなければ続ける。
+  // 押している間は止める。部品や矢印の上で離したら、同じ所を続けて押せるように、そのまま動かさない。
+  // 背景で離し、図も動かしていなければ、図が画面の外に残らないように続ける。
   const pressed = useRef<{ pointerId: number; viewport: Viewport } | undefined>(undefined);
   const runningFit = useRef<FitViewOptions<ResourceNode> | undefined>(undefined);
   const deferredFit = useRef<FitViewOptions<ResourceNode> | undefined>(undefined);
@@ -837,7 +838,7 @@ function App() {
       if (!press) return;
       pressed.current = undefined;
       runningFit.current = undefined;
-      // 離した直後のクリックで選び終えてから続ける。
+      // 離した直後のクリックを処理し終えてから続ける。
       requestAnimationFrame(() => {
         const options = deferredFit.current;
         if (!options || pressed.current) return;
@@ -846,7 +847,16 @@ function App() {
       });
     };
     const onPointerEnd = (event: PointerEvent) => {
-      if (event.pointerId === pressed.current?.pointerId) release();
+      if (event.pointerId !== pressed.current?.pointerId) return;
+      // タッチの event.target は押した時の要素のままなので、離した所の要素を調べる。
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      if (
+        event.type === 'pointerup' &&
+        hit?.closest('.react-flow') &&
+        !hit.classList.contains('react-flow__pane')
+      )
+        deferredFit.current = undefined;
+      release();
     };
     element.addEventListener('pointerdown', onPointerDown, true);
     element.addEventListener('wheel', onWheel, { capture: true, passive: true });
@@ -2716,6 +2726,15 @@ function App() {
             onNodeClick={(_, node) => {
               setSelectedEdge(undefined);
               setSelected(node.id);
+            }}
+            onKeyDown={(event) => {
+              // 部品の中のボタンの操作は、そのボタンに任せる。
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              if (!(event.target instanceof HTMLElement)) return;
+              if (!event.target.classList.contains('react-flow__node')) return;
+              event.preventDefault();
+              setSelectedEdge(undefined);
+              setSelected(event.target.dataset.id);
             }}
             onPaneClick={clearSelection}
             minZoom={magnifierZoom ?? 0.05}
