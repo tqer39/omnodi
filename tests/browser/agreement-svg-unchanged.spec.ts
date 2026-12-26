@@ -25,7 +25,7 @@ type Detail = (typeof details)[number];
 const plain: Detail[] = ['simple', 'full'];
 
 /**
- * 図ごとに書き出せる観点と詳しさ。合わせて 41 通り。
+ * 図ごとに書き出せる観点と詳しさ。合わせて 43 通り。
  * ここにない観点は「選べません」、ここにない source は「コードとの対応がありません」の誤りになる。
  */
 const cases: Record<string, Partial<Record<Perspective, Detail[]>>> = {
@@ -43,6 +43,7 @@ const cases: Record<string, Partial<Record<Perspective, Detail[]>>> = {
   [`${reviewDir}/network-3-return.infra`]: { network: plain },
   [`${reviewDir}/network-9-return.infra`]: { network: plain },
   [`${reviewDir}/region-corridors.infra`]: { network: plain },
+  [`${reviewDir}/search-limit.infra`]: { network: plain },
   [`${reviewDir}/self-column.infra`]: { process: plain },
   [`${reviewDir}/spacing-dense.infra`]: { process: plain },
   [`${reviewDir}/spacing-roadmap.infra`]: {
@@ -70,7 +71,7 @@ test('SVG を比べる図と保存した SVG に、一覧からの漏れや余�
       ),
     ),
   );
-  expect(files).toHaveLength(41);
+  expect(files).toHaveLength(43);
   if (!writing) expect(readdirSync(expectedDir).sort()).toEqual(files.sort());
 });
 

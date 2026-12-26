@@ -49,7 +49,7 @@ CI には入れていません。12 コアの手元で約 1 分、CPU 時間で�
 出力を意図して変える PR でも違いが出るので、合否の判定にも向きません。
 
 合意用の SVG の約束は、`tests/browser/agreement-svg-unchanged.spec.ts` が CI で守ります。
-`tests/fixtures/agreement-svg/expected` に保存した 41 件の SVG と、固定した Chromium と検査用の字体で書き出した SVG を、バイト単位で比べます。
+`tests/fixtures/agreement-svg/expected` に保存した 43 件の SVG と、固定した Chromium と検査用の字体で書き出した SVG を、バイト単位で比べます。
 意図して変えるときと、Playwright の更新で変わったときは、`mise run build` の後に次を実行し、変わった SVG を目で確かめてから、理由とともにコミットします。
 
 ```sh
