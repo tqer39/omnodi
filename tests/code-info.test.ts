@@ -593,6 +593,10 @@ test('値の取り出し先の名前は知らせず、引数に直書きした�
     'readFileSync("/run/secrets/db").toString("utf8").trim()',
     'loadFrom("DB_PASSWORD")',
     'decrypt(getSecret("DB_PASSWORD"))',
+    'getSecret({ SecretId: "prod/db" })',
+    'getSecret("prod/db", { region: "ap-northeast-1" })',
+    'getParameters(["prod/db", "prod/api"])',
+    'readFileSync("/run/secrets/db", { encoding: "utf8" })',
   ];
   for (const call of calls)
     for (const text of [`password = ${call}`, `password = var.a || ${call}`, `token: (${call})`])
@@ -607,6 +611,11 @@ test('値の取り出し先の名前は知らせず、引数に直書きした�
       (v) => `password = var.a || getBytes("${v}")`,
       (v) => `password = var.a || config("DB_PASSWORD", "${v}")`,
       (v) => `password = getSecret("DB_PASSWORD") || "${v}"`,
+      (v) => `password = config("DB", { default: "${v}" })`,
+      (v) => `password = var.a || config("DB",{a:{default:"${v}"}})`,
+      (v) => `password = config("DB", { default: var.a || "${v}" })`,
+      (v) => `password = config({ name: "DB", password: "${v}" })`,
+      (v) => `password = config("DB", ["${v}"])`,
     ],
     [...written, 'hunter2', 'changeme'],
   );
@@ -624,6 +633,8 @@ test('方式を指定する引数の名前は、伏せる語に入れない', ()
     'signature = crypto.createHmac("sha256", var.key).update(var.a, "utf8").digest("base64")',
     'password = readFileSync("/run/secrets/db", "utf8")',
     'password = b64decode(var.b).decode("utf8")',
+    'password = var.a || Buffer.from(raw,"base64")',
+    `signature = createHmac("sha256", var.key)${'.update(var.a)'.repeat(40)}.digest("base64")`,
   ]) {
     assert.equal(scanCredentials(label).found, false, label);
     // 位置のない JSON でも、部品ごとの場所が分かる。
@@ -665,6 +676,8 @@ test('値を渡す引数に書いた方式の名前は、値として知らせ�
     (v) => `password = var.a == "${v}" ? var.b : var.c`,
     (v) => `password = "${v}" == var.a ? var.b : var.c`,
     (v) => `password = var.a.includes("${v}") ? var.b : var.c`,
+    (v) => `password = createHmac("${v}" == var.a ? var.b : var.c, var.key)`,
+    (v) => `password = Buffer.from(var.a, "${v}" == var.b ? var.c : var.d)`,
     (v) => `token: required ${v}`,
   ];
   for (const [forms, found] of [
