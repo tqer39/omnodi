@@ -92,9 +92,11 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
         const shared =
           Math.min(length, Math.max(project(b.a), project(b.b))) -
           Math.max(0, Math.min(project(b.a), project(b.b)));
-        const required = 16 + a.margin + b.margin;
+        const required = Math.max(24, 16 + a.margin + b.margin);
         if (shared > 1e-6 && distance < required - 1e-6)
-          overlapping.push(`主線 ${a.owner}/${b.owner} の空きが16px未満: ${distance}`);
+          overlapping.push(
+            `平行な線 ${a.owner}/${b.owner} の中心が24px未満または外縁の空きが16px未満: ${distance}`,
+          );
       }
     const failures: string[] = [...overlapping];
     // まとめた箱は、入っているどの部品の線の端にもなる。
@@ -142,6 +144,16 @@ export async function expectAgreementGeometry(page: Page): Promise<void> {
             .some((point, j) => segmentHits(line.points[j], point, bounds, line.margin))
         )
           failures.push(`${identify(label)} × 線 ${identify(line.element)}`);
+        else if (
+          label.matches('.step-badge') &&
+          line.edge !== label.closest('.edge') &&
+          line.points
+            .slice(1)
+            .some((point, j) => segmentHits(line.points[j], point, bounds, 16 + line.margin))
+        )
+          failures.push(
+            `番号札と別の線の外縁の空きが16px未満 ${identify(label)} × ${identify(line.element)}`,
+          );
         const end = line.points.at(-1)!;
         if (overlap(bounds, { x: end.x - 10, y: end.y - 10, width: 20, height: 20 }))
           failures.push(`${identify(label)} × 矢印 ${identify(line.element)}`);
