@@ -48,6 +48,12 @@ mise run outputs:diff -- --base v0.3.0 --head origin/main
 CI には入れていません。12 コアの手元で約 1 分、CPU 時間では約 8 分かかり、2 コアの CI ランナーでは 4 分を超える見込みです。
 出力を意図して変える PR でも違いが出るので、合否の判定にも向きません。
 
-合意用の SVG の約束は、今までどおり `tests/browser/agreement-svg-unchanged.spec.ts` が CI で守ります。
-意図して変えるときに `tests/fixtures/agreement-svg-revision.txt` の番号を増やす手順も変わりません。
+合意用の SVG の約束は、`tests/browser/agreement-svg-unchanged.spec.ts` が CI で守ります。
+`tests/fixtures/agreement-svg/expected` に保存した 41 件の SVG と、固定した Chromium と検査用の字体で書き出した SVG を、バイト単位で比べます。
+意図して変えるときと、Playwright の更新で変わったときは、`mise run build` の後に次を実行し、変わった SVG を目で確かめてから、理由とともにコミットします。
+
+```sh
+AGREEMENT_SVG_EXPECTED=write mise run test:browser agreement-svg-unchanged
+```
+
 この検査が見ない、ほかのコマンド、指定なしの `svg`、2 つ目以降の章、画面の HTML を、手元で補います。

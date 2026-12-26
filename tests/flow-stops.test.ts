@@ -1192,13 +1192,37 @@ test('分岐が多すぎる図は、一部の列だけで判定せず、時間�
   assert.match(over.points.unknown ?? '', /512 通りを超える/);
 });
 
-test('長い流れ（手順 2000 程度）と分岐の多い図でも、固まらず、落ちずに判定するか判断できないとする', () => {
+test('長い流れ（手順 2000 程度）と分岐の多い図でも、固まらず、落ちずに判定するか判断できないとする', (t) => {
+  // 判定と同じく、経路の部品を Set に集める計算を、決まった量だけ行う。
+  const ids = Array.from({ length: 1000 }, (_, i) => `c${i}`);
+  const reference = () => {
+    const started = performance.now();
+    for (let i = 0; i < 6000; i++) {
+      const parts = new Set<string>();
+      for (const id of ids) parts.add(id);
+    }
+    return performance.now() - started;
+  };
+  // 初回の最適化の時間を基準に含めない。
+  reference();
+  let before = reference();
+  let heaviest = 0;
   const timed = (list: BruteStep[]) => {
     const started = performance.now();
     const points = agreementSinglePoints(chapterOf(list));
     const time = performance.now() - started;
-    // 固まらないことを確かめる上限。CI は手元の 2 倍以上かかり、並行するテストでも揺れる。
-    assert.ok(time < 6000, `${time}ms`);
+    // ミリ秒の上限は、CI の遅さや並行するテストの混み具合だけで超える。直前と直後の決まった計算と比べ、
+    // その場の速さを打ち消す。
+    const after = reference();
+    const ratio = time / Math.max(before, after);
+    const summary = `${time.toFixed()}ms、基準 ${before.toFixed()}・${after.toFixed()}ms、比 ${ratio.toFixed(1)}`;
+    if (ratio > heaviest) {
+      heaviest = ratio;
+      t.diagnostic(`これまでで最も重い判定: ${summary}`);
+    }
+    // 最も重い判定で普段は 12 前後。たどる量や 1 手順の重さが 4 倍ほどになれば落ちる。
+    assert.ok(ratio < 40, summary);
+    before = after;
     return points;
   };
   // 200 部品を 10 周してから終点へ着く 2001 手順の一本道は、最後の部品と終点が全体停止。
