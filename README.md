@@ -188,7 +188,7 @@ node dist/cli.js dsl artifacts/terraform-model.json --out artifacts/terraform.in
 または `/viewer.html` から開きます。
 HTML は JavaScript・CSS・アイコンを同梱した単一ファイルで、直接開いてオフラインで操作できます。
 横ホイールと Shift＋縦ホイールで左右にパンし、通常の縦ホイールでズームします。
-矢印のラベルはクリックまたは Tab でフォーカスでき、Enter／Space でも選択できます。
+部品と矢印のラベルはクリックまたは Tab でフォーカスでき、Enter／Space でも選択できます。
 選択した接続の種類・属性・接続元／先・集約前の接続を右パネルで確認できます。
 外部 CDN や開発サーバーへの接続は不要です。
 モデル JSON、DSL、HTML の構成情報は閲覧者に見えます。共有前に内容を確認してください。
