@@ -51,7 +51,7 @@ export const isPlainWord = (word: string): boolean =>
   /^[a-z]+=./.test(word) ||
   /^[a-z_-]*(?:password|passwd|secret|token|key|credentials?)$/.test(word) ||
   word.includes('://');
-/** 文字コード・符号化・暗号方式の名前。秘密ではないと分かるので、値かもしれない語にも入れない。 */
+/** 文字コード・符号化・暗号方式の名前。同じ語を値にも書けるので、方式を指定する所でだけ使う。 */
 export const isMethodName = (word: string): boolean =>
   /^(?:utf-?(?:8|16|32)(?:-?[lb]e)?|ucs-?2|(?:us-)?ascii|latin-?1|iso-8859-\d{1,2}|shift[_-]?jis|euc-jp|windows-125\d|binary|hex|base(?:16|32|58|64)(?:-?url)?|gzip|deflate|(?:pbkdf2-?with-?)?(?:hmac|rsa|ecdsa)?[-_]?(?:with[-_]?)?sha[-_]?(?:1|224|256|384|512)(?:[-_]?with[-_]?(?:rsa|ecdsa))?|md5|aes-?(?:128|192|256)(?:[-_]?(?:gcm|cbc|ctr|ecb))?|chacha20(?:[-_]?poly1305)?|[ex]d?25519|[hrep]s(?:256|384|512))$/i.test(
     word,
