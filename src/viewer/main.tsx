@@ -815,7 +815,8 @@ function App() {
     const element = canvas.current;
     if (!element) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0 || !(event.target instanceof Element)) return;
+      // 2 本目の指で上書きすると、1 本目で押している間に移動を続けてしまう。
+      if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
       if (!event.target.closest('.react-flow')) return;
       // 拡大・全体表示・ミニマップの操作は、自動の移動より優先し、後から続けない。
       if (event.target.closest('.react-flow__panel')) {
@@ -832,6 +833,7 @@ function App() {
     };
     const onWheel = () => {
       runningFit.current = undefined;
+      deferredFit.current = undefined;
     };
     const release = () => {
       const press = pressed.current;

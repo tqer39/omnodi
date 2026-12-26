@@ -5,9 +5,11 @@ const viewers = [
   ['開発画面', `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`],
   ['HTML', 'file://' + resolve('artifacts/saas.html')],
 ] as const;
+// ルーペの間は図が 2 つあり、本体が先にある。
 const transform = (page: Page) =>
   page
     .locator('.react-flow__viewport')
+    .first()
     .evaluate((element) => (element as HTMLElement).style.transform);
 const recordPressedNode = (page: Page) =>
   page.addInitScript(() =>
@@ -25,21 +27,24 @@ const pressedNode = (page: Page) =>
   page.evaluate(() => (window as unknown as { pressedNode?: string }).pressedNode);
 /** 10 コマ続けて同じ位置になった図の位置。 */
 const settled = (page: Page) =>
-  page.locator('.react-flow__viewport').evaluate(
-    (element) =>
-      new Promise<string>((done) => {
-        let last = '';
-        let still = 0;
-        const check = () => {
-          const now = (element as HTMLElement).style.transform;
-          still = now === last ? still + 1 : 0;
-          last = now;
-          if (still >= 10) done(now);
-          else requestAnimationFrame(check);
-        };
-        check();
-      }),
-  );
+  page
+    .locator('.react-flow__viewport')
+    .first()
+    .evaluate(
+      (element) =>
+        new Promise<string>((done) => {
+          let last = '';
+          let still = 0;
+          const check = () => {
+            const now = (element as HTMLElement).style.transform;
+            still = now === last ? still + 1 : 0;
+            last = now;
+            if (still >= 10) done(now);
+            else requestAnimationFrame(check);
+          };
+          check();
+        }),
+    );
 /** 図を大きく動かしてから差し替え、部品が出た瞬間か、図が動き出した瞬間に `press` を呼ぶ。 */
 async function replace(
   page: Page,
@@ -47,7 +52,7 @@ async function replace(
   moment: '出た直後' | '移動中',
   press: (at: { x: number; y: number }) => Promise<void>,
 ) {
-  const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+  const pane = (await page.locator('.react-flow__pane').first().boundingBox())!;
   await settled(page);
   // 差し替えた部品が、動き出す前から画面の中に見える向きへ寄せる。
   await page.mouse.move(pane.x + 30, pane.y + pane.height - 160);
@@ -57,6 +62,7 @@ async function replace(
   // 同じ形の図へ差し替えるので、前の部品の上に置いておけば、出た瞬間にそのまま押せる。
   const before = await page
     .locator('.react-flow__node[data-id="api"] .resource-label')
+    .first()
     .boundingBox({ timeout: 1_000 })
     .catch(() => null);
   if (before) await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
@@ -172,7 +178,7 @@ for (const [name, url] of viewers) {
     await page.goto(url);
     await expect(page.locator('.react-flow__node').first()).toBeVisible();
     for (let run = 0; run < 4; run++) {
-      const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+      const pane = (await page.locator('.react-flow__pane').first().boundingBox())!;
       await replace(page, run, '出た直後', async () => {
         await page.mouse.move(pane.x + 30, pane.y + pane.height - 160);
         await page.mouse.down();
@@ -189,6 +195,56 @@ for (const [name, url] of viewers) {
         expect(box.x).toBeGreaterThanOrEqual(area.x);
         expect(box.x + box.width).toBeLessThanOrEqual(area.x + area.width);
       }
+    }
+  });
+
+  test(`背景を押している間に 2 本目の指を離しても、全体表示を続けない（${name}）`, async ({
+    page,
+  }) => {
+    await page.goto(url);
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    const touch = await page.context().newCDPSession(page);
+    const send = (
+      type: 'touchStart' | 'touchEnd',
+      touchPoints: { x: number; y: number; id: number }[],
+    ) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+    for (let run = 0; run < 3; run++) {
+      const pane = (await page.locator('.react-flow__pane').first().boundingBox())!;
+      const first = { x: pane.x + 30, y: pane.y + pane.height - 160, id: 1 };
+      const second = { x: pane.x + 90, y: pane.y + pane.height - 160, id: 2 };
+      await replace(page, run, '出た直後', async () => {
+        await send('touchStart', [first]);
+      });
+      await page.waitForTimeout(150);
+      const held = await transform(page);
+      await send('touchStart', [first, second]);
+      // touchEnd に渡すのは、離す指。
+      await send('touchEnd', [second]);
+      expect(await settled(page), `${run} 回目`).toBe(held);
+      await send('touchEnd', [first]);
+      await settled(page);
+    }
+  });
+
+  test(`背景を押している間にホイールを回したら、離した後に全体表示を続けない（${name}）`, async ({
+    page,
+  }) => {
+    await page.goto(url);
+    await expect(page.locator('.react-flow__node').first()).toBeVisible();
+    // ルーペの間は縦のホイールで図が動かないので、位置の変化では操作を見分けられない。
+    await page.getByRole('button', { name: 'ルーペ', exact: true }).click();
+    for (let run = 0; run < 3; run++) {
+      const pane = (await page.locator('.react-flow__pane').first().boundingBox())!;
+      await replace(page, run, '出た直後', async () => {
+        await page.mouse.move(pane.x + 30, pane.y + pane.height - 160);
+        await page.mouse.down();
+      });
+      await page.waitForTimeout(150);
+      const held = await transform(page);
+      await page.mouse.wheel(0, 100);
+      await page.waitForTimeout(100);
+      await page.mouse.up();
+      expect(await settled(page), `${run} 回目`).toBe(held);
     }
   });
 
@@ -212,7 +268,7 @@ for (const [name, url] of viewers) {
     await page.goto(url);
     await expect(page.locator('.react-flow__node').first()).toBeVisible();
     for (let run = 0; run < 4; run++) {
-      const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+      const pane = (await page.locator('.react-flow__pane').first().boundingBox())!;
       await replace(page, run, '出た直後', async () => {
         await page.mouse.move(pane.x + 30, pane.y + pane.height - 160);
         await page.mouse.down();
