@@ -328,6 +328,195 @@ test(
   },
 );
 
+const undecided = /git の読み取りに失敗/;
+const objectPath = (clone: string, object: string): string => {
+  const oid = git(clone, 'rev-parse', object);
+  return join(clone, '.git/objects', oid.slice(0, 2), oid.slice(2));
+};
+
+test('コミット・フォルダー・ファイルの内容が本当にないときだけ、clone にないとする', async (t) => {
+  const { clone, write, commit } = setup(t);
+  const first = commit();
+  write(file, 'changed\n');
+  commit();
+  for (const [object, reason] of [
+    [`${first}^{commit}`, '記録したコミットが clone にない'],
+    [`${first}^{tree}`, '記録したコミット：フォルダーの情報が clone にない'],
+    [`${first}:src`, '記録したコミット：フォルダーの情報が clone にない'],
+    [`${first}:${file}`, '記録したコミット：ファイルの内容が clone にない'],
+  ]) {
+    const path = objectPath(clone, object);
+    const saved = readFileSync(path);
+    rmSync(path);
+    await unverified(clone, design(first), reason);
+    writeFileSync(path, saved);
+  }
+});
+
+test('壊れたオブジェクトは、git の診断の形によらず照合不可にする', async (t) => {
+  const { clone, write, commit } = setup(t);
+  const first = commit();
+  write(file, 'changed\n');
+  commit();
+  const content = readFileSync(objectPath(clone, `${first}:${file}`));
+  for (const object of [
+    `${first}^{commit}`,
+    `${first}^{tree}`,
+    `${first}:src`,
+    `${first}:${file}`,
+  ]) {
+    const path = objectPath(clone, object);
+    const saved = readFileSync(path);
+    for (const damage of [
+      () => writeFileSync(path, ''),
+      () => writeFileSync(path, 'broken'),
+      // フォルダーに置き換わると、git は error: を出さず fatal: だけで失敗する。
+      () => mkdirSync(path),
+      // 別の種類のオブジェクトと入れ替わったフォルダーを、ないとしない。
+      ...(/tree|src$/.test(object) ? [() => writeFileSync(path, content)] : []),
+    ]) {
+      rmSync(path, { recursive: true });
+      damage();
+      assert.match(
+        await rejectsWithoutPath(check(clone, design(first)), () => {}, [clone]),
+        undecided,
+      );
+    }
+    rmSync(path, { recursive: true });
+    writeFileSync(path, saved);
+  }
+});
+
+test('pack の片方のファイルがなければ、見つからないコミットを clone にないとしない', async (t) => {
+  const { base, clone, write, commit } = setup(t);
+  const first = commit();
+  git(clone, 'gc', '-q');
+  write(file, 'changed\n');
+  commit();
+  const pack = join(clone, '.git/objects/pack');
+  for (const suffix of ['.idx', '.pack']) {
+    const name = readdirSync(pack).find((name) => name.endsWith(suffix))!;
+    renameSync(join(pack, name), join(base, name));
+    await assert.rejects(check(clone, design(first)), undecided);
+    renameSync(join(base, name), join(pack, name));
+  }
+  // pack がすべて読めれば、ないコミットは「ない」とする。
+  await unverified(clone, design('a'.repeat(40)), '記録したコミットが clone にない');
+});
+
+test('pack の片方がフォルダーなら、見つからないコミットを clone にないとしない', async (t) => {
+  const { base, clone, write, commit } = setup(t);
+  const first = commit();
+  git(clone, 'gc', '-q');
+  write(file, 'changed\n');
+  commit();
+  const pack = join(clone, '.git/objects/pack');
+  for (const suffix of ['.idx', '.pack']) {
+    const path = join(
+      pack,
+      readdirSync(pack).find((name) => name.endsWith(suffix))!,
+    );
+    renameSync(path, join(base, 'saved'));
+    // 読む権限だけを確かめると、フォルダーも読めるものとして通る。
+    mkdirSync(path);
+    assert.match(
+      await rejectsWithoutPath(check(clone, design(first)), () => {}, [clone]),
+      undecided,
+    );
+    rmSync(path, { recursive: true });
+    renameSync(join(base, 'saved'), path);
+  }
+});
+
+test('種類の違う参照の代わりに packed-refs の古いコミットを HEAD とせず、照合不可にする', async (t) => {
+  const { base, clone, write, commit } = setup(t);
+  const first = commit();
+  git(clone, 'pack-refs', '--all');
+  // 参照が本当になければ、packed-refs を読む。
+  assert.equal((await check(clone, design(first))).matched, 1);
+  write(file, 'changed\n');
+  commit();
+  await unverified(clone, design(first), 'HEAD：行が足りない');
+  for (const [name, replace] of [
+    ['refs', (path: string) => writeFileSync(path, '')],
+    ['refs/heads', (path: string) => writeFileSync(path, '')],
+    ['refs/heads/main', (path: string) => mkdirSync(path)],
+  ] as const) {
+    const path = join(clone, '.git', name);
+    renameSync(path, join(base, 'saved'));
+    replace(path);
+    assert.match(
+      await rejectsWithoutPath(check(clone, design(first)), () => {}, [clone]),
+      /種類が違う/,
+    );
+    rmSync(path, { recursive: true });
+    renameSync(join(base, 'saved'), path);
+  }
+});
+
+test(
+  '権限で読めない pack と参照は、ないものとして扱わず照合不可にする',
+  { skip: cannotChmod && '権限で読めない状態を作れない環境' },
+  async (t) => {
+    const { clone, write, commit } = setup(t);
+    const first = commit();
+    git(clone, 'gc', '-q');
+    // HEAD は pack の外のコミットにし、記録したコミットだけを pack に残す。
+    write(file, 'changed\n');
+    commit();
+    const pack = join(clone, '.git/objects/pack');
+    // git は読めない pack について何も知らせず、オブジェクトがないと答える。
+    for (const suffix of ['.idx', '.pack']) {
+      const path = join(
+        pack,
+        readdirSync(pack).find((name) => name.endsWith(suffix))!,
+      );
+      chmodSync(path, 0o000);
+      assert.match(
+        await rejectsWithoutPath(check(clone, design(first)), () => chmodSync(path, 0o444), [
+          clone,
+        ]),
+        undecided,
+      );
+    }
+    // 読めない参照の代わりに packed-refs の古いコミットを HEAD とすると、変化を見逃す。
+    const heads = join(clone, '.git/refs/heads');
+    chmodSync(heads, 0o000);
+    assert.match(
+      await rejectsWithoutPath(check(clone, design(first)), () => chmodSync(heads, 0o755), [clone]),
+      /読めないファイルかフォルダー/,
+    );
+  },
+);
+
+test(
+  'git が別の理由で失敗したら、CLI は未再確認（2）ではなく照合不可（1）で終わる',
+  { skip: process.platform === 'win32' && 'シェルの代わりの git を置けない環境' },
+  async (t) => {
+    const { base, clone, commit } = setup(t);
+    const input = join(base, 'design.infra');
+    writeFileSync(input, design(commit()));
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const bin = join(base, 'bin');
+    mkdirSync(bin);
+    for (const command of ['ls-tree -z', 'cat-file blob']) {
+      writeFileSync(
+        join(bin, 'git'),
+        `#!/bin/sh\ncase "$1 $2" in "${command}") echo 'fatal: Out of memory, malloc failed' >&2; exit 128 ;; esac\nexec '${real}' "$@"\n`,
+        { mode: 0o755 },
+      );
+      const result = spawnSync(
+        process.execPath,
+        ['--import', 'tsx', 'src/cli.ts', 'trace-check', input, '--clone', `site=${clone}`],
+        { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
+      );
+      assert.equal(result.status, 1, `${command}\n${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, undecided);
+      assert(!result.stderr.includes(clone), result.stderr);
+    }
+  },
+);
+
 test('clone の設定・フック・遅延取得から外部のコマンドを動かさない', async (t) => {
   const { base, clone, commit } = setup(t);
   const first = commit();

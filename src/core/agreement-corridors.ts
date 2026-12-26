@@ -376,9 +376,9 @@ function grid(
   };
 }
 
-/** 線ごとに専用の通路を割り当てる、横に長い退避配置。 */
+/** 探索せずに、線へ縦の通路を割り当てる退避配置。部品の大きさだけを格子の配置から受け取る。 */
 export function fallbackAgreement(base: AgreementMap): AgreementMap {
-  return assignedAgreement(grid(base, 960, 0, corridorGap(base)));
+  return assignedAgreement(grid(base, 960));
 }
 
 function corridorGap(base: AgreementMap): number {
@@ -403,7 +403,7 @@ function lineBundles(base: AgreementMap): Map<string, number[]> {
 
 /**
  * 内容に合う箱を二次元に置き、有限の格子で空いている行・列の通路を使う配置。
- * 予算内に見つからなければ、横へ広がる退避配置にせず undefined を返す。
+ * 予算内に見つからなければ、退避配置にせず undefined を返す。
  */
 export function routedAgreement(base: AgreementMap): AgreementMap | undefined {
   const bundleCount = lineBundles(base).size;
@@ -422,7 +422,7 @@ export function routedAgreement(base: AgreementMap): AgreementMap | undefined {
     !base.escapes &&
     base.groups.length > 0 &&
     base.steps.some((s) => s.intent !== 'block' && groupOf.get(s.source) === groupOf.get(s.target));
-  // 横へ広がる退避配置の前に、列を減らして行を足す配置を試す。それでも通らなければ、
+  // 退避配置の前に、列を減らして行を足す配置を試す。それでも通らなければ、
   // 最後に区画内の部品の順を逆にした配置も試す。記述順と列数を保つ配置を優先する。
   // どの配置も同じ間隔の検査で確かめる。
   const attempts = [
