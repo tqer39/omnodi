@@ -581,6 +581,116 @@ test('関数の引数・比較の相手・方式の名前の後ろでも、秘�
     assert.doesNotMatch(scanCredentials(text).masked, /…"|… |…$/, text);
 });
 
+test('値の取り出し先の名前は知らせず、引数に直書きした値は見つける', () => {
+  const calls = [
+    'getSecret("DB_PASSWORD")',
+    'vault.read("secret/db")',
+    'config("DB_PASSWORD")',
+    'config("db.password")',
+    'getSecret("prod/db-password")',
+    'secrets.get_secret_value("arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:db")',
+    'readFileSync("/run/secrets/db", "utf8")',
+    'readFileSync("/run/secrets/db").toString("utf8").trim()',
+    'loadFrom("DB_PASSWORD")',
+    'decrypt(getSecret("DB_PASSWORD"))',
+    'getSecret({ SecretId: "prod/db" })',
+    'getSecret("prod/db", { region: "ap-northeast-1" })',
+    'getParameters(["prod/db", "prod/api"])',
+    'readFileSync("/run/secrets/db", { encoding: "utf8" })',
+  ];
+  for (const call of calls)
+    for (const text of [`password = ${call}`, `password = var.a || ${call}`, `token: (${call})`])
+      assert.deepEqual([scanCredentials(text).found, maskCredentials(text)], [false, text], text);
+  findsAll(
+    [
+      (v) => `password = var.a || JSON.parse('"${v}"')`,
+      (v) => `password = JSON.parse('"${v}"')`,
+      (v) => `password = var.a || decodeURIComponent("${v}")`,
+      (v) => `password = decodeURIComponent("${v}")`,
+      (v) => `password = Buffer.from("${v}", "utf8").toString("base64")`,
+      (v) => `password = var.a || getBytes("${v}")`,
+      (v) => `password = var.a || config("DB_PASSWORD", "${v}")`,
+      (v) => `password = getSecret("DB_PASSWORD") || "${v}"`,
+      (v) => `password = config("DB", { default: "${v}" })`,
+      (v) => `password = var.a || config("DB",{a:{default:"${v}"}})`,
+      (v) => `password = config("DB", { default: var.a || "${v}" })`,
+      (v) => `password = config({ name: "DB", password: "${v}" })`,
+      (v) => `password = config("DB", ["${v}"])`,
+    ],
+    [...written, 'hunter2', 'changeme'],
+  );
+  findsAll(
+    [(v) => `password = var.a || getSecret("${v}")`, (v) => `password = config("${v}")`],
+    [mixed, 'hunter2'],
+  );
+});
+
+/** 文字コード・符号化・暗号・認証の方式の名前。値として書くこともできる。 */
+const methodNames = ['base64', 'utf8', 'sha256', 'aes-256-gcm', 'HmacSHA256', 'md5', 'bcrypt'];
+test('方式の名前は、値を渡す引数なら知らせ、どこに書いても同じ語の ID・属性名・ファイル名を伏せる', () => {
+  const warned: ((value: string) => string)[] = [
+    (v) => `password = config("DB_PASSWORD", "${v}")`,
+    (v) => `password = config("DB_PASSWORD","${v}")`,
+    (v) => `password = config("DB", { default: "${v}" })`,
+    (v) => `password = config("DB",{a:{default:"${v}"}})`,
+    (v) => `password = coalesce(var.a, "${v}")`,
+    (v) => `password = decodeURIComponent("${v}")`,
+    (v) => `password = var.a || decodeURIComponent("${v}")`,
+    (v) => `password = env("A", "${v}")`,
+    (v) => `password = tostring("${v}")`,
+    (v) => `password = Base64.decode("${v}")`,
+    (v) => `password = Base64.getDecoder().decode("${v}")`,
+    (v) => `password = var.a || Base64.getDecoder().decode("${v}")`,
+    (v) => `password = decoder(var.a).decode("${v}")`,
+    (v) => `password = codec().toString("${v}")`,
+    (v) => `password = Buffer.from("${v}")`,
+    (v) => `password = Buffer.from("${v}", "base64")`,
+    (v) => `password = Buffer.from([var.a, "${v}"])`,
+  ];
+  // 方式の指定と、説明とも読める書き方。
+  const quiet: typeof warned = [
+    (v) => `password = Buffer.from(var.b,"${v}").toString("${v}")`,
+    (v) => `password = var.a || Buffer.from(raw, "${v}").toString("${v}")`,
+    (v) => `signature = createHmac("${v}", var.key).digest("${v}")`,
+    (v) => `signature = createHmac("${v}", var.key)${'.update(var.a)'.repeat(40)}.digest("${v}")`,
+    (v) => `password = readFileSync("/run/secrets/db", "${v}")`,
+    (v) => `password = var.a == "${v}" ? var.b : var.c`,
+    (v) => `password = "${v}" == var.a ? var.b : var.c`,
+    (v) => `password = var.a.includes("${v}") ? var.b : var.c`,
+    (v) => `password = createHmac("${v}" == var.a ? var.b : var.c, var.key)`,
+    (v) => `password = Buffer.from(var.a, "${v}" == var.b ? var.c : var.d)`,
+    (v) => `token: required ${v}`,
+    (v) => `password is ${v}`,
+  ];
+  for (const [forms, found] of [
+    [warned, true],
+    [quiet, false],
+  ] as const)
+    for (const form of forms)
+      for (const v of methodNames) {
+        const text = form(v);
+        // 3 文字の語は、短すぎて値とみなさない。
+        if (v.length > 3) assert.equal(scanCredentials(text).found, found, text);
+        const placed = placeTexts([
+          {
+            kind: '部品',
+            id: `c_${v}`,
+            value: { label: text, [`meta.${v}`]: 'main.tf', file: `${v}.tf:12-28` },
+          },
+        ]);
+        const notices = [...textCredentialNotice(placed), ...textCodeNotice(placed.texts, placed)];
+        assert.ok(notices.some((n) => n.code === 'share.text-code'));
+        assert.doesNotMatch(JSON.stringify(notices), new RegExp(v), text);
+      }
+  // 代入の値そのものと、属性の値も同じ。資格情報のない文に出る方式の名前は伏せない。
+  for (const v of methodNames) {
+    for (const value of [{ label: `password = var.a || "${v}"` }, { 'meta.password': v }])
+      assert.equal(placeTexts([{ kind: '部品', id: 'a', value }]).shows(`c_${v}`), false, v);
+    const plain = placeTexts([{ kind: '部品', id: 'a', value: { label: `署名は ${v} で作る` } }]);
+    assert.equal(plain.shows(`c_${v}`), true, v);
+  }
+});
+
 /** 値かもしれないが、説明とも読めるので知らせない書き方。 */
 const doubted: ((value: string) => string)[] = [
   (v) => `token: refresh "${v}"`,
@@ -597,6 +707,7 @@ const doubted: ((value: string) => string)[] = [
   (v) => `password = env("A") "${v}"`,
   (v) => `password = (var.a) ${v}`,
   (v) => `password = env("${v}")`,
+  (v) => `password = var.a || getSecret("prod/${v}")`,
 ];
 test('知らせない書き方の値も、同じ語の ID・属性名・ファイル名として、ほかの知らせに写さない', () => {
   for (const form of doubted) {
@@ -649,6 +760,23 @@ test('資格情報の多い図でも、伏せる処理は部品の数にほぼ�
     [
       '11 個以上に分かれる ID',
       (i) => `a-b-c-d-e-f-g-h-i-j-k-${i}`,
+      (id, i) => `${id} password=SENTINEL${i}`,
+    ],
+    [
+      'ほかの ID と同じ語しか持たない ID',
+      (i) =>
+        `api${Array.from({ length: 14 }, (_, bit) => `${(i >> bit) & 1 ? ':' : '-'}api`).join('')}`,
+      (id, i) => `${id} password=SENTINEL${i}`,
+    ],
+    [
+      'ID と同じ値',
+      (i) =>
+        `api${Array.from({ length: 14 }, (_, bit) => `${(i >> bit) & 1 ? ':' : '-'}api`).join('')}`,
+      (id) => `password="${id}"`,
+    ],
+    [
+      '日本語だけの ID',
+      (i) => [...String(i).padStart(5, '0')].map((n) => '東西南北春夏秋冬山川'[Number(n)]).join(''),
       (id, i) => `${id} password=SENTINEL${i}`,
     ],
     ['知らせない値', (i) => `api-${i}-`, (id, i) => `${id} token: refresh "hunter${i}"`],

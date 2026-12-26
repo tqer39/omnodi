@@ -4,7 +4,14 @@
  */
 import { isKnownAddress } from './code-terms.js';
 import type { SourceLocation } from './model.js';
-import { isPlainWord, looksBareSecret, looksRandom, looksSecret } from './secret-words.js';
+import {
+  isMethodName,
+  isPlainWord,
+  isStoreName,
+  looksBareSecret,
+  looksRandom,
+  looksSecret,
+} from './secret-words.js';
 
 /** つながった ASCII 文字。URL は日本語の文とつながって書かれることがある。パスワードには引用符も入り得る。 */
 const ascii = /[!-~]+/g;
@@ -133,8 +140,35 @@ const passing =
 /** 引数が値にならず、比べる相手になる関数。 */
 const predicate =
   /(?:^|\.)(?:includes|contains|has|startsWith|endsWith|equals|indexOf|test|match)$/i;
-/** Buffer.from(値, "base64") のような、値の表し方の名前。 */
-const encoding = /^(?:utf-?(?:8|16)(?:le|be)?|base64(?:url)?|latin1|ascii|binary)$/i;
+/** getSecret("名前") のように、引数の名前が指す場所から値を取り出す関数。getBytes("値") は除く。 */
+const retrieverVerb =
+  /(?:^|\.)(?:[Gg]et|[Rr]ead|[Ff]etch|[Ll]oad|[Ff]ind|[Ll]ookup|[Rr]esolve|[Rr]etrieve|[Aa]ccess)(?:[A-Z_]\w*)?$/;
+const retrieverNoun =
+  /(?:^|\.)(?:readfile|config|settings?|secrets?|credentials?|param(?:eter)?s?|property|ssm|vault|keyring|keychain|file|open|require)$/i;
+const isRetriever = (name: string): boolean =>
+  (retrieverVerb.test(name) && !/(?:bytes|string|buffer)$/i.test(name)) || retrieverNoun.test(name);
+/** 関数を知らなくても、値の置き場所と分かる名前。DB_PASSWORD など。 */
+const isVariableName = (value: string): boolean =>
+  /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(value) && secretField.test(value);
+/**
+ * 文字コードや暗号方式の名前を受け取る引数。番号は 0 から数える。警告するかどうかだけに使う。
+ * ほかの引数に書いた「base64」は、既定値や変換元の値かもしれないので、値として扱う。
+ */
+const methodArguments: [name: RegExp, indexes: number[]][] = [
+  [new RegExp(`^${root}${member}{1,20}\\.toString$`), [0]],
+  [/(?:^|\.)(?:Buffer\.from|readFile(?:Sync)?)\(\)\.toString$/, [0]],
+  [/(?:^|\.)create(?:Hash|Hmac|Cipheriv|Decipheriv|Sign|Verify)$/, [0]],
+  [/(?:^|\.)create(?:Hash|Hmac)\(\)(?:\.update\(\))*\.digest$/, [0]],
+  [/(?:^|\.)create(?:Hash|Hmac|Sign|Verify)\(\)(?:\.update\(\))*\.update$/, [1]],
+  [/(?:^|\.)create(?:Cipheriv|Decipheriv)\(\)(?:\.update\(\))*\.update$/, [1, 2]],
+  [/(?:^|\.)create(?:Cipheriv|Decipheriv)\(\)(?:\.update\(\))*\.final$/, [0]],
+  [/(?:^|\.)(?:hashlib\.new|subtle\.digest|hash_hmac)$/, [0]],
+  [/(?:^|\.)(?:MessageDigest|Mac|Cipher|Signature|SecretKeyFactory)\.getInstance$/, [0]],
+  [/(?:^|\.)(?:Buffer\.from|readFile(?:Sync)?|createSecretKey|iconv\.(?:decode|encode))$/, [1]],
+  [/(?:^|\.)pbkdf2(?:Sync)?$/, [4]],
+];
+/** 項目の値が、既定値や資格情報だと分かる名前。 */
+const valueKey = /default|fallback|value$/i;
 const operator = /\|\|=?|\?\?=?|&&=?|[=!]==?|[<>]=?|[?:+|,]|(?:or|and|if|else)(?!\w)/iy;
 const comparison = /^(?:[=!]==?|[<>]=?|if)$/i;
 /** 「token: refresh 値」のように、方式の名前の後ろに続く語。 */
@@ -142,11 +176,13 @@ const following = /\s{1,3}(?:"([^"\n]{4,200})"|'([^'\n]{4,200})'|([\w$+/.~-][!-~
 const adjacent = /"([^"\n]{4,200})"|'([^'\n]{4,200})'|([\w$+/.~-][!-~]{3,})/y;
 /** 上限がないと、「password=」が空白なしで続く長い文で、終わりまで何度も読む。 */
 const word = /[!-~]{1,4000}/y;
+const argumentName = /[A-Za-z_$][\w$.]{0,200}(?=,)|\d{1,20}(?=,)/y;
 /** 上限で切れた値の続き。途中までしか隠さないと、残りが見える。 */
 const rest = /[!-~]*/y;
 /** ${PW:-値} の値は、閉じるかっこまで。 */
 const defaultRest = /[!-|~]*/y;
 const nextAssignment = new RegExp(`${assignment}(?!=)`, 'iy');
+const argumentEnd = /^\s*(?:[,)]|$)/;
 const closers = new Set(',;)}]"\'`\\');
 /** 語の後ろに付いた閉じる記号を除いた長さ。正規表現で除くと、記号が続く長い文で遅くなる。 */
 const bareLength = (value: string): number => {
@@ -163,6 +199,19 @@ const isCompared = (value: string, text: string, end: number): boolean => {
 };
 
 type Range = [from: number, to: number];
+/** 開いたかっこ。 */
+interface Opened {
+  /** 関数呼び出しなら、その名前。 */
+  name: string;
+  /** 中を読み始める位置。 */
+  from: number;
+  /** 何番目の引数を読んでいるか。 */
+  index: number;
+  /** 関数の引数に書いた配列かオブジェクトなら、閉じる記号と、それを置いた引数の種類。 */
+  list?: { end: ']' | '}'; sign: string };
+  /** オブジェクトの、いま読んでいる項目の名前。 */
+  key?: string;
+}
 interface Written {
   /** 値とみなして、知らせる所。 */
   literals: Range[];
@@ -181,8 +230,7 @@ function readExpression(
 ): Written & { onlyReferences: boolean } {
   const literals: Range[] = [];
   const doubts: Range[] = [];
-  /** 開いたかっこ。関数呼び出しなら、その名前。 */
-  const opened: string[] = [];
+  const opened: Opened[] = [];
   let at = start;
   let sign = '';
   /** 参照や記号で始まる式か。そうでなければ、方式の名前などの普通の語で始まる文。 */
@@ -199,21 +247,51 @@ function readExpression(
     if (match) at = pattern.lastIndex;
     return match;
   };
+  const push = (name: string): void => {
+    opened.push({ name, from: at, index: 0 });
+  };
+  const takeKey = (): void => {
+    const call = opened.at(-1);
+    if (call?.list?.end !== '}') return;
+    take(gap);
+    const key = take(/["']?([\w.-]{1,100})["']?\s{0,3}[=:](?!=)\s{0,3}/y);
+    call.key = key?.[1];
+    if (key) sign = 'property';
+  };
   const enter = (name: string): void => {
-    opened.push(name);
-    if (referenceCall.test(name)) references++;
-    else if (!passing.test(name)) known = false;
+    push(name);
+    // ほかの関数は、引数に参照があるときだけ、参照を加工する式とみなす。
+    if (referenceCall.test(name) || isRetriever(name)) references++;
     sign = passing.test(name) ? '||' : 'argument';
   };
+  /** createHmac("sha256", 参照) の「sha256」のように、方式を指定する引数か。from は引用符の後ろ。 */
+  const isMethod = (value: string, from: number): boolean => {
+    const call = opened.at(-1);
+    // 長い引数の後ろは読み返さず、値として扱う。関数が何重にも続く長い文で遅くなるため。
+    if (!call?.name || call.list || from - call.from > 2000 || !isMethodName(value)) return false;
+    const before = text.slice(call.from, from);
+    return (
+      /(?:^|,)\s*\\{0,3}["'`]$/.test(before.slice(-200)) &&
+      // 「"sha256" == var.kind ? …」のような式の一部は除く。
+      argumentEnd.test(text.slice(at, at + 200)) &&
+      methodArguments.some(
+        ([name, indexes]) => indexes.includes(call.index) && name.test(call.name),
+      )
+    );
+  };
   const isLiteral = (value: string, quoted: boolean): boolean => {
-    const name = opened.at(-1);
+    const { name, key } = opened.at(-1) ?? {};
     if (comparison.test(sign)) return looksRandom(value);
-    if (name && encoding.test(value)) return false;
+    // { region: "…" } のような設定と、{ default: "値" } を分ける。
+    if (key !== undefined && sign === 'property' && !valueKey.test(key) && !secretField.test(key))
+      return looksSecret(value);
     // 関数の引数。何をする関数か分からなければ、値とみなす。
-    if (name && (sign === 'argument' || sign === ',')) {
+    if (name && /^(?:argument|property|,)$/.test(sign)) {
       if (predicate.test(name)) return looksRandom(value);
       // 「env("名前")」の 1 つ目の引数は、値の置き場所の名前。
       if (sign === 'argument' && getter.test(name)) return looksRandom(value);
+      if (sign === 'argument' && isRetriever(name) && isStoreName(value)) return false;
+      if (isVariableName(value)) return false;
       return quoted || looksBareSecret(value);
     }
     if (sign === ',') return looksSecret(value);
@@ -222,8 +300,15 @@ function readExpression(
     return sign === '' || code === true || looksSecret(value);
   };
   const add = (value: string, from: number, quoted: boolean): void => {
-    if (value.length < 4 || isSymbol(value)) return;
+    if (isMethod(value, from)) {
+      references++;
+      return;
+    }
+    if (value.length < 4) return;
     const literal = isLiteral(value, quoted);
+    // 「sha256」は記号とみなす語だが、値を渡す引数に書いたものは値。
+    const isArgument = !!opened.at(-1)?.name && isMethodName(value);
+    if (isSymbol(value) && !(literal && isArgument)) return;
     if (!literal && !quoted && isPlainWord(value)) return;
     const cut = at - from >= 4000 && at === from + value.length;
     if (cut) take(quoted ? defaultRest : rest);
@@ -254,13 +339,22 @@ function readExpression(
     if (at >= text.length) break;
     if (!operand) {
       if (opened.length) grouped = true;
-      if (opened.length && take(close)) {
+      const list = opened.at(-1)?.list;
+      if (list && take(list.end === ']' ? /\]/y : /\}/y)) {
         opened.pop();
+        continue;
+      }
+      if (opened.length && !list && take(close)) {
+        const closed = opened.pop()!;
         grouped = true;
         const next = take(postfix);
         if (next?.[1]) {
-          const name = next[0].slice(0, -1);
-          opened.push(name);
+          // 何の結果に続く呼び出しかが分かるように、名前をつなぐ。
+          const name = `${closed.name.slice(-200)}()${next[0].slice(0, -1)}`.replace(
+            /(?:\.update\(\)){2,}/,
+            '.update()',
+          );
+          push(name);
           sign = passing.test(name) ? '||' : 'argument';
           operand = true;
         }
@@ -286,10 +380,17 @@ function readExpression(
       // 「required ? …」は、方式の名前で始まっていても式。
       if (sign === '?') code = true;
       if (sign === ',') {
+        const call = opened.at(-1);
+        if (call) call.index++;
         take(gap);
+        if (call?.list) {
+          sign = call.list.sign;
+          takeKey();
+          continue;
+        }
         // 次の項目の名前なら、この値の式は終わっている。関数の名前付きの引数は、値だけを読む。
         const key = /(?:\\?["'])?[\w.-]{1,100}(?:\\?["'])?\s{0,3}[=:](?!=)\s{0,3}/y;
-        if (take(key) && !opened.at(-1)) break;
+        if (take(key) && !opened.at(-1)?.name) break;
       }
       continue;
     }
@@ -306,7 +407,7 @@ function readExpression(
     nextAssignment.lastIndex = at;
     if (code !== undefined && nextAssignment.test(text)) break;
     if (take(defaultStart)) {
-      opened.push('');
+      push('');
       code ??= true;
       references++;
       sign = '||';
@@ -319,11 +420,20 @@ function readExpression(
       const raw = take(defaultValue)![1]!;
       const value = raw.slice(0, bareLength(raw));
       add(value, at - raw.length, true);
+    } else if (opened.at(-1)?.name && take(/[[{](?!\{)/y)) {
+      const { name } = opened.at(-1)!;
+      push(name);
+      const end = text[at - 1] === '[' ? ']' : '}';
+      opened.at(-1)!.list = { end, sign };
+      takeKey();
+      // 空の配列とオブジェクトには、語がない。
+      take(gap);
+      operand = text[at] !== end;
     } else if (take(symbol)) {
       code ??= true;
       references++;
     } else if (take(open)) {
-      opened.push('');
+      push('');
       code ??= true;
       operand = true;
     } else {
@@ -353,7 +463,8 @@ function readExpression(
         else known = false;
       } else {
         const from = at;
-        const whole = take(word)?.[0];
+        // 引数の中では、「raw,"base64"」を 1 つの語として読まない。
+        const whole = ((opened.at(-1)?.name && take(argumentName)) || take(word))?.[0];
         if (!whole) break;
         const value = whole.slice(0, bareLength(whole));
         if (!value) {
@@ -472,6 +583,29 @@ function hideRanges(text: string, ranges: Range[]): string {
   return shown + text.slice(end);
 }
 
+/** 警告しない書き方も含めて、資格情報を書く所があるか。 */
+const isAboutCredentials = (text: string): boolean =>
+  [
+    expressionStart,
+    stated,
+    dockerEnv,
+    element,
+    shortAuthorization,
+    cookie,
+    client,
+    shortOption,
+    login,
+    scheme,
+  ].some((pattern) => text.search(pattern) >= 0);
+/**
+ * 文に出る方式の名前を、書いた所によらずすべて置き換える。
+ * 「sha256」が方式か値かを読み違えると、同じ語の ID から値が分かるので、ここでは見分けない。
+ */
+const replaceMethods = (text: string, to: string): string =>
+  text.replace(/\w+(?:-\w+)*/g, (whole) =>
+    isMethodName(whole) ? to : whole.replace(/\w+/g, (part) => (isMethodName(part) ? to : part)),
+  );
+
 export interface Scanned {
   masked: string;
   /** 資格情報らしいものがあり、知らせるか。 */
@@ -565,7 +699,15 @@ export function scanCredentials(text: string): Scanned {
   const warned = found;
   const guarded =
     doubts.length || compares ? mask(hideRanges(text, [...literals, ...doubts]), true) : masked;
-  return { masked, found: warned, guarded };
+  // 「md5」のような 3 文字の語は、値の長さに足りない。長い語に置き換えて調べる。
+  return {
+    masked,
+    found: warned,
+    guarded:
+      warned || masked !== text || isAboutCredentials(replaceMethods(text, 'method0name'))
+        ? replaceMethods(guarded, '…')
+        : guarded,
+  };
 }
 export const maskCredentials = (text: string): string => scanCredentials(text).masked;
 

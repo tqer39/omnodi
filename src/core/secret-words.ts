@@ -51,3 +51,13 @@ export const isPlainWord = (word: string): boolean =>
   /^[a-z]+=./.test(word) ||
   /^[a-z_-]*(?:password|passwd|secret|token|key|credentials?)$/.test(word) ||
   word.includes('://');
+/** 文字コード・符号化・暗号・認証の方式の名前。同じ語を値にも書けるので、これだけで値ではないとみなさない。 */
+export const isMethodName = (word: string): boolean =>
+  /^(?:utf-?(?:8|16|32)(?:-?[lb]e)?|ucs-?2|(?:us-)?ascii|latin-?1|iso-8859-\d{1,2}|shift[_-]?jis|euc-jp|windows-125\d|binary|hex|base(?:16|32|58|64)(?:-?url)?|gzip|deflate|(?:pbkdf2-?with-?)?(?:hmac|rsa|ecdsa)?[-_]?(?:with[-_]?)?sha[-_]?(?:1|224|256|384|512)(?:[-_]?with[-_]?(?:rsa|ecdsa))?|md5|aes-?(?:128|192|256)(?:[-_]?(?:gcm|cbc|ctr|ecb))?|chacha20(?:[-_]?poly1305)?|[ex]d?25519|bcrypt|scrypt|argon2(?:id|i|d)?|pbkdf2|oidc|oauth2?|saml|jwt|[hrep]s(?:256|384|512))$/i.test(
+    word,
+  );
+/** 環境変数の名前、秘密の保存先のパス、設定の名前の形か。hunter2 のように、区切りがなく数字を含む語は除く。 */
+export const isStoreName = (word: string): boolean =>
+  !looksRandom(word) &&
+  (/^[A-Za-z]+$/.test(word) ||
+    (/^[\w./:~@+-]+$/.test(word) && /[A-Za-z]/.test(word) && /\w[./:_-]+\w/.test(word)));

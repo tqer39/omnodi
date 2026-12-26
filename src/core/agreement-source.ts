@@ -503,20 +503,25 @@ const uniqueText = (values: (string | undefined)[]): string[] => [
  * 値を出すのは、形の決まったリポジトリ・コミット・ファイル・アドレスだけにする。
  * API・関数名・説明は何でも書ける文なので、手順の ID で場所を示す。
  */
-function agreementSourceSummary(agreement: Agreement, { name, shows }: PlacedTexts): string[] {
+function agreementSourceSummary(
+  agreement: Agreement,
+  { name, shows, shown }: PlacedTexts,
+): string[] {
   const traced = agreementSteps(agreement).flatMap(({ trace, ...step }) =>
     trace ? [{ trace, step: name(step.id, step.location) }] : [],
   );
   const items = traced.flatMap(({ trace }) => trace.items);
+  // 1 件ずつ調べると件数だけ全文を読むので、先にまとめて調べる。
+  shown((agreement.sources ?? []).flatMap((source) => [source.repository, source.commit]));
   const row = (label: string, values: string[], unit = '件'): string[] =>
     values.length ? [`${label}（${values.length} ${unit}）：${values.join('、')}`] : [];
   /** 値を出せないものは、件数だけを伝える。 */
   const words = (label: string, values: string[], fixed: (value: string) => boolean): string[] => {
-    const shown = values.filter((value) => fixed(value) && shows(value));
-    const rest = values.length - shown.length;
+    const visible = shown(values.filter(fixed));
+    const rest = values.length - visible.length;
     return values.length
       ? [
-          `${label}（${values.length} 件）：${[...shown, ...(rest ? [`値を伏せたもの ${rest} 件`] : [])].join('、')}`,
+          `${label}（${values.length} 件）：${[...visible, ...(rest ? [`値を伏せたもの ${rest} 件`] : [])].join('、')}`,
         ]
       : [];
   };
@@ -630,7 +635,7 @@ function remainingSourceNotice(
     term.length >= 4 ? texts.filter(({ text: value }) => value.includes(term)) : [];
   return wordNotice(
     'share.text-removed',
-    words.filter((term) => placed.shows(term) && left(term).some((t) => t.masked === t.text)),
+    placed.shown(words).filter((term) => left(term).some((t) => t.masked === t.text)),
     uniqueText([...words, ...free].flatMap((term) => left(term).map((t) => t.place))),
   );
 }
