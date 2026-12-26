@@ -185,6 +185,37 @@ ZIP 内のパスとハッシュはマニフェストに記録し、月次更新�
 CLI の書き出しは `mise run build` で作る `dist/agreement-icons.json` から必要な分だけを読みます。
 画面から書き出すときも、開発サーバー（Vite）が URL で渡すアイコンを読み込んで埋め込み、
 共有 HTML と SVG に外部の参照を残しません。
+取得の失敗、画像でない応答、壊れた画像、通信の切断のときは書き出しを断り、画面に理由を示します。
+失敗は覚えないので、通信が戻れば同じ画面で書き出し直せます。既存画面の SVG・PNG・PDF の書き出しも同じです。
+
+### 書き出しに埋め込めるアイコンの条件
+
+開発サーバーから読み込むアイコンは、次の条件をすべて満たすものだけを埋め込みます。
+満たさないアイコンは、一部を取り除いて使うことはせず、書き出しごと断ります。同梱のアイコンはすべて満たします。
+同梱のアイコンを追加・更新するときも、この条件に合わせてください。
+
+- 形式は SVG か PNG で、応答の `Content-Type` も `image/svg+xml` か `image/png` であること。
+- 大きさは 256 KiB まで。取得から画像としての読み込みまでを 10 秒以内に終えること。
+- SVG は UTF-8 で、`xmlns` を書いた正しい XML であること。PNG は途中で切れていないこと。
+
+SVG で受け付けるものと断るものは次のとおりです。
+
+| 対象                      | 受け付ける                                                                          | 断る                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 図形                      | `path`、`rect`、`circle`、`ellipse`、`line`、`polyline`、`polygon`                  | 文字の `text`、画像の `image`（`data:` で埋め込んだ画像も含む）             |
+| まとまりと再利用          | `svg`、`g`、`defs`、`symbol`、`use`                                                 | `a`、`foreignObject`、SVG 以外の要素                                        |
+| 塗りと切り抜き            | `linearGradient`、`radialGradient`、`stop`、`pattern`、`marker`、`clipPath`、`mask` | `filter`                                                                    |
+| 説明と見た目              | `title`、`desc`、`style`                                                            | `script`、`animate` や `set` などの動き                                     |
+| 参照                      | 同じ SVG の中を指す `href="#id"`、`xlink:href="#id"`、`url(#id)`                    | 外部や `data:`・`javascript:` を指す参照、`xml:base`                        |
+| 属性の値と `style` の中身 | 右を含まないもの                                                                    | `@`（`@import` など）、`\`（エスケープ）、`image-set()`、`image()`、`src()` |
+| そのほか                  | コメント、XML 宣言                                                                  | `on` で始まる属性、`DOCTYPE`、`xml-stylesheet` などの処理命令               |
+
+「受け付ける」にない要素は、表に書いていないものも断ります。
+文字は `path` に変換し、影やぼかしは使わない形に直すと受け付けられます。
+この条件は `src/assets/icon-data-url.ts` で確かめています。
+Chromium・Firefox・WebKit で同じ結果になることを手元で確かめました。CI で流すのは Chromium だけです。
+条件を変えるときは、`mise exec -- npx playwright install firefox webkit` のあと、
+`mise exec -- npx playwright test tests/browser/icon-data-url.spec.ts tests/browser/icon-export.spec.ts --browser=all` で確かめてください。
 
 ### 公式配布物との一致
 

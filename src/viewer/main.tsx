@@ -73,6 +73,7 @@ import {
   type LayoutResult,
 } from '../core/model';
 import { getIcon, getIconHomepage } from '../assets/icons';
+import { iconDataURL } from '../assets/icon-data-url';
 import { getResourceIconType } from '../assets/resource-icons';
 import { getCountryFlag } from '../assets/flags';
 import { getRegionCountry, getResourceRegion } from '../assets/regions';
@@ -1682,13 +1683,7 @@ function App() {
             ),
           );
           if (!icon) return;
-          if (icon.startsWith('data:')) icons[resource.id] = icon;
-          else {
-            const response = await fetch(icon);
-            if (!response.ok) throw new Error('同梱アイコンを読み込めません。');
-            const text = await response.text();
-            icons[resource.id] = 'data:image/svg+xml,' + encodeURIComponent(text);
-          }
+          icons[resource.id] = icon.startsWith('data:') ? icon : await iconDataURL(icon);
         }),
       );
       const svg = renderSVG(
