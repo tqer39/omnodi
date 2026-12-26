@@ -9,6 +9,20 @@ const failures: [string, (route: Route) => Promise<void>, string][] = [
     (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><p>sample-error-body</p>' }),
     '（画像ではない応答）',
   ],
+  [
+    '壊れた SVG',
+    (r) => r.fulfill({ contentType: 'image/svg+xml', body: '<svg sample-error-body' }),
+    '（壊れた画像）',
+  ],
+  [
+    'コードを含む SVG',
+    (r) =>
+      r.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg"><script>/* sample-error-body */</script></svg>',
+      }),
+    '（使えない内容を含む画像）',
+  ],
   ['接続の切断', (r) => r.abort('connectionreset'), '（通信エラー）'],
 ];
 /** モジュールとしての読み込み（?import）は通し、書き出しのための取得だけを失敗させる。 */
