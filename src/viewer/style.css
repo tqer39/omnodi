@@ -661,6 +661,18 @@ textarea:focus-visible {
   border-color: #198779;
   box-shadow: 0 0 0 2px #198779;
 }
+/* 選択や関連の緑の枠、線の色と見分けられるように、白い縁で挟んだ濃紺の枠を部品から離して描く。
+   太さは倍率で割り、縮小しても画面上で同じに見せる。 */
+.react-flow .react-flow__node.react-flow__node:focus-visible,
+.react-flow .connection-label:focus-visible {
+  --focus-px: calc(1px / var(--viewport-zoom, 1));
+  outline: calc(3 * var(--focus-px)) solid #14213d;
+  outline-offset: calc(3 * var(--focus-px));
+  box-shadow: 0 0 0 calc(8 * var(--focus-px)) #fff;
+}
+.react-flow .react-flow__node.react-flow__node:focus-visible {
+  border-radius: 9px;
+}
 .react-flow__handle {
   opacity: 0;
   width: 4px;

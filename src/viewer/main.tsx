@@ -2717,7 +2717,13 @@ function App() {
               setSource(serializeDSL(next));
               setDiagram(next);
             }}
+            // 縮小してもフォーカスの枠が細くならないように、倍率を CSS へ渡す。描き直しは要らない。
+            onMove={(_, viewport) =>
+              canvas.current?.style.setProperty('--viewport-zoom', String(viewport.zoom))
+            }
             onNodesChange={onNodesChange}
+            // 矢印はラベルのボタンで選ぶ。線にも止まると、何も起きない Tab の停止が増える。
+            edgesFocusable={false}
             edges={renderedEdges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
