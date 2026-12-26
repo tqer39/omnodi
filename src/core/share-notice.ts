@@ -62,6 +62,13 @@ export interface PlacedTexts {
 }
 
 const unique = (items: string[]): string[] => [...new Set(items)];
+/** 区切りの記号と _ で分けた、連続する部分。「c_値」と「meta.値」の「値」も含む。 */
+const partsOf = (text: string): string[] => {
+  const words = [...text.matchAll(/[A-Za-z0-9]+/g)];
+  return words.flatMap((first, i) =>
+    words.slice(i, i + 10).map((last) => text.slice(first.index, last.index + last[0].length)),
+  );
+};
 /** ほかの語の一部ではなく、語の全体として含むか。 */
 const hasWord = (text: string, word: string): boolean =>
   text
@@ -69,21 +76,47 @@ const hasWord = (text: string, word: string): boolean =>
     .some(
       (before, i, all) => i + 1 < all.length && !/\w$/.test(before) && !/^\w/.test(all[i + 1]!),
     );
-/** 区切りの記号と _ で分けた、連続する部分。「c_値」と「meta.値」の「値」も含む。 */
-const partsOf = (word: string): string[] => {
-  const words = [...word.matchAll(/[A-Za-z0-9]+/g)];
-  return words.flatMap((first, i) =>
-    words.slice(i, i + 10).map((last) => word.slice(first.index, last.index + last[0].length)),
-  );
+/** 語が、どの文のどこにあるか。文の番号と位置で表す。 */
+type WordIndex = Map<string, [text: number, at: number][]>;
+const indexWords = (texts: string[]): WordIndex => {
+  const index: WordIndex = new Map();
+  for (const [i, text] of texts.entries())
+    for (const match of text.matchAll(/\w+/g)) {
+      const places = index.get(match[0]);
+      if (places) places.push([i, match.index]);
+      else index.set(match[0], [[i, match.index]]);
+    }
+  return index;
 };
-const hasPart = (text: string, part: string): boolean =>
-  text.includes(part) &&
-  text
-    .split(part)
-    .some(
-      (before, i, all) =>
-        i + 1 < all.length && !/[A-Za-z0-9]$/.test(before) && !/^[A-Za-z0-9]/.test(all[i + 1]!),
-    );
+/**
+ * ほかの語の一部ではなく、語の全体として含む文の番号。
+ * 語の中でいちばん出てくる所が少ない部分から探すので、文の数が増えても遅くならない。
+ */
+const textsWith = (word: string, texts: string[], index: WordIndex): Set<number> => {
+  let rarest: { offset: number; places: [number, number][] } | undefined;
+  for (const match of word.matchAll(/\w+/g)) {
+    const places = index.get(match[0]) ?? [];
+    if (!rarest || places.length < rarest.places.length) rarest = { offset: match.index, places };
+  }
+  const found = new Set<number>();
+  // JSON の ID は、記号や日本語だけでも書ける。索引にないので、全文を探す。
+  if (!rarest) {
+    for (const [i, text] of texts.entries()) if (hasWord(text, word)) found.add(i);
+    return found;
+  }
+  for (const [i, at] of rarest.places) {
+    const from = at - rarest.offset;
+    const text = texts[i]!;
+    if (
+      from >= 0 &&
+      text.startsWith(word, from) &&
+      !/\w/.test(text[from - 1] ?? '') &&
+      !/\w/.test(text[from + word.length] ?? '')
+    )
+      found.add(i);
+  }
+  return found;
+};
 const position = (at: SourceLocation | undefined): string =>
   at ? `${at.line} 行 ${at.column} 列` : '';
 const containers = ['attributes', 'items', 'sources', 'facts'];
@@ -99,25 +132,38 @@ export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedText
   const hidden = [
     ...found,
     ...namedTexts(context).map((item) => ({ item, ...scanNamed(item) })),
-  ].filter((f) => f.found);
+    // 知らせない所も、値かもしれないので、同じ語の ID は伏せる。
+  ].filter((f) => f.found || f.guarded !== f.masked);
+  /** 伏せると文から消える語。ID ごとに全文を探すと、資格情報の多い図で遅いため、一度だけ集める。 */
+  const collect = () => {
+    const [before, after] = [hidden.map((h) => h.item.text), hidden.map((h) => h.guarded)];
+    const parts = new Set<string>();
+    for (const [i, text] of before.entries()) {
+      const kept = new Set(partsOf(after[i]!));
+      for (const part of partsOf(text)) if (!kept.has(part)) parts.add(part);
+    }
+    const [beforeWords, afterWords] = [indexWords(before), indexWords(after)];
+    const hidesWhole = (word: string): boolean => {
+      const kept = textsWith(word, after, afterWords);
+      return [...textsWith(word, before, beforeWords)].some((i) => !kept.has(i));
+    };
+    return { parts, hidesWhole };
+  };
+  let secrets: ReturnType<typeof collect> | undefined;
   // 値と同じ語を ID や属性名にも書いていると、場所から値が分かる。
   const checked = new Map<string, boolean>();
   const shows = (word: string): boolean => {
     let shown = checked.get(word);
     if (shown === undefined) {
-      const parts = hidden.length ? partsOf(word) : [];
+      const { parts, hidesWhole } = (secrets ??= collect());
       shown =
         maskCredentials(word) === word &&
-        !hidden.some(
-          ({ item, masked }) =>
-            (hasWord(item.text, word) && !hasWord(masked, word)) ||
-            parts.some(
-              (text) =>
-                hasPart(item.text, text) &&
-                !hasPart(masked, text) &&
-                // 「password」のような情報の名前と短い部分は、値と同じでも値を表さない。
-                scanNamed({ name: 'password', text }).found,
-            ),
+        !hidesWhole(word) &&
+        !partsOf(word).some(
+          (text) =>
+            parts.has(text) &&
+            // 「password」のような情報の名前と短い部分は、値と同じでも値を表さない。
+            scanNamed({ name: 'password', text }).found,
         );
       checked.set(word, shown);
     }
@@ -135,7 +181,7 @@ export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedText
       : '';
   };
   return {
-    texts: found.map(({ owner, item, masked, found: secret }) => {
+    texts: found.map(({ owner, item, guarded, found: secret }) => {
       const at = position(item.at ?? owner.at);
       const id = owner.id === undefined ? '' : shows(owner.id) ? ` ${owner.id}` : name(owner.id);
       return {
@@ -143,7 +189,8 @@ export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedText
         path: item.path,
         place: `${owner.kind}${id}${attribute(item.path)}${at ? `（${at}）` : ''}`,
         secret,
-        masked,
+        // 値かもしれない所がある文からは、語を抜き出して見せない。
+        masked: guarded,
       };
     }),
     name,
