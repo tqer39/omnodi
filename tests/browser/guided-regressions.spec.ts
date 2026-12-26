@@ -1,4 +1,5 @@
 import { test, expect, type Page } from './fixtures';
+import { clickResource } from './settled-diagram';
 
 async function createApi(page: Page) {
   await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
@@ -169,7 +170,7 @@ test('同じ図でも履歴操作で説明中の接続がなくなると終了�
   users -> app
 }`),
   });
-  await page.locator('.react-flow__node[data-id="app"] .resource-label').click();
+  await clickResource(page.locator('.react-flow__node[data-id="app"]'));
   await page
     .getByRole('region', { name: '次に追加するリソース' })
     .getByRole('button', { name: 'S3 を追加', exact: true })

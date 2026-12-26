@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { test, expect } from './fixtures';
+import { clickResource } from './settled-diagram';
 
 for (const offline of [false, true])
   test(`リソース候補の追加・履歴・下書き保護 (${offline ? 'HTML' : '開発画面'})`, async ({
@@ -19,7 +20,7 @@ for (const offline of [false, true])
         'diagram "候補" version=1 { vpc network "VPC" { subnet subnet1 "Subnet" } }',
       ),
     });
-    await page.locator('.react-flow__node[data-id="subnet1"] .resource-label').click();
+    await clickResource(page.locator('.react-flow__node[data-id="subnet1"]'));
     const suggestions = page.getByRole('region', { name: '次に追加するリソース' });
     await expect(
       suggestions.getByRole('button', { name: 'EC2 を追加', exact: true }),
@@ -33,7 +34,7 @@ for (const offline of [false, true])
     await page.getByRole('button', { name: 'やり直す', exact: true }).click();
     await expect(editor).toHaveValue(/aws_ec2_1/);
     await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
-    await page.locator('.react-flow__node[data-id="subnet1"] .resource-label').click();
+    await clickResource(page.locator('.react-flow__node[data-id="subnet1"]'));
     await suggestions.getByRole('button', { name: 'ALB を追加', exact: true }).click();
     await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
     await expect(editor).toHaveValue(/aws\.alb aws_alb_1.*subnets=\["subnet1"\]/);
@@ -46,10 +47,10 @@ for (const offline of [false, true])
     await expect(page.locator('.diagnostics')).toHaveCount(0);
     await editor.fill(saved);
     await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
-    await page.locator('.react-flow__node[data-id="network"] .resource-label').click();
+    await clickResource(page.locator('.react-flow__node[data-id="network"]'));
     await suggestions.getByRole('button', { name: 'Security Group を追加', exact: true }).click();
     await expect(page.locator('.react-flow__node[data-id="sg_1"]')).toBeVisible();
-    await page.locator('.react-flow__node[data-id="network"] .resource-label').click();
+    await clickResource(page.locator('.react-flow__node[data-id="network"]'));
     await suggestions.getByRole('button', { name: 'Subnet を追加', exact: true }).click();
     await expect(page.locator('.resource-id')).toHaveText('subnet_1');
     await expect(
@@ -76,7 +77,7 @@ for (const offline of [false, true])
         'diagram "連続追加" version=1 { vpc network "VPC" { subnet start "Subnet" } }',
       ),
     });
-    await page.locator('.react-flow__node[data-id="start"] .resource-label').click();
+    await clickResource(page.locator('.react-flow__node[data-id="start"]'));
     await page.getByRole('button', { name: '詳細へ移動', exact: true }).click();
     const suggestions = page.getByRole('region', { name: '次に追加するリソース' });
     for (const [label, id] of [

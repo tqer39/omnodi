@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures';
 import { resolve } from 'node:path';
+import { clickResource } from './settled-diagram';
 
 for (const offline of [false, true]) {
   test(`汎用図の区画・矢印・分岐・因果編集 (${offline ? 'オフラインHTML' : '開発画面'})`, async ({
@@ -20,7 +21,7 @@ for (const offline of [false, true]) {
     await expect(order).toContainText('- status: OrderStatus');
     await expect(order).toContainText('+ confirm(): void');
     await expect(page.locator('.react-flow__edge-path[marker-start]')).toHaveCount(2);
-    await order.locator('.resource-label').click();
+    await clickResource(order);
     const form = page.getByRole('form', { name: 'リソース情報の編集' });
     await form.getByLabel('UML 属性', { exact: true }).fill('+ updated: boolean');
     await form.getByLabel('UML 操作', { exact: true }).focus();
@@ -114,7 +115,7 @@ for (const offline of [false, true]) {
       expect(geometry.heightFits).toBe(true);
       expect(geometry.offsets).toHaveLength(4);
       expect(geometry.offsets.every((offset) => offset < 4)).toBe(true);
-      await node.locator('.resource-label').click();
+      await clickResource(node);
       await expect(outline).toHaveCSS('stroke', 'rgb(25, 135, 121)');
       await expect(node.locator('.resource-card')).toHaveCSS('box-shadow', 'none');
       await page.getByRole('button', { name: '選択を解除', exact: true }).click();

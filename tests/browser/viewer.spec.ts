@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseDSL } from '../../src/core/parser';
+import { clickResource, settledDiagram } from './settled-diagram';
 
 async function setArrowShape(page: Page, shape: string): Promise<void> {
   await setDisplayOptions(page, true);
@@ -50,12 +51,12 @@ for (const offline of [false, true]) {
       detail.getByRole('button', { name: 'アカウントは未確定を未解決に戻す' }),
     ).toBeVisible();
     await page.getByRole('button', { name: '元に戻す', exact: true }).click();
-    await page.locator('.react-flow__node[data-id="api"] .resource-label').click();
+    await clickResource(page.locator('.react-flow__node[data-id="api"]'));
     await expect(
       detail.getByRole('button', { name: 'アカウントは未確定を解決済みにする' }),
     ).toBeVisible();
     await page.getByRole('button', { name: 'やり直す', exact: true }).click();
-    await page.locator('.react-flow__node[data-id="api"] .resource-label').click();
+    await clickResource(page.locator('.react-flow__node[data-id="api"]'));
     await detail.getByRole('button', { name: 'Subnet は未解決を解決済みにする' }).click();
     await expect(navigation).toHaveCount(0);
     const resolvedNavigation = page.locator('.resolved-navigation');
@@ -75,7 +76,7 @@ for (const offline of [false, true]) {
     await page.getByRole('button', { name: '診断を閉じる' }).click();
     await editor.fill(saved);
     await page.getByRole('button', { name: '解析して反映' }).click();
-    await page.locator('.react-flow__node[data-id="api"] .resource-label').click();
+    await clickResource(page.locator('.react-flow__node[data-id="api"]'));
     await expect(
       detail.getByRole('button', { name: 'アカウントは未確定を未解決に戻す' }),
     ).toBeVisible();
@@ -184,7 +185,7 @@ for (const offline of [false, true]) {
       ['users', 'external.user', '利用者・外部リソース'],
     ]) {
       const node = page.locator(`.react-flow__node[data-id="${id}"]`);
-      await node.locator('.resource-label').click();
+      await clickResource(node);
       await expect(picker.locator('.icon-group[open] summary')).toHaveText([
         new RegExp(`^${group}`),
       ]);
@@ -219,7 +220,7 @@ for (const offline of [false, true]) {
         'diagram "明示指定" {\n external.service selected "選択済み" icon=saas.zenn\n view service level=resource\n}',
       ),
     });
-    await page.locator('[data-id="selected"] .resource-label').click();
+    await clickResource(page.locator('[data-id="selected"]'));
     const selected = picker.getByRole('button', { name: 'saas.zenn', exact: true });
     await expect
       .poll(() =>
@@ -266,7 +267,7 @@ for (const offline of [false, true]) {
         'diagram "代替アイコン" {\n external.service unknown "汎用サービス"\n view service level=resource\n}',
       ),
     });
-    await page.locator('[data-id="unknown"] .resource-label').click();
+    await clickResource(page.locator('[data-id="unknown"]'));
     await expect(picker.locator('.icon-group[open]')).toHaveCount(0);
   });
   test(`表示アイコンの検索は選択を変えず、選択は自動反映・Undo/Redoできる (${offline ? 'HTML' : '開発画面'})`, async ({
@@ -280,7 +281,7 @@ for (const offline of [false, true]) {
         : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`,
     );
     const node = page.locator('.react-flow__node[data-id="api"]');
-    await node.locator('.resource-label').click();
+    await clickResource(node);
     const form = page.getByRole('form', { name: 'リソース情報の編集' });
     const search = form.getByLabel('表示アイコンを検索', { exact: true });
     const picker = form.getByRole('group', { name: '表示アイコン', exact: true });
@@ -354,7 +355,7 @@ for (const offline of [false, true]) {
     await expect(node.locator('.service-icon')).toHaveAttribute('src', originalIcon!);
     await page.getByRole('button', { name: 'やり直す', exact: true }).click();
     await expect(node.locator('.service-icon')).toHaveAttribute('src', selectedIcon!);
-    await node.locator('.resource-label').click();
+    await clickResource(node);
     await expect(picker.locator('.icon-group[open] summary')).toHaveText([/外部サービス・SaaS/]);
     await expect(picker.getByRole('button', { name: 'saas.github', exact: true })).toBeVisible();
     await picker.getByRole('button', { name: '種別から自動選択', exact: true }).click();
@@ -406,7 +407,7 @@ for (const offline of [false, true]) {
     );
     const node = page.locator('.react-flow__node[data-id="api"]');
     await expect(node).toBeVisible();
-    await node.locator('.resource-label').click();
+    await clickResource(node);
     const form = page.getByRole('form', { name: 'リソース情報の編集' });
     const undo = page.getByRole('button', { name: '元に戻す', exact: true });
     const redo = page.getByRole('button', { name: 'やり直す', exact: true });
@@ -435,7 +436,7 @@ for (const offline of [false, true]) {
     await expect(node).toContainText('Undo対象API');
     await expect(editor).toHaveValue(edited);
     await expect(viewport).toHaveAttribute('style', before!);
-    await node.locator('.resource-label').click();
+    await clickResource(node);
     await expect(form.getByLabel('名前', { exact: true })).toHaveValue('Undo対象API');
     await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
     await page
@@ -668,7 +669,7 @@ for (const offline of [false, true]) {
     );
     const node = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
     await expect(node('api')).toBeVisible();
-    await node('api').locator('.resource-label').click();
+    await clickResource(node('api'));
     const form = page.getByRole('form', { name: 'リソース情報の編集' });
     const add = async (key: string) => {
       await form.getByLabel('追加する属性', { exact: true }).fill(key);
@@ -717,6 +718,7 @@ for (const offline of [false, true]) {
       name: '編集したAPI → PostgreSQL: 通信 · tcp · 5432',
       exact: true,
     });
+    await settledDiagram(page);
     await edge.click();
     await page.locator('.connection-editor summary').click();
     const edgeForm = page.locator('.connection-editor form');
@@ -760,7 +762,7 @@ for (const offline of [false, true]) {
       ),
     });
     await expect(node('task')).toBeVisible();
-    await node('task').locator('.resource-label').click();
+    await clickResource(node('task'));
     await form.getByLabel('CPU (units)', { exact: true }).fill('1024');
     await blurEditor(page);
     await expect(page.locator('.detail-panel')).toContainText('design');
@@ -770,7 +772,7 @@ for (const offline of [false, true]) {
     expect(await dsl.inputValue()).toContain('address="aws_ecs_task_definition.main"');
     await page.getByRole('button', { name: '解析して反映', exact: true }).click();
     await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
-    await node('task').locator('.resource-label').click();
+    await clickResource(node('task'));
     await expect(page.locator('.detail-panel')).toContainText('aws_ecs_task_definition.main');
     await expect(form.getByLabel('CPU (units)', { exact: true })).toHaveValue('1024');
   });
@@ -814,7 +816,7 @@ for (const offline of [false, true]) {
     for (const shape of ['orthogonal', 'bezier']) {
       await setArrowShape(page, shape);
       for (const id of ['deploy_role', 'prod', 'tokyo']) {
-        await node(id).locator('.resource-label').click();
+        await clickResource(node(id));
         await expect(page.locator('.detail-panel > h2')).toHaveText(
           id === 'deploy_role' ? 'デプロイ IAM Role' : id === 'prod' ? '本番アカウント' : '東京',
         );
@@ -841,7 +843,7 @@ for (const offline of [false, true]) {
     await page.getByRole('button', { name: '解析して反映', exact: true }).click();
     await expect(page.locator('.canvas-footer')).toContainText('22 要素');
     await page.getByRole('button', { name: 'DSL を編集', exact: true }).click();
-    await node('deploy_role').locator('.resource-label').click();
+    await clickResource(node('deploy_role'));
     await expect.poll(inFront).toBe(true);
     await label.click();
     await expect(label).toHaveAttribute('aria-pressed', 'true');
@@ -1331,6 +1333,7 @@ for (const offline of [false, true]) {
         'diagram "集約接続" {\ngroup sources "送信元" {\naws.lambda a "A"\naws.lambda b "B"\n}\naws.rds target "接続先"\na -> target kind=traffic protocol=tcp port=5432\nb -> target kind=traffic protocol=tcp port=5432\n}',
       );
     await page.getByRole('button', { name: '解析して反映' }).click();
+    await settledDiagram(page);
     await page.getByRole('button', { name: '送信元を折りたたむ', exact: true }).click();
     const aggregated = page.getByRole('button', {
       name: '送信元 → 接続先: 通信 · tcp · 5432',
@@ -1802,7 +1805,7 @@ for (const offline of [false, true]) {
     for (const id of ['nginx', 'envoy']) {
       const node = page.locator(`.react-flow__node[data-id="${id}"]`);
       await expect(node.locator('.service-icon')).toHaveCount(1);
-      await node.locator('.resource-label').click();
+      await clickResource(node);
       await expect(page.getByLabel('サービス設定', { exact: true })).toHaveValue(/\n/);
     }
     const content = 'static_resources:\n# <script>window.configExecuted=true</script>\n';
