@@ -1,4 +1,6 @@
-const svgRoot = /^\s*(?:<\?xml[^>]*>\s*)?(?:(?:<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>]/i;
+// コメントの終わりを 1 通りに決め、コメントが続く応答でも判定を遅くしない。
+const svgRoot =
+  /^\s*(?:<\?xml[^>]*>\s*)?(?:(?:<!--(?:(?!-->)[\s\S])*-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>]/i;
 const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 /**
@@ -8,15 +10,13 @@ const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 export async function iconDataURL(url: string): Promise<string> {
   const failure = (reason: string | number, cause?: unknown) =>
     new Error(`アイコンを読み込めません（${reason}）：${url}`, { cause });
-  let response: Response;
-  let bytes: Uint8Array;
-  try {
-    response = await fetch(url);
-    bytes = new Uint8Array(await response.arrayBuffer());
-  } catch (cause) {
+  const disconnected = (cause: unknown): never => {
     throw failure('通信エラー', cause);
-  }
+  };
+  const response = await fetch(url).catch(disconnected);
+  // 失敗の応答は本文を待たない。本文が止まると、取り直しもできなくなる。
   if (!response.ok) throw failure(response.status);
+  const bytes = new Uint8Array(await response.arrayBuffer().catch(disconnected));
   const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
   if (type === 'image/svg+xml') {
     const text = new TextDecoder().decode(bytes);

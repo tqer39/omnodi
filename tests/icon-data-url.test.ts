@@ -74,3 +74,22 @@ test('アイコンの本文の途中で接続が切れても、取り直せる',
   await agreementIconsReady(['aws.kms']);
   assert.match(agreementIcon('aws.kms')!, /^data:image\/svg\+xml/);
 });
+
+test(
+  '失敗の応答は本文を待たずに断り、本文が止まっていても取り直せる',
+  { timeout: 5000 },
+  async (t) => {
+    registerAgreementIcons({ 'aws.kms': url });
+    answer(t, reply(new ReadableStream(), 'image/svg+xml', 503), reply(svg, 'image/svg+xml'));
+    await assert.rejects(agreementIconsReady(['aws.kms']), /（503）/);
+    await agreementIconsReady(['aws.kms']);
+    assert.match(agreementIcon('aws.kms')!, /^data:image\/svg\+xml/);
+  },
+);
+
+test('コメントが続く画像でない応答も、すぐに断る', async (t) => {
+  answer(t, reply('<!--x-->'.repeat(30) + '<html>', 'image/svg+xml'));
+  const start = performance.now();
+  await assert.rejects(iconDataURL(url), /画像ではない応答/);
+  assert.ok(performance.now() - start < 500);
+});
