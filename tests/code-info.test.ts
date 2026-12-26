@@ -367,10 +367,25 @@ test('参照の後ろに直書きした値は、普通の語に見えても見�
   findsAll([
     (v) => `token: process.env.A || ${v}`,
     (v) => `password = var.a ? ${v} : var.b`,
+    (v) => `password=env.A.concat("${v}")`,
     (v) => `token: refresh ${v}`,
     (v) => `token: refresh "${v}"`,
     (v) => `password: required "${v}"`,
   ]);
+  findsAll(
+    [(v) => `password = var.pin || ${v}`, (v) => `password = var.a ? var.b : ${v}`],
+    ['123456'],
+  );
+  findsAll([(v) => `password=env.A.replaceAll("prefix","${v}")`], ['hunter2']);
+  // 項が多い式でも、値が長くても、途中で打ち切らない。
+  findsAll([(v) => `password = ${'var.a || '.repeat(200)}"${v}"`]);
+  const long = 'Ab9x'.repeat(1200);
+  for (const text of [
+    `password = var.a || "${long}"`,
+    `password = var.a || ${long}`,
+    `password=\${PW:-${long}}`,
+  ])
+    assert.doesNotMatch(scanCredentials(text).masked, /Ab9x/, text.slice(0, 30));
   // 1 つの式に値が 2 つあれば、どちらも隠す。
   const { masked } = scanCredentials(`password = var.a == "prod" ? "${mixed}" : "SENTINEL"`);
   assert.equal(masked, 'password = var.a == "prod" ? "…" : "…"');
@@ -647,6 +662,13 @@ test('属性名や ID の一部に書いた資格情報と同じ語も、場所�
     { kind: '部品', id: 'b', value: { label: 'password=a_SENTINEL' } },
   ]);
   assert.deepEqual(['c_SENTINEL', 'c_a_SENTINEL', 'c_main'].map(shows), [false, false, true]);
+  // 値の一部が文のほかの所に残っていても、値の全体と同じ ID は伏せる。
+  const eleven = Array(11).fill('a').join('-');
+  for (const [id, label] of [
+    ['SENTINEL-', 'password=SENTINEL- SENTINEL'],
+    [eleven, `password=${eleven} ${eleven.slice(2)}`],
+  ])
+    assert.equal(placeTexts([{ kind: '部品', id, value: { label } }]).shows(id), false, id);
 });
 
 test('位置の形でない location は、場所に写さず、文として調べる', () => {

@@ -62,6 +62,13 @@ export interface PlacedTexts {
 }
 
 const unique = (items: string[]): string[] => [...new Set(items)];
+/** ほかの語の一部ではなく、語の全体として含むか。 */
+const hasWord = (text: string, word: string): boolean =>
+  text
+    .split(word)
+    .some(
+      (before, i, all) => i + 1 < all.length && !/\w$/.test(before) && !/^\w/.test(all[i + 1]!),
+    );
 /** 語を区切りの記号で分けた、連続する部分。長い語は、10 個ずつの部分で比べる。 */
 const spans = (text: string, unit: RegExp): string[] => {
   const words = [...text.matchAll(unit)];
@@ -108,6 +115,16 @@ export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedText
     }
     return { parts, wholes };
   };
+  let joined: string | undefined;
+  /** 端に記号がある語と長い語は、部分の一覧では表せない。文に出てくるときだけ、全体を探す。 */
+  const isHiddenWhole = (word: string): boolean => {
+    if (/^\w(?:.*\w)?$/s.test(word) && (word.match(/\w+/g)?.length ?? 0) <= 10) return false;
+    joined ??= hidden.map(({ item }) => item.text).join('\n');
+    return (
+      joined.includes(word) &&
+      hidden.some(({ item, masked }) => hasWord(item.text, word) && !hasWord(masked, word))
+    );
+  };
   // 値と同じ語を ID や属性名にも書いていると、場所から値が分かる。
   const checked = new Map<string, boolean>();
   const shows = (word: string): boolean => {
@@ -116,6 +133,7 @@ export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedText
       const { parts, wholes } = (secrets ??= collect());
       shown =
         maskCredentials(word) === word &&
+        !isHiddenWhole(word) &&
         !wholesOf(word).some((text) => wholes.has(text)) &&
         !partsOf(word).some(
           (text) =>

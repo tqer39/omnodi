@@ -18,9 +18,10 @@ const isShouted = (word: string): boolean =>
   !/^[A-Z]+\d*(?:[_-][A-Z]+\d*)+[^A-Za-z0-9]*$/.test(word);
 export const looksSecret = (word: string): boolean =>
   !word.includes('://') && (looksRandom(word) || isShouted(word));
-/** 値を置く所に、引用符なしで書いた語。hunter2 のような短い値も含め、文字だけの識別子は除く。 */
+/** 値を置く所に、引用符なしで書いた語。hunter2 や 123456 のような短い値も含め、文字だけの識別子は除く。 */
 export const looksBareSecret = (word: string): boolean =>
   looksSecret(word) ||
+  /^\d{4,}\W*$/.test(word) ||
   (!word.includes('://') &&
     !/^[a-z]+=./.test(word) &&
     /[A-Za-z]/.test(word) &&

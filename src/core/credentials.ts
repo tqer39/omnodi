@@ -104,11 +104,11 @@ const isStand = (value: string): boolean => {
 };
 
 /** 式を読むための語。どれも、読み始める位置から読む。 */
-const gap = /(?:\s{1,200}|\/\/[^\n]{0,2000}|#[^\n]{0,2000}|\/\*[\s\S]{0,2000}?\*\/){0,20}/y;
+const gap = /(?:\s{1,200}|\/\/[^\n]{0,500}|#[^\n]{0,500}|\/\*[\s\S]{0,500}?\*\/){0,20}/y;
 const string =
   /\\{1,3}(["'])([^"'\\]{0,2000})\\{1,3}\1|"((?:[^"\\]|\\.){0,4000})"|'((?:[^'\\]|\\.){0,4000})'|`((?:[^`\\]|\\.){0,4000})`/sy;
 const defaultStart = /\$\{\w{1,100}:[-=+]/y;
-const defaultValue = /["']?([^}\n]{0,500})/y;
+const defaultValue = /["']?([^}\n]{0,4000})/y;
 const symbol = /\$\{[\w.-]{1,100}\}|\$?\{\{\s{0,3}[\w.-]{1,100}\s{0,3}\}\}/y;
 const open = /\$?\{\{|\$\{|\(/y;
 const close = /\)|\}\}?/y;
@@ -127,15 +127,18 @@ const postfix = new RegExp(`${member}{1,20}(\\()?`, 'y');
 const referenceCall = new RegExp(`^(?:${root}${member}{1,20}|(?:os\\.|System\\.)?getenv|env)$`);
 /** 「env("名前", "値")」のように、2 つ目から後ろに既定値を取る関数。 */
 const getter = /(?:^|\.)(?:getenv|env|get|fetch|getOrDefault|getProperty|lookup)$/;
-/** どの引数も、そのまま値になる関数。 */
+/** どの引数も、そのまま値か値の一部になる関数。 */
 const passing =
-  /(?:^|\.)(?:coalesce|try|nvl|ifnull|default|string|str|tostring|trimspace|sensitive|nonsensitive)$/i;
+  /(?:^|\.)(?:coalesce|try|nvl|ifnull|default|string|str|tostring|trimspace|sensitive|nonsensitive|concat|replace|replaceall|format|append|prepend|padstart|padend)$/i;
 const operator = /\|\|=?|\?\?=?|&&=?|[=!]==?|[<>]=?|[?:+|,]|(?:or|and|if|else)(?!\w)/iy;
 const comparison = /^(?:[=!]==?|[<>]=?|if)$/i;
 /** 「token: refresh 値」のように、方式の名前の後ろに続く語。 */
 const following = /\s{1,3}(?:"([^"\n]{4,200})"|'([^'\n]{4,200})'|([\w$+/.~-][!-~]{3,}))/y;
 /** 上限がないと、「password=」が空白なしで続く長い文で、終わりまで何度も読む。 */
 const word = /[!-~]{1,4000}/y;
+/** 上限で切れた値の続き。途中までしか隠さないと、残りが見える。 */
+const rest = /[!-|~]*/y;
+const nextAssignment = new RegExp(`${assignment}(?!=)`, 'iy');
 const closers = new Set(',;)}]"\'`\\');
 /** 語の後ろに付いた閉じる記号を除いた長さ。正規表現で除くと、記号が続く長い文で遅くなる。 */
 const bareLength = (value: string): number => {
@@ -160,6 +163,7 @@ type Range = [from: number, to: number];
 function readExpression(
   text: string,
   start: number,
+  limit = text.length,
 ): { literals: Range[]; onlyReferences: boolean } {
   const literals: Range[] = [];
   /** 開いたかっこ。関数呼び出しなら、その名前。 */
@@ -196,11 +200,27 @@ function readExpression(
   };
   const add = (value: string, from: number, quoted: boolean): void => {
     if (!isLiteral(value, quoted)) return;
-    literals.push([from, from + value.length]);
+    if (at - from >= 4000 && at === from + value.length) take(rest);
+    literals.push([from, Math.max(from + value.length, value.length >= 4000 ? at : 0)]);
     known = false;
   };
-  // 式は短い。上限がないと、演算子が続く長い文で同じ所を何度も読む。
-  for (let count = 0; count < 80; count++) {
+  /** 上限より長い文字列は、閉じる引用符だけを探す。 */
+  const takeLongString = (): boolean => {
+    const mark = text[at]!;
+    if (!'"\'`'.includes(mark)) return false;
+    const from = at + 1;
+    let end = text.indexOf(mark, from + 4000);
+    while (end > 0 && text[end - 1] === '\\') end = text.indexOf(mark, end + 1);
+    if (end < 0) return false;
+    at = end + 1;
+    code ??= true;
+    if (isLiteral(text.slice(from, end), true)) {
+      literals.push([from, end]);
+      known = false;
+    }
+    return true;
+  };
+  while (at < limit) {
     take(gap);
     if (at >= text.length) break;
     if (!operand) {
@@ -234,6 +254,9 @@ function readExpression(
       continue;
     }
     operand = false;
+    // 次の代入は、そこから読み直す。ここで止めないと、代入が続く長い文で同じ所を何度も読む。
+    nextAssignment.lastIndex = at;
+    if (code !== undefined && nextAssignment.test(text)) break;
     if (take(defaultStart)) {
       opened.push('');
       code ??= true;
@@ -243,6 +266,8 @@ function readExpression(
         operand = true;
         continue;
       }
+      nextAssignment.lastIndex = at;
+      if (nextAssignment.test(text)) break;
       const raw = take(defaultValue)![1]!;
       const value = raw.slice(0, bareLength(raw));
       add(value, at - raw.length, true);
@@ -262,6 +287,7 @@ function readExpression(
         add(value, quoted.index + mark, true);
         continue;
       }
+      if (takeLongString()) continue;
       const called = take(call);
       if (called) {
         code ??= true;
@@ -345,8 +371,12 @@ const sessionName = /sess|sid$|auth|jwt|csrf|xsrf|remember/i;
 /** 代入の式の途中や、代入ではない書き方で、直書きした値の範囲。 */
 function writtenLiterals(text: string): Range[] {
   const ranges: Range[] = [];
-  for (const match of text.matchAll(expressionStart))
-    ranges.push(...readExpression(text, match.index + match[0].length).literals);
+  const starts = [...text.matchAll(expressionStart)];
+  // 後ろの 10 個目の代入までに限る。限らないと、代入が続く長い文で同じ所を何度も読む。
+  for (const [i, match] of starts.entries())
+    ranges.push(
+      ...readExpression(text, match.index + match[0].length, starts[i + 10]?.index).literals,
+    );
   const read = (pattern: RegExp, isValue: (value: string) => boolean): void => {
     for (const match of text.matchAll(pattern)) {
       const value = match[1]!;
