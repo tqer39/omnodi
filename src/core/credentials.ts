@@ -143,7 +143,9 @@ const adjacent = /"([^"\n]{4,200})"|'([^'\n]{4,200})'|([\w$+/.~-][!-~]{3,})/y;
 /** 上限がないと、「password=」が空白なしで続く長い文で、終わりまで何度も読む。 */
 const word = /[!-~]{1,4000}/y;
 /** 上限で切れた値の続き。途中までしか隠さないと、残りが見える。 */
-const rest = /[!-|~]*/y;
+const rest = /[!-~]*/y;
+/** ${PW:-値} の値は、閉じるかっこまで。 */
+const defaultRest = /[!-|~]*/y;
 const nextAssignment = new RegExp(`${assignment}(?!=)`, 'iy');
 const closers = new Set(',;)}]"\'`\\');
 /** 語の後ろに付いた閉じる記号を除いた長さ。正規表現で除くと、記号が続く長い文で遅くなる。 */
@@ -224,7 +226,7 @@ function readExpression(
     const literal = isLiteral(value, quoted);
     if (!literal && !quoted && isPlainWord(value)) return;
     const cut = at - from >= 4000 && at === from + value.length;
-    if (cut) take(rest);
+    if (cut) take(quoted ? defaultRest : rest);
     (literal ? literals : doubts).push([from, cut ? at : from + value.length]);
     if (literal) known = false;
   };
@@ -234,7 +236,13 @@ function readExpression(
     if (!'"\'`'.includes(mark)) return false;
     const from = at + 1;
     let end = text.indexOf(mark, from + 4000);
-    while (end > 0 && text[end - 1] === '\\') end = text.indexOf(mark, end + 1);
+    // 前の \ が奇数個のときだけ、引用符は文字の一部。
+    const isEscaped = (): boolean => {
+      let slashes = 0;
+      while (text[end - 1 - slashes] === '\\') slashes++;
+      return slashes % 2 === 1;
+    };
+    while (end > 0 && isEscaped()) end = text.indexOf(mark, end + 1);
     if (end < 0) return false;
     at = end + 1;
     code ??= true;

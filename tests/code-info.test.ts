@@ -386,6 +386,11 @@ test('参照の後ろに直書きした値は、普通の語に見えても見�
     `password=\${PW:-${long}}`,
   ])
     assert.doesNotMatch(scanCredentials(text).masked, /Ab9x/, text.slice(0, 30));
+  const braced = scanCredentials(`password = var.a || ${long}}hunter2`).masked;
+  assert.equal(braced, 'password = var.a || …');
+  // 値の最後の \\\\ は、閉じる引用符にかからない。
+  const slashed = scanCredentials(`password = var.a || "${long}\\\\" note "ok"`).masked;
+  assert.equal(slashed, 'password = var.a || "…" note "ok"');
   // 1 つの式に値が 2 つあれば、どちらも隠す。
   const { masked } = scanCredentials(`password = var.a == "prod" ? "${mixed}" : "SENTINEL"`);
   assert.equal(masked, 'password = var.a == "prod" ? "…" : "…"');
@@ -777,6 +782,9 @@ test('属性名や ID の一部に書いた資格情報と同じ語も、場所�
   for (const [id, label] of [
     ['SENTINEL-', 'password=SENTINEL- SENTINEL'],
     [eleven, `password=${eleven} ${eleven.slice(2)}`],
+    // JSON の ID は、記号や日本語だけでも書ける。
+    ['!!!!', 'password = var.a || "!!!!"'],
+    ['合言葉です', 'password = var.a || "合言葉です"'],
   ])
     assert.equal(placeTexts([{ kind: '部品', id, value: { label } }]).shows(id), false, id);
 });

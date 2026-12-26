@@ -69,6 +69,13 @@ const partsOf = (text: string): string[] => {
     words.slice(i, i + 10).map((last) => text.slice(first.index, last.index + last[0].length)),
   );
 };
+/** ほかの語の一部ではなく、語の全体として含むか。 */
+const hasWord = (text: string, word: string): boolean =>
+  text
+    .split(word)
+    .some(
+      (before, i, all) => i + 1 < all.length && !/\w$/.test(before) && !/^\w/.test(all[i + 1]!),
+    );
 /** 語が、どの文のどこにあるか。文の番号と位置で表す。 */
 type WordIndex = Map<string, [text: number, at: number][]>;
 const indexWords = (texts: string[]): WordIndex => {
@@ -92,8 +99,13 @@ const textsWith = (word: string, texts: string[], index: WordIndex): Set<number>
     if (!rarest || places.length < rarest.places.length) rarest = { offset: match.index, places };
   }
   const found = new Set<number>();
-  for (const [i, at] of rarest?.places ?? []) {
-    const from = at - rarest!.offset;
+  // JSON の ID は、記号や日本語だけでも書ける。索引にないので、全文を探す。
+  if (!rarest) {
+    for (const [i, text] of texts.entries()) if (hasWord(text, word)) found.add(i);
+    return found;
+  }
+  for (const [i, at] of rarest.places) {
+    const from = at - rarest.offset;
     const text = texts[i]!;
     if (
       from >= 0 &&
