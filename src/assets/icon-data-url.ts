@@ -118,23 +118,19 @@ async function load(url: string, signal: AbortSignal): Promise<string> {
  */
 export async function iconDataURL(url: string): Promise<string> {
   const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // 画像の読み込み（decode）は中断できないので、取得の中断とは別に、待つこと自体を期限で終える。
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new IconError('時間切れ')), timeoutMs);
+  });
   try {
-    return await load(url, controller.signal);
+    return await Promise.race([load(url, controller.signal), deadline]);
   } catch (cause) {
-    const reason = timedOut
-      ? '時間切れ'
-      : cause instanceof IconError
-        ? cause.message
-        : '通信エラー';
+    const reason = cause instanceof IconError ? cause.message : '通信エラー';
     throw new Error(`アイコンを読み込めません（${reason}）：${url}`, { cause });
   } finally {
     clearTimeout(timer);
-    // 断った応答の残りの本文を受け取り続けない。
+    // 断った応答や打ち切った応答の残りを受け取り続けない。
     controller.abort();
   }
 }

@@ -117,7 +117,6 @@ for (const [name, reply, reason] of [
   ['終わりのない PNG', send(png.subarray(0, -12), 'image/png'), '壊れた画像'],
   ['中身の壊れた PNG', send(cut, 'image/png'), '壊れた画像'],
   ['大きすぎる SVG', send(wrap(`<!--${'x'.repeat(300_000)}-->`)), '大きすぎる応答'],
-  ['接続の切断', ((r) => r.destroy()) as Reply, '通信エラー'],
   [
     '本文の途中の切断',
     ((r) => {
@@ -142,6 +141,15 @@ for (const [name, reply, reason] of [
     expect(icons.count()).toBe(2);
   });
 
+test('合意用の画面は、接続の切断を断って覚えず、次に取り直す', async ({ page, icons }) => {
+  // Firefox と WebKit は切断されると自分で取り直すので、応答を足すまで切断し続ける。
+  const failed = await ready(page, icons.url);
+  expect(failed.error).toContain('アイコンを読み込めません（通信エラー）');
+  expect(failed.icon).toBe(icons.url);
+  icons.replies.push(send(good));
+  expect((await ready(page)).icon).toMatch(/^data:image\/svg\+xml/);
+});
+
 for (const [name, reply] of [
   ['本文', hang('image/svg+xml')],
   ['見出し', () => undefined],
@@ -157,8 +165,32 @@ for (const [name, reply] of [
     expect(icons.count()).toBe(2);
   });
 
+test('画像の読み込みが終わらなくても時間で打ち切り、次に取り直す', async ({ page, icons }) => {
+  await page.clock.install();
+  icons.replies.push(send(good), send(good));
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = () => {
+      HTMLImageElement.prototype.decode = decode;
+      document.title = 'decoding';
+      return new Promise(() => undefined);
+    };
+  });
+  const waiting = ready(page, icons.url);
+  await expect(page).toHaveTitle('decoding');
+  await page.clock.runFor(10_000);
+  const failed = await waiting;
+  expect(failed.error).toContain('アイコンを読み込めません（時間切れ）');
+  expect(failed.icon).toBe(icons.url);
+  expect((await ready(page)).icon).toMatch(/^data:image\/svg\+xml/);
+  expect(icons.count()).toBe(2);
+});
+
 const outside = 'https://icons.example.com/sample';
 for (const [name, svg] of [
+  ['text', wrap('<text>x</text>')],
+  ['filter', wrap('<filter id="f"/>')],
+  ['埋め込みの image', wrap(`<image href="data:image/png;base64,${png.toString('base64')}"/>`)],
   ['script', wrap('<script>globalThis.sample = 1</script>')],
   ['イベント属性', wrap('<circle r="4" onclick="sample()"/>')],
   ['ルートのイベント属性', wrap('', 'onload="sample()"')],
@@ -186,7 +218,7 @@ for (const [name, svg] of [
   ['DOCTYPE', `<!DOCTYPE svg SYSTEM "${outside}.dtd">${good}`],
   ['実体の宣言', `<!DOCTYPE svg [<!ENTITY a "x">]>${wrap('<title>&a;</title>')}`],
 ] as const)
-  test(`実行できるコードや外部への参照を含む SVG を断る（${name}）`, async ({ page, icons }) => {
+  test(`描くだけの要素と属性でない SVG を断る（${name}）`, async ({ page, icons }) => {
     icons.replies.push(send(svg));
     expect(await convert(page, icons.url)).toContain(
       'アイコンを読み込めません（使えない内容を含む画像）',
