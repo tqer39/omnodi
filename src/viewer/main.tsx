@@ -43,11 +43,14 @@ import {
   getBezierPath,
   applyNodeChanges,
   useReactFlow,
+  useStoreApi,
   type Node,
   type Edge,
   type NodeProps,
   type EdgeProps,
   type NodeChange,
+  type FitViewOptions,
+  type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './style.css';
@@ -573,6 +576,7 @@ function RoutedConnection(props: EdgeProps) {
   );
 }
 const edgeTypes = { routed: RoutedConnection };
+const sameViewport = (a: Viewport, b: Viewport) => a.x === b.x && a.y === b.y && a.zoom === b.zoom;
 
 /** 図・DSL・表示履歴を同期し、選択対象の編集と候補からの連続追加を提供する。 */
 function App() {
@@ -722,22 +726,42 @@ function App() {
     [],
   );
   const flow = useReactFlow<ResourceNode>();
+  const flowStore = useStoreApi<ResourceNode>();
   const [magnifierZoom, setMagnifierZoom] = useState<number>();
   const magnifierActive = magnifierZoom !== undefined;
   const magnifierZoomRef = useRef(magnifierZoom);
   magnifierZoomRef.current = magnifierZoom;
-  const fitView = (options: Parameters<typeof flow.fitView>[0]) => {
-    const zoom = magnifierZoomRef.current;
-    return flow.fitView({
-      ...options,
-      ...(zoom !== undefined
-        ? { minZoom: zoom, maxZoom: zoom, interpolate: 'linear' as const }
-        : {}),
-    });
-  };
+  // 図を押している間に自動で動くと、押した所と離した所がずれ、選んだつもりの部品が選ばれない。
+  // 押している間は止める。部品や矢印の上で離したら、同じ所を続けて押せるように、そのまま動かさない。
+  // 背景で離し、図も動かしていなければ、図が画面の外に残らないように続ける。
+  const pressed = useRef<{ pointers: Set<number>; viewport: Viewport } | undefined>(undefined);
+  const runningFit = useRef<FitViewOptions<ResourceNode> | undefined>(undefined);
+  const deferredFit = useRef<FitViewOptions<ResourceNode> | undefined>(undefined);
+  const fitView = useCallback(
+    (options: FitViewOptions<ResourceNode>) => {
+      if (pressed.current) {
+        deferredFit.current = options;
+        return;
+      }
+      const zoom = magnifierZoomRef.current;
+      deferredFit.current = undefined;
+      runningFit.current = options;
+      void flow
+        .fitView({
+          ...options,
+          ...(zoom !== undefined
+            ? { minZoom: zoom, maxZoom: zoom, interpolate: 'linear' as const }
+            : {}),
+        })
+        .then(() => {
+          if (runningFit.current === options) runningFit.current = undefined;
+        });
+    },
+    [flow],
+  );
   const fitResource = (id: string) => {
     if (showSpatialRef.current) spatialControls.current?.fit([id]);
-    else void fitView({ nodes: [{ id }], padding: 0.7, maxZoom: 1.2, duration: 450 });
+    else fitView({ nodes: [{ id }], padding: 0.7, maxZoom: 1.2, duration: 450 });
   };
   useEffect(() => {
     if (!magnifierActive) return;
@@ -787,6 +811,75 @@ function App() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || !(event.target instanceof Element)) return;
+      if (!event.target.closest('.react-flow')) return;
+      // 拡大・全体表示・ミニマップの操作は、自動の移動より優先し、後から続けない。
+      if (event.target.closest('.react-flow__panel')) {
+        runningFit.current = undefined;
+        deferredFit.current = undefined;
+        return;
+      }
+      // 2 本目からの指は足すだけにし、すべて離すまで止めておく。最初の指なら、離したことが届かずに
+      // 残った記録があっても作り直す。
+      if (pressed.current && !event.isPrimary) {
+        pressed.current.pointers.add(event.pointerId);
+        return;
+      }
+      const viewport = flow.getViewport();
+      pressed.current = { pointers: new Set([event.pointerId]), viewport };
+      if (!runningFit.current) return;
+      deferredFit.current = runningFit.current;
+      // 頼んだ移動は React Flow の中で次の描画を待つので、待っている分を取り消してから、動いている分を止める。
+      flowStore.setState({ fitViewQueued: false, fitViewOptions: undefined });
+      void flow.setViewport(viewport);
+    };
+    const onWheel = () => {
+      runningFit.current = undefined;
+      deferredFit.current = undefined;
+    };
+    const release = () => {
+      const press = pressed.current;
+      if (!press) return;
+      pressed.current = undefined;
+      runningFit.current = undefined;
+      // 離した直後のクリックを処理し終えてから続ける。
+      requestAnimationFrame(() => {
+        const options = deferredFit.current;
+        if (!options || pressed.current) return;
+        deferredFit.current = undefined;
+        if (sameViewport(press.viewport, flow.getViewport())) fitView(options);
+      });
+    };
+    const onPointerEnd = (event: PointerEvent) => {
+      const pointers = pressed.current?.pointers;
+      if (!pointers?.delete(event.pointerId)) return;
+      // タッチの event.target は押した時の要素のままなので、離した所の要素を調べる。
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      if (
+        event.type === 'pointerup' &&
+        hit?.closest('.react-flow') &&
+        !hit.classList.contains('react-flow__pane')
+      )
+        deferredFit.current = undefined;
+      if (pointers.size === 0) release();
+    };
+    element.addEventListener('pointerdown', onPointerDown, true);
+    element.addEventListener('wheel', onWheel, { capture: true, passive: true });
+    window.addEventListener('pointerup', onPointerEnd, true);
+    window.addEventListener('pointercancel', onPointerEnd, true);
+    window.addEventListener('blur', release);
+    return () => {
+      element.removeEventListener('pointerdown', onPointerDown, true);
+      element.removeEventListener('wheel', onWheel, true);
+      window.removeEventListener('pointerup', onPointerEnd, true);
+      window.removeEventListener('pointercancel', onPointerEnd, true);
+      window.removeEventListener('blur', release);
+    };
+  }, [flow, flowStore, fitView]);
   const displayOptionsAnchor = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!filtersOpen) return;
@@ -1132,7 +1225,7 @@ function App() {
     }
     const frame = requestAnimationFrame(() => {
       autoFitContext.current = context;
-      void fitView({ padding: lastLayout?.compact ? 0.06 : 0.14, duration: 250 });
+      fitView({ padding: lastLayout?.compact ? 0.06 : 0.14, duration: 250 });
       // 3D は全体を収めると名札が読めないほど縮むため、読める大きさを優先する。
       // 配管や注記まで含めた全体は「全体」ボタンで表示する。
       spatialControls.current?.showInitial();
@@ -1764,8 +1857,7 @@ function App() {
     if (!tourConnection) return;
     const ids = [tourConnection.source, tourConnection.target];
     if (showSpatialRef.current) spatialControls.current?.fit(ids);
-    else
-      void fitView({ nodes: ids.map((id) => ({ id })), padding: 0.5, maxZoom: 1.2, duration: 450 });
+    else fitView({ nodes: ids.map((id) => ({ id })), padding: 0.5, maxZoom: 1.2, duration: 450 });
   };
   const closeWizard = () => {
     setWizardOpen(false);
@@ -2083,6 +2175,7 @@ function App() {
                   else {
                     const viewport = flow.getViewport();
                     void flow.setViewport(viewport);
+                    runningFit.current = undefined;
                     setMagnifierZoom(viewport.zoom);
                   }
                 }}
@@ -2633,7 +2726,13 @@ function App() {
               setSource(serializeDSL(next));
               setDiagram(next);
             }}
+            // 縮小してもフォーカスの枠が細くならないように、倍率を CSS へ渡す。描き直しは要らない。
+            onMove={(_, viewport) =>
+              canvas.current?.style.setProperty('--viewport-zoom', String(viewport.zoom))
+            }
             onNodesChange={onNodesChange}
+            // 矢印はラベルのボタンで選ぶ。線にも止まると、何も起きない Tab の停止が増える。
+            edgesFocusable={false}
             edges={renderedEdges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
@@ -2642,6 +2741,15 @@ function App() {
             onNodeClick={(_, node) => {
               setSelectedEdge(undefined);
               setSelected(node.id);
+            }}
+            onKeyDown={(event) => {
+              // 部品の中のボタンの操作は、そのボタンに任せる。
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              if (!(event.target instanceof HTMLElement)) return;
+              if (!event.target.classList.contains('react-flow__node')) return;
+              event.preventDefault();
+              setSelectedEdge(undefined);
+              setSelected(event.target.dataset.id);
             }}
             onPaneClick={clearSelection}
             minZoom={magnifierZoom ?? 0.05}
