@@ -734,7 +734,7 @@ function App() {
   // 図を押している間に自動で動くと、押した所と離した所がずれ、選んだつもりの部品が選ばれない。
   // 押している間は止める。部品や矢印の上で離したら、同じ所を続けて押せるように、そのまま動かさない。
   // 背景で離し、図も動かしていなければ、図が画面の外に残らないように続ける。
-  const pressed = useRef<{ pointerId: number; viewport: Viewport } | undefined>(undefined);
+  const pressed = useRef<{ pointers: Set<number>; viewport: Viewport } | undefined>(undefined);
   const runningFit = useRef<FitViewOptions<ResourceNode> | undefined>(undefined);
   const deferredFit = useRef<FitViewOptions<ResourceNode> | undefined>(undefined);
   const fitView = useCallback(
@@ -815,16 +815,22 @@ function App() {
     const element = canvas.current;
     if (!element) return;
     const onPointerDown = (event: PointerEvent) => {
-      // 2 本目の指で上書きすると、1 本目で押している間に移動を続けてしまう。
-      if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
+      if (event.button !== 0 || !(event.target instanceof Element)) return;
       if (!event.target.closest('.react-flow')) return;
       // 拡大・全体表示・ミニマップの操作は、自動の移動より優先し、後から続けない。
       if (event.target.closest('.react-flow__panel')) {
         runningFit.current = undefined;
+        deferredFit.current = undefined;
+        return;
+      }
+      // 2 本目からの指は足すだけにし、すべて離すまで止めておく。最初の指なら、離したことが届かずに
+      // 残った記録があっても作り直す。
+      if (pressed.current && !event.isPrimary) {
+        pressed.current.pointers.add(event.pointerId);
         return;
       }
       const viewport = flow.getViewport();
-      pressed.current = { pointerId: event.pointerId, viewport };
+      pressed.current = { pointers: new Set([event.pointerId]), viewport };
       if (!runningFit.current) return;
       deferredFit.current = runningFit.current;
       // 頼んだ移動は React Flow の中で次の描画を待つので、待っている分を取り消してから、動いている分を止める。
@@ -849,7 +855,8 @@ function App() {
       });
     };
     const onPointerEnd = (event: PointerEvent) => {
-      if (event.pointerId !== pressed.current?.pointerId) return;
+      const pointers = pressed.current?.pointers;
+      if (!pointers?.delete(event.pointerId)) return;
       // タッチの event.target は押した時の要素のままなので、離した所の要素を調べる。
       const hit = document.elementFromPoint(event.clientX, event.clientY);
       if (
@@ -858,7 +865,7 @@ function App() {
         !hit.classList.contains('react-flow__pane')
       )
         deferredFit.current = undefined;
-      release();
+      if (pointers.size === 0) release();
     };
     element.addEventListener('pointerdown', onPointerDown, true);
     element.addEventListener('wheel', onWheel, { capture: true, passive: true });

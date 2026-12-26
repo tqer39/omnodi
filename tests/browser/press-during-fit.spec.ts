@@ -198,33 +198,40 @@ for (const [name, url] of viewers) {
     }
   });
 
-  test(`背景を押している間に 2 本目の指を離しても、全体表示を続けない（${name}）`, async ({
-    page,
-  }) => {
-    await page.goto(url);
-    await expect(page.locator('.react-flow__node').first()).toBeVisible();
-    const touch = await page.context().newCDPSession(page);
-    const send = (
-      type: 'touchStart' | 'touchEnd',
-      touchPoints: { x: number; y: number; id: number }[],
-    ) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
-    for (let run = 0; run < 3; run++) {
-      const pane = (await page.locator('.react-flow__pane').first().boundingBox())!;
-      const first = { x: pane.x + 30, y: pane.y + pane.height - 160, id: 1 };
-      const second = { x: pane.x + 90, y: pane.y + pane.height - 160, id: 2 };
-      await replace(page, run, '出た直後', async () => {
-        await send('touchStart', [first]);
-      });
-      await page.waitForTimeout(150);
-      const held = await transform(page);
-      await send('touchStart', [first, second]);
+  for (const [order, lifted, kept] of [
+    ['先に押した指から', 0, 1],
+    ['後に押した指から', 1, 0],
+  ] as const)
+    test(`背景を 2 本の指で押し、${order}離しても、最後の指を離すまで全体表示を続けない（${name}）`, async ({
+      page,
+    }) => {
+      await page.goto(url);
+      await expect(page.locator('.react-flow__node').first()).toBeVisible();
+      const touch = await page.context().newCDPSession(page);
       // touchEnd に渡すのは、離す指。
-      await send('touchEnd', [second]);
-      expect(await settled(page), `${run} 回目`).toBe(held);
-      await send('touchEnd', [first]);
-      await settled(page);
-    }
-  });
+      const send = (
+        type: 'touchStart' | 'touchEnd',
+        touchPoints: { x: number; y: number; id: number }[],
+      ) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+      for (let run = 0; run < 3; run++) {
+        const pane = (await page.locator('.react-flow__pane').first().boundingBox())!;
+        const y = pane.y + pane.height - 160;
+        const fingers = [
+          { x: pane.x + 30, y, id: 1 },
+          { x: pane.x + 90, y, id: 2 },
+        ] as const;
+        await replace(page, run, '出た直後', async () => {
+          await send('touchStart', [fingers[0]]);
+        });
+        await page.waitForTimeout(150);
+        const held = await transform(page);
+        await send('touchStart', [...fingers]);
+        await send('touchEnd', [fingers[lifted]]);
+        expect(await settled(page), `${run} 回目：1 本を押している間`).toBe(held);
+        await send('touchEnd', [fingers[kept]]);
+        expect(await settled(page), `${run} 回目：すべて離した後`).not.toBe(held);
+      }
+    });
 
   test(`背景を押している間にホイールを回したら、離した後に全体表示を続けない（${name}）`, async ({
     page,
