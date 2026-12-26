@@ -1,6 +1,7 @@
 import { codeLikeTerms } from './code-terms.js';
 import { maskCredentials, namedTexts, scanNamed } from './credentials.js';
 import type { SourceLocation } from './model.js';
+import { isMethodName } from './secret-words.js';
 
 /**
  * 書き出しの知らせの種類。JSON の items[].code に出すので、名前と意味を変えない。
@@ -156,7 +157,7 @@ export function placeTexts(shared: SharedPlace[], context?: unknown): PlacedText
             (text) =>
               parts.has(text) &&
               // 「password」のような情報の名前と短い部分は、値と同じでも値を表さない。
-              scanNamed({ name: 'password', text }).found,
+              (isMethodName(text) || scanNamed({ name: 'password', text }).found),
           ),
       );
   };

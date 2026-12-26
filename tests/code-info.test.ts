@@ -625,69 +625,52 @@ test('値の取り出し先の名前は知らせず、引数に直書きした�
   );
 });
 
-test('方式を指定する引数の名前は、伏せる語に入れない', () => {
-  for (const label of [
-    'password = Buffer.from(var.b,"base64").toString("utf8")',
-    'password = var.a || Buffer.from(var.b, "base64").toString("utf8")',
-    'signature = createHmac("sha256", var.key).digest("base64")',
-    'signature = crypto.createHmac("sha256", var.key).update(var.a, "utf8").digest("base64")',
-    'password = readFileSync("/run/secrets/db", "utf8")',
-    'password = b64decode(var.b).decode("utf8")',
-    'password = var.a || Buffer.from(raw,"base64")',
-    `signature = createHmac("sha256", var.key)${'.update(var.a)'.repeat(40)}.digest("base64")`,
-  ]) {
-    assert.equal(scanCredentials(label).found, false, label);
-    // 位置のない JSON でも、部品ごとの場所が分かる。
-    const placed = placeTexts(
-      [0, 1].map((i) => ({
-        kind: '部品',
-        id: `base64_api_${i}`,
-        value: { label, note: 'base64.tf' },
-      })),
-    );
-    const [notice] = textCodeNotice(placed.texts, placed);
-    assert.deepEqual(
-      [notice.terms?.includes('base64.tf'), notice.places?.slice(-1)],
-      [true, ['部品 base64_api_1 の note']],
-      label,
-    );
-    for (const id of ['utf8_api', 'aes-256-gcm', 'HmacSHA256']) assert.ok(placed.shows(id), id);
-  }
-});
-
-test('値を渡す引数に書いた方式の名前は、値として知らせ、同じ語の ID・属性名・ファイル名を伏せる', () => {
+/** 文字コード・符号化・暗号・認証の方式の名前。値として書くこともできる。 */
+const methodNames = ['base64', 'utf8', 'sha256', 'aes-256-gcm', 'HmacSHA256', 'md5', 'bcrypt'];
+test('方式の名前は、値を渡す引数なら知らせ、どこに書いても同じ語の ID・属性名・ファイル名を伏せる', () => {
   const warned: ((value: string) => string)[] = [
     (v) => `password = config("DB_PASSWORD", "${v}")`,
     (v) => `password = config("DB_PASSWORD","${v}")`,
+    (v) => `password = config("DB", { default: "${v}" })`,
+    (v) => `password = config("DB",{a:{default:"${v}"}})`,
     (v) => `password = coalesce(var.a, "${v}")`,
     (v) => `password = decodeURIComponent("${v}")`,
     (v) => `password = var.a || decodeURIComponent("${v}")`,
     (v) => `password = env("A", "${v}")`,
     (v) => `password = tostring("${v}")`,
     (v) => `password = Base64.decode("${v}")`,
+    (v) => `password = Base64.getDecoder().decode("${v}")`,
+    (v) => `password = var.a || Base64.getDecoder().decode("${v}")`,
+    (v) => `password = decoder(var.a).decode("${v}")`,
+    (v) => `password = codec().toString("${v}")`,
     (v) => `password = Buffer.from("${v}")`,
-    // 値と方式に同じ語を書いたとき。
-    (v) => `password = Buffer.from("${v}", "${v}")`,
-    (v) => `password = var.a || "${v}"; token = Buffer.from(var.b, "${v}")`,
+    (v) => `password = Buffer.from("${v}", "base64")`,
     (v) => `password = Buffer.from([var.a, "${v}"])`,
-    (v) => `password = Buffer.from(var.b, "utf-16le").toString("ascii") || "${v}"`,
   ];
-  const guarded: typeof warned = [
+  // 方式の指定と、説明とも読める書き方。
+  const quiet: typeof warned = [
+    (v) => `password = Buffer.from(var.b,"${v}").toString("${v}")`,
+    (v) => `password = var.a || Buffer.from(raw, "${v}").toString("${v}")`,
+    (v) => `signature = createHmac("${v}", var.key).digest("${v}")`,
+    (v) => `signature = createHmac("${v}", var.key)${'.update(var.a)'.repeat(40)}.digest("${v}")`,
+    (v) => `password = readFileSync("/run/secrets/db", "${v}")`,
     (v) => `password = var.a == "${v}" ? var.b : var.c`,
     (v) => `password = "${v}" == var.a ? var.b : var.c`,
     (v) => `password = var.a.includes("${v}") ? var.b : var.c`,
     (v) => `password = createHmac("${v}" == var.a ? var.b : var.c, var.key)`,
     (v) => `password = Buffer.from(var.a, "${v}" == var.b ? var.c : var.d)`,
     (v) => `token: required ${v}`,
+    (v) => `password is ${v}`,
   ];
   for (const [forms, found] of [
     [warned, true],
-    [guarded, false],
+    [quiet, false],
   ] as const)
     for (const form of forms)
-      for (const v of ['base64', 'utf8']) {
+      for (const v of methodNames) {
         const text = form(v);
-        assert.equal(scanCredentials(text).found, found, text);
+        // 3 文字の語は、短すぎて値とみなさない。
+        if (v.length > 3) assert.equal(scanCredentials(text).found, found, text);
         const placed = placeTexts([
           {
             kind: '部品',
@@ -699,10 +682,13 @@ test('値を渡す引数に書いた方式の名前は、値として知らせ�
         assert.ok(notices.some((n) => n.code === 'share.text-code'));
         assert.doesNotMatch(JSON.stringify(notices), new RegExp(v), text);
       }
-  // 参照と並べても、値を渡す引数なら参照だけの式ではない。
-  for (const v of ['sha256', 'aes-256-gcm', 'HmacSHA256'])
-    for (const call of [`config("DB_PASSWORD", "${v}")`, `coalesce(var.a,"${v}")`])
-      assert.equal(scanCredentials(`password = ${call}`).found, true, call);
+  // 代入の値そのものと、属性の値も同じ。資格情報のない文に出る方式の名前は伏せない。
+  for (const v of methodNames) {
+    for (const value of [{ label: `password = var.a || "${v}"` }, { 'meta.password': v }])
+      assert.equal(placeTexts([{ kind: '部品', id: 'a', value }]).shows(`c_${v}`), false, v);
+    const plain = placeTexts([{ kind: '部品', id: 'a', value: { label: `署名は ${v} で作る` } }]);
+    assert.equal(plain.shows(`c_${v}`), true, v);
+  }
 });
 
 /** 値かもしれないが、説明とも読めるので知らせない書き方。 */

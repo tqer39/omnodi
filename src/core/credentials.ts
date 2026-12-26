@@ -151,13 +151,12 @@ const isRetriever = (name: string): boolean =>
 const isVariableName = (value: string): boolean =>
   /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(value) && secretField.test(value);
 /**
- * 文字コードや暗号方式の名前を受け取る引数。番号は 0 から数える。
+ * 文字コードや暗号方式の名前を受け取る引数。番号は 0 から数える。警告するかどうかだけに使う。
  * ほかの引数に書いた「base64」は、既定値や変換元の値かもしれないので、値として扱う。
  */
 const methodArguments: [name: RegExp, indexes: number[]][] = [
-  [/\.toString$/, [0]],
-  // 参照や、かっこの後ろに続く呼び出しだけ。Base64.decode("値") は除く。
-  [new RegExp(`^(?:${root}${member}{1,20}|.*\\))\\.(?:decode|encode|getBytes)$`), [0]],
+  [new RegExp(`^${root}${member}{1,20}\\.toString$`), [0]],
+  [/(?:^|\.)(?:Buffer\.from|readFile(?:Sync)?)\(\)\.toString$/, [0]],
   [/(?:^|\.)create(?:Hash|Hmac|Cipheriv|Decipheriv|Sign|Verify)$/, [0]],
   [/(?:^|\.)create(?:Hash|Hmac)\(\)(?:\.update\(\))*\.digest$/, [0]],
   [/(?:^|\.)create(?:Hash|Hmac|Sign|Verify)\(\)(?:\.update\(\))*\.update$/, [1]],
@@ -218,8 +217,6 @@ interface Written {
   literals: Range[];
   /** 説明とも読めるので知らせない所。値かもしれないため、同じ語の ID は伏せる。 */
   doubts: Range[];
-  /** 方式を指定する引数。値ではないので伏せない。 */
-  methods: Range[];
 }
 /**
  * 代入の右側の式を読み、直書きした値の範囲を返す。
@@ -233,7 +230,6 @@ function readExpression(
 ): Written & { onlyReferences: boolean } {
   const literals: Range[] = [];
   const doubts: Range[] = [];
-  const methods: Range[] = [];
   const opened: Opened[] = [];
   let at = start;
   let sign = '';
@@ -306,7 +302,6 @@ function readExpression(
   const add = (value: string, from: number, quoted: boolean): void => {
     if (isMethod(value, from)) {
       references++;
-      methods.push([from, from + value.length]);
       return;
     }
     if (value.length < 4) return;
@@ -504,7 +499,6 @@ function readExpression(
   return {
     literals,
     doubts,
-    methods,
     onlyReferences: known && references > 0 && bareLength(text.slice(at)) === 0,
   };
 }
@@ -540,14 +534,12 @@ const sessionName = /sess|sid$|auth|jwt|csrf|xsrf|remember/i;
 function writtenLiterals(text: string): Written {
   const literals: Range[] = [];
   const doubts: Range[] = [];
-  const methods: Range[] = [];
   const starts = [...text.matchAll(expressionStart)];
   // 後ろの 10 個目の代入までに限る。限らないと、代入が続く長い文で同じ所を何度も読む。
   for (const [i, match] of starts.entries()) {
     const read = readExpression(text, match.index + match[0].length, starts[i + 10]?.index);
     literals.push(...read.literals);
     doubts.push(...read.doubts);
-    methods.push(...read.methods);
   }
   const add = (value: string, end: number, isValue: (value: string) => boolean): void => {
     if (isStand(value)) return;
@@ -576,7 +568,7 @@ function writtenLiterals(text: string): Written {
       );
     }
   }
-  return { literals, doubts, methods };
+  return { literals, doubts };
 }
 
 /** 範囲を「…」に置き換える。 */
@@ -590,6 +582,29 @@ function hideRanges(text: string, ranges: Range[]): string {
   }
   return shown + text.slice(end);
 }
+
+/** 警告しない書き方も含めて、資格情報を書く所があるか。 */
+const isAboutCredentials = (text: string): boolean =>
+  [
+    expressionStart,
+    stated,
+    dockerEnv,
+    element,
+    shortAuthorization,
+    cookie,
+    client,
+    shortOption,
+    login,
+    scheme,
+  ].some((pattern) => text.search(pattern) >= 0);
+/**
+ * 文に出る方式の名前を、書いた所によらずすべて置き換える。
+ * 「sha256」が方式か値かを読み違えると、同じ語の ID から値が分かるので、ここでは見分けない。
+ */
+const replaceMethods = (text: string, to: string): string =>
+  text.replace(/\w+(?:-\w+)*/g, (whole) =>
+    isMethodName(whole) ? to : whole.replace(/\w+/g, (part) => (isMethodName(part) ? to : part)),
+  );
 
 export interface Scanned {
   masked: string;
@@ -652,7 +667,7 @@ export function scanCredentials(text: string): Scanned {
     return `${name}…`;
   };
   const curl = /curl/i.test(text);
-  const { literals, doubts, methods } = writtenLiterals(text);
+  const { literals, doubts } = writtenLiterals(text);
   if (literals.length) found = true;
   const mask = (shown: string, guard: boolean): string =>
     shown
@@ -682,20 +697,17 @@ export function scanCredentials(text: string): Scanned {
       .replace(/…{2,}/g, '…');
   const masked = mask(hideRanges(text, literals), false);
   const warned = found;
-  let guarded =
+  const guarded =
     doubts.length || compares ? mask(hideRanges(text, [...literals, ...doubts]), true) : masked;
-  // 同じ語を値にも書いていると、方式の側に残った語から、伏せていないように見える。
-  const count = (whole: string, part: string): number => whole.split(part).length;
-  const reused = new Set(
-    [...new Set(methods.map((range) => text.slice(...range)))].filter(
-      (method) => count(guarded, method) < count(text, method),
-    ),
-  );
-  if (reused.size) {
-    const hidden = methods.filter((range) => reused.has(text.slice(...range)));
-    guarded = mask(hideRanges(text, [...literals, ...doubts, ...hidden]), true);
-  }
-  return { masked, found: warned, guarded };
+  // 「md5」のような 3 文字の語は、値の長さに足りない。長い語に置き換えて調べる。
+  return {
+    masked,
+    found: warned,
+    guarded:
+      warned || masked !== text || isAboutCredentials(replaceMethods(text, 'method0name'))
+        ? replaceMethods(guarded, '…')
+        : guarded,
+  };
 }
 export const maskCredentials = (text: string): string => scanCredentials(text).masked;
 
