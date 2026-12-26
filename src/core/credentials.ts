@@ -4,7 +4,14 @@
  */
 import { isKnownAddress } from './code-terms.js';
 import type { SourceLocation } from './model.js';
-import { isPlainWord, looksBareSecret, looksRandom, looksSecret } from './secret-words.js';
+import {
+  isMethodName,
+  isPlainWord,
+  isStoreName,
+  looksBareSecret,
+  looksRandom,
+  looksSecret,
+} from './secret-words.js';
 
 /** つながった ASCII 文字。URL は日本語の文とつながって書かれることがある。パスワードには引用符も入り得る。 */
 const ascii = /[!-~]+/g;
@@ -133,8 +140,16 @@ const passing =
 /** 引数が値にならず、比べる相手になる関数。 */
 const predicate =
   /(?:^|\.)(?:includes|contains|has|startsWith|endsWith|equals|indexOf|test|match)$/i;
-/** Buffer.from(値, "base64") のような、値の表し方の名前。 */
-const encoding = /^(?:utf-?(?:8|16)(?:le|be)?|base64(?:url)?|latin1|ascii|binary)$/i;
+/** getSecret("名前") のように、引数の名前が指す場所から値を取り出す関数。getBytes("値") は除く。 */
+const retrieverVerb =
+  /(?:^|\.)(?:[Gg]et|[Rr]ead|[Ff]etch|[Ll]oad|[Ff]ind|[Ll]ookup|[Rr]esolve|[Rr]etrieve|[Aa]ccess)(?:[A-Z_]\w*)?$/;
+const retrieverNoun =
+  /(?:^|\.)(?:readfile|config|settings?|secrets?|credentials?|param(?:eter)?s?|property|ssm|vault|keyring|keychain|file|open|require)$/i;
+const isRetriever = (name: string): boolean =>
+  (retrieverVerb.test(name) && !/(?:bytes|string|buffer)$/i.test(name)) || retrieverNoun.test(name);
+/** 関数を知らなくても、値の置き場所と分かる名前。DB_PASSWORD など。 */
+const isVariableName = (value: string): boolean =>
+  /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(value) && secretField.test(value);
 const operator = /\|\|=?|\?\?=?|&&=?|[=!]==?|[<>]=?|[?:+|,]|(?:or|and|if|else)(?!\w)/iy;
 const comparison = /^(?:[=!]==?|[<>]=?|if)$/i;
 /** 「token: refresh 値」のように、方式の名前の後ろに続く語。 */
@@ -201,19 +216,21 @@ function readExpression(
   };
   const enter = (name: string): void => {
     opened.push(name);
-    if (referenceCall.test(name)) references++;
-    else if (!passing.test(name)) known = false;
+    // ほかの関数は、引数に参照があるときだけ、参照を加工する式とみなす。
+    if (referenceCall.test(name) || isRetriever(name)) references++;
     sign = passing.test(name) ? '||' : 'argument';
   };
   const isLiteral = (value: string, quoted: boolean): boolean => {
     const name = opened.at(-1);
     if (comparison.test(sign)) return looksRandom(value);
-    if (name && encoding.test(value)) return false;
+    if (name && isMethodName(value)) return false;
     // 関数の引数。何をする関数か分からなければ、値とみなす。
     if (name && (sign === 'argument' || sign === ',')) {
       if (predicate.test(name)) return looksRandom(value);
       // 「env("名前")」の 1 つ目の引数は、値の置き場所の名前。
       if (sign === 'argument' && getter.test(name)) return looksRandom(value);
+      if (sign === 'argument' && isRetriever(name) && isStoreName(value)) return false;
+      if (isVariableName(value)) return false;
       return quoted || looksBareSecret(value);
     }
     if (sign === ',') return looksSecret(value);
@@ -222,9 +239,11 @@ function readExpression(
     return sign === '' || code === true || looksSecret(value);
   };
   const add = (value: string, from: number, quoted: boolean): void => {
+    // createHmac("sha256", 参照) の方式の名前も、値ではないと分かる。
+    if (opened.at(-1) && isMethodName(value)) references++;
     if (value.length < 4 || isSymbol(value)) return;
     const literal = isLiteral(value, quoted);
-    if (!literal && !quoted && isPlainWord(value)) return;
+    if (!literal && (isMethodName(value) || (!quoted && isPlainWord(value)))) return;
     const cut = at - from >= 4000 && at === from + value.length;
     if (cut) take(quoted ? defaultRest : rest);
     (literal ? literals : doubts).push([from, cut ? at : from + value.length]);
@@ -374,7 +393,7 @@ function readExpression(
           if (after && isSymbol(value) && !isSymbol(after)) {
             const end = at - (phrase === undefined ? 0 : 1);
             const literal = looksSecret(after);
-            if (literal || phrase !== undefined || !isPlainWord(after))
+            if (literal || !(isMethodName(after) || (phrase === undefined && isPlainWord(after))))
               (literal ? literals : doubts).push([end - after.length, end]);
             if (literal) break;
           }
@@ -433,7 +452,7 @@ function writtenLiterals(text: string): Written {
   const add = (value: string, end: number, isValue: (value: string) => boolean): void => {
     if (isStand(value)) return;
     const literal = isValue(value);
-    if (literal || !isPlainWord(value))
+    if (literal || !(isMethodName(value) || isPlainWord(value)))
       (literal ? literals : doubts).push([end - value.length, end]);
   };
   const read = (pattern: RegExp, isValue: (value: string) => boolean): void => {
@@ -546,7 +565,9 @@ export function scanCredentials(text: string): Scanned {
         hide(whole, name, value.replace(/^[a-z-]+\s+/i, '')),
       )
       .replace(assigned, (whole, name: string, value: string, at: number, all: string) => {
-        if (guard || !isCompared(value, all, at + whole.length)) return hide(whole, name, value);
+        const isMethod = isMethodName(value.replace(/^\(+["']?|["']$/g, ''));
+        if ((guard && !isMethod) || !isCompared(value, all, at + whole.length))
+          return hide(whole, name, value);
         compares = true;
         return whole;
       })

@@ -581,6 +581,76 @@ test('関数の引数・比較の相手・方式の名前の後ろでも、秘�
     assert.doesNotMatch(scanCredentials(text).masked, /…"|… |…$/, text);
 });
 
+test('値の取り出し先の名前は知らせず、引数に直書きした値は見つける', () => {
+  const calls = [
+    'getSecret("DB_PASSWORD")',
+    'vault.read("secret/db")',
+    'config("DB_PASSWORD")',
+    'config("db.password")',
+    'getSecret("prod/db-password")',
+    'secrets.get_secret_value("arn:aws:secretsmanager:ap-northeast-1:123456789012:secret:db")',
+    'readFileSync("/run/secrets/db", "utf8")',
+    'readFileSync("/run/secrets/db").toString("utf8").trim()',
+    'loadFrom("DB_PASSWORD")',
+    'decrypt(getSecret("DB_PASSWORD"))',
+  ];
+  for (const call of calls)
+    for (const text of [`password = ${call}`, `password = var.a || ${call}`, `token: (${call})`])
+      assert.deepEqual([scanCredentials(text).found, maskCredentials(text)], [false, text], text);
+  findsAll(
+    [
+      (v) => `password = var.a || JSON.parse('"${v}"')`,
+      (v) => `password = JSON.parse('"${v}"')`,
+      (v) => `password = var.a || decodeURIComponent("${v}")`,
+      (v) => `password = decodeURIComponent("${v}")`,
+      (v) => `password = Buffer.from("${v}", "utf8").toString("base64")`,
+      (v) => `password = var.a || getBytes("${v}")`,
+      (v) => `password = var.a || config("DB_PASSWORD", "${v}")`,
+      (v) => `password = getSecret("DB_PASSWORD") || "${v}"`,
+    ],
+    [...written, 'hunter2', 'changeme'],
+  );
+  findsAll(
+    [(v) => `password = var.a || getSecret("${v}")`, (v) => `password = config("${v}")`],
+    [mixed, 'hunter2'],
+  );
+});
+
+test('文字コードや暗号方式の名前は、伏せる語に入れない', () => {
+  for (const label of [
+    'password = Buffer.from(var.b,"base64").toString("utf8")',
+    'password = var.a || Buffer.from(var.b, "base64").toString("utf8")',
+    'signature: HMAC-SHA256 + "base64"',
+    'signature = createHmac("sha256", var.key).digest("base64")',
+    'password = var.a == "base64" ? var.b : var.c',
+    'password = "base64" == var.a ? var.b : var.c',
+    'signature is HmacSHA256',
+    'token: required aes-256-gcm',
+  ]) {
+    assert.equal(scanCredentials(label).found, false, label);
+    // 位置のない JSON でも、部品ごとの場所が分かる。
+    const placed = placeTexts(
+      [0, 1].map((i) => ({
+        kind: '部品',
+        id: `base64_api_${i}`,
+        value: { label, note: 'base64.tf' },
+      })),
+    );
+    const [notice] = textCodeNotice(placed.texts, placed);
+    assert.deepEqual(
+      [notice.terms, notice.places],
+      [['base64.tf'], ['部品 base64_api_0 の note', '部品 base64_api_1 の note']],
+      label,
+    );
+    for (const id of ['utf8_api', 'aes-256-gcm', 'HmacSHA256']) assert.ok(placed.shows(id), id);
+  }
+  // 値を置く所に書いたものは、方式の名前と同じでも値とみなす。
+  const { shows } = placeTexts([
+    { kind: '部品', id: 'a', value: { label: 'password = var.a || "base64"' } },
+  ]);
+  assert.equal(shows('c_base64'), false);
+});
+
 /** 値かもしれないが、説明とも読めるので知らせない書き方。 */
 const doubted: ((value: string) => string)[] = [
   (v) => `token: refresh "${v}"`,
@@ -597,6 +667,7 @@ const doubted: ((value: string) => string)[] = [
   (v) => `password = env("A") "${v}"`,
   (v) => `password = (var.a) ${v}`,
   (v) => `password = env("${v}")`,
+  (v) => `password = var.a || getSecret("prod/${v}")`,
 ];
 test('知らせない書き方の値も、同じ語の ID・属性名・ファイル名として、ほかの知らせに写さない', () => {
   for (const form of doubted) {
@@ -649,6 +720,23 @@ test('資格情報の多い図でも、伏せる処理は部品の数にほぼ�
     [
       '11 個以上に分かれる ID',
       (i) => `a-b-c-d-e-f-g-h-i-j-k-${i}`,
+      (id, i) => `${id} password=SENTINEL${i}`,
+    ],
+    [
+      'ほかの ID と同じ語しか持たない ID',
+      (i) =>
+        `api${Array.from({ length: 14 }, (_, bit) => `${(i >> bit) & 1 ? ':' : '-'}api`).join('')}`,
+      (id, i) => `${id} password=SENTINEL${i}`,
+    ],
+    [
+      'ID と同じ値',
+      (i) =>
+        `api${Array.from({ length: 14 }, (_, bit) => `${(i >> bit) & 1 ? ':' : '-'}api`).join('')}`,
+      (id) => `password="${id}"`,
+    ],
+    [
+      '日本語だけの ID',
+      (i) => [...String(i).padStart(5, '0')].map((n) => '東西南北春夏秋冬山川'[Number(n)]).join(''),
       (id, i) => `${id} password=SENTINEL${i}`,
     ],
     ['知らせない値', (i) => `api-${i}-`, (id, i) => `${id} token: refresh "hunter${i}"`],
