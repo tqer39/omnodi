@@ -614,9 +614,8 @@ test('知らせない書き方の値も、同じ語の ID・属性名・ファ�
     assert.deepEqual(notices[0].terms, ['main.tf', 'a.tf'], text);
   }
   // 属性の名前だけが password のときも同じ。
-  const { shows } = placeTexts([
-    { kind: '部品', id: 'a', value: { 'meta.password': 'var.a == "hunter2" ? var.b : var.c' } },
-  ]);
+  const compared = 'var.a == "hunter2" ? var.b : var.c';
+  const { shows } = placeTexts([{ kind: '部品', id: 'a', value: { 'meta.password': compared } }]);
   assert.equal(shows('c_hunter2'), false);
   // 普通の英単語は、値とみなさない。
   const plain = placeTexts([
