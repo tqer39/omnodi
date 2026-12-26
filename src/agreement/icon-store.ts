@@ -1,4 +1,5 @@
 import type { AgreementIconType } from '../core/agreement-icons.js';
+import { iconDataURL } from '../assets/icon-data-url.js';
 
 /**
  * 画面の入口だけがアイコン（SVG）を登録する。描画処理は SVG を直接読み込まないので、
@@ -10,10 +11,8 @@ export function registerAgreementIcons(map: Partial<Record<AgreementIconType, st
 }
 const loading = new Map<AgreementIconType, Promise<void>>();
 async function inline(type: AgreementIconType, url: string): Promise<void> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`アイコンを読み込めません（${response.status}）：${url}`);
-  const text = await response.text();
-  icons = { ...icons, [type]: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}` };
+  const data = await iconDataURL(url);
+  icons = { ...icons, [type]: data };
 }
 /**
  * Vite の開発サーバーはアイコンを URL で渡すため、読み込んで data URL に置き換える。
