@@ -1,150 +1,140 @@
 import { test, expect } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
 /**
- * 印を指定しない SVG の書き出しは、main と分かれた所の版とバイト単位で同じにする。
- * 文字の幅などは環境で変わり、記録した SVG やハッシュは CI と合わないので、比べる版を同じ環境でビルドする。
- * 比べる図は、比べる版にある例とレビュー用の図を使う。この変更で図を足したり直したりしても落ちない。
+ * 印を指定しない SVG の書き出しは、リポジトリに保存したレビュー済みの SVG とバイト単位で同じにする。
+ * git の履歴や前の版のビルドは使わないので、浅い clone でも同じ結果になる。
  *
- * 意図して SVG を変えるときは、revisionFile の先頭の番号を 1 つ増やし、変える理由を書く。
- * 番号が比べる版より 1 つ大きい間はバイト列の違いを許し、変わった組み合わせを検査のログに出す。
- * マージした後は新しい番号の版が比べる相手になるので、戻す作業は要らない。
+ * 文字の幅と高さは環境で変わるので、ブラウザーは package.json で固定した版の Chromium、
+ * 字体は検査用の fixed.woff を使う（fixed-font.mjs）。macOS と Linux で同じバイト列になる。
  *
- * 比べる版は、HEAD と origin/main の分かれた所のコミット。HEAD が origin/main と同じなら 1 つ前のコミットにする。
- * main の先頭でコミットしていない変更を試すときも 1 つ前と比べるので、違いには main の最後の変更も含まれる。
- *
- * 比べる版も今の node_modules でビルドする。依存の更新だけで変わる SVG は見つけられない。
- * 依存を削除・差し替えて比べる版をビルドできないときは、検査を落とす。番号を 1 つ増やし、比べられない理由を
- * 書くと、比較を飛ばして今の版の印の検査だけを行う。そのときの SVG は、変更の前後で書き出して目で比べる。
+ * 意図して SVG を変えるときと、Chromium の更新で変わったときは、mise run build の後に
+ * AGREEMENT_SVG_EXPECTED=write mise run test:browser agreement-svg-unchanged で書き直し、
+ * 変わった SVG を目で確かめて、変える理由とともにコミットする。
  */
-const revisionFile = 'tests/fixtures/agreement-svg-revision.txt';
-const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-/** main と分かれた所。main そのものでの実行では、1 つ前の版と比べる。 */
-function baseCommit() {
-  const base = git('merge-base', 'HEAD', 'origin/main');
-  return base === git('rev-parse', 'HEAD') ? git('rev-parse', 'HEAD^1') : base;
-}
+const writing = process.env.AGREEMENT_SVG_EXPECTED === 'write';
+const expectedDir = 'tests/fixtures/agreement-svg/expected';
+const reviewDir = 'tests/fixtures/agreement-review';
 
-test('印を使わない SVG の書き出しは、意図した変更の記録がなければ main と同じバイト列になる', () => {
-  test.setTimeout(600_000);
-  const folder = mkdtempSync(join(tmpdir(), 'omnodi-svg-unchanged-'));
-  const baseDir = join(folder, 'base');
-  const exportSVG = (cwd: string, input: string, perspective: string, detail: string) => {
-    const output = join(folder, 'diagram.svg');
-    try {
-      execFileSync(
-        process.execPath,
-        [
-          'dist/cli.js',
-          'svg',
-          join(baseDir, input),
-          '--style',
-          'agreement',
-          '--perspective',
-          perspective,
-          '--detail',
-          detail,
-          '--out',
-          output,
-        ],
-        { cwd, stdio: 'pipe' },
-      );
-      return readFileSync(output);
-    } catch (error) {
-      // 章に手順のない観点と、コードとの対応がない章の「アプリの処理」だけを、書き出せない組み合わせとして飛ばす。
-      // それ以外の失敗は、比べる組み合わせを減らさず、そのまま落とす。
-      const stderr = String((error as { stderr?: Buffer }).stderr ?? '');
-      if (/は選べません。|書き出しに含められるコードとの対応がありません。/.test(stderr))
-        return undefined;
-      throw error;
-    }
-  };
-  try {
-    const base = baseCommit();
-    mkdirSync(baseDir);
-    const archive = join(folder, 'base.tar');
-    git('archive', '--output', archive, base);
-    execFileSync('tar', ['-xf', archive, '-C', baseDir]);
-    symlinkSync(resolve('node_modules'), join(baseDir, 'node_modules'));
-    const revision = (root: string) => {
-      const file = join(root, revisionFile);
-      if (!existsSync(file)) return undefined;
-      const found = /^([1-9]\d*) \S/.exec(readFileSync(file, 'utf8'));
-      if (!found) throw new Error(`${file} の 1 行目に「番号 理由」を書いてください`);
-      return Number(found[1]);
-    };
-    const before = revision(baseDir);
-    const now = revision('.');
-    expect(now, `${revisionFile} がありません`).toBeDefined();
-    if (before !== undefined && now !== before)
-      expect(now, `${revisionFile} の番号は 1 つだけ増やしてください`).toBe(before + 1);
-    // この検査を足した変更では、比べる版に番号がまだない。そのときも変更は許さない。
-    const intended = before !== undefined && now !== before;
+const perspectives = ['process', 'network', 'authentication', 'security'] as const;
+const details = ['simple', 'full', 'source'] as const;
+type Perspective = (typeof perspectives)[number];
+type Detail = (typeof details)[number];
+const plain: Detail[] = ['simple', 'full'];
 
-    let buildError: string | undefined;
-    try {
-      execFileSync(process.execPath, ['scripts/build.mjs'], { cwd: baseDir, stdio: 'pipe' });
-    } catch (error) {
-      buildError = String((error as { stderr?: Buffer }).stderr ?? error).slice(-2000);
-      const reason = `比べる版 ${base.slice(0, 7)} を今の node_modules でビルドできません。依存を削除・差し替えたときに起こります。`;
-      if (!intended)
-        throw new Error(
-          `${reason}依存の変更が理由なら、${revisionFile} の番号を 1 つ増やし、比べられない理由を書いてください。\n${buildError}`,
-          { cause: error },
-        );
-      console.log(`${reason}番号が増えているので、main との比較を飛ばします。\n${buildError}`);
-    }
+/**
+ * 図ごとに書き出せる観点と詳しさ。合わせて 41 通り。
+ * ここにない観点は「選べません」、ここにない source は「コードとの対応がありません」の誤りになる。
+ */
+const cases: Record<string, Partial<Record<Perspective, Detail[]>>> = {
+  'examples/agreement-order.infra': {
+    process: plain,
+    network: plain,
+    authentication: plain,
+    security: plain,
+  },
+  'examples/agreement-source.infra': { process: ['simple', 'full', 'source'] },
+  [`${reviewDir}/boundary-long-stops.infra`]: { network: plain },
+  [`${reviewDir}/boundary-stops.infra`]: { network: plain },
+  [`${reviewDir}/branch-width.infra`]: { process: plain },
+  [`${reviewDir}/network-12-chain.infra`]: { network: plain },
+  [`${reviewDir}/network-3-return.infra`]: { network: plain },
+  [`${reviewDir}/network-9-return.infra`]: { network: plain },
+  [`${reviewDir}/region-corridors.infra`]: { network: plain },
+  [`${reviewDir}/self-column.infra`]: { process: plain },
+  [`${reviewDir}/spacing-dense.infra`]: { process: plain },
+  [`${reviewDir}/spacing-roadmap.infra`]: {
+    process: plain,
+    network: plain,
+    authentication: plain,
+    security: plain,
+  },
+  [`${reviewDir}/spacing-signin.infra`]: { authentication: plain },
+  [`${reviewDir}/tentative-routes.infra`]: { process: plain },
+};
+const expectedFile = (input: string, perspective: Perspective, detail: Detail) =>
+  join(expectedDir, `${basename(input, '.infra')}-${perspective}-${detail}.svg`);
 
-    const inputs = [
-      'examples/agreement-order.infra',
-      'examples/agreement-source.infra',
-      ...readdirSync(join(baseDir, 'tests/fixtures/agreement-review'))
-        .filter((name) => name.endsWith('.infra'))
-        .sort()
-        .map((name) => `tests/fixtures/agreement-review/${name}`),
-    ];
-    const changed: string[] = [];
-    let compared = 0;
-    for (const input of inputs)
-      for (const perspective of ['process', 'network', 'authentication', 'security'])
-        for (const detail of ['simple', 'full', 'source']) {
-          const label = `${input} ${perspective} ${detail}`;
-          const expected = buildError ? undefined : exportSVG(baseDir, input, perspective, detail);
-          const actual = exportSVG('.', input, perspective, detail);
-          if (actual) {
-            const text = actual.toString('utf8');
-            for (const mark of ['single-point', 'data-point=', '点検の範囲'])
-              expect(text.includes(mark), `${label} ${mark}`).toBe(false);
-          }
-          if (!expected && !actual) continue;
-          if (buildError) {
-            compared++;
-            continue;
-          }
-          if (!expected || !actual || !actual.equals(expected)) changed.push(label);
-          compared++;
-        }
-    // 例とレビュー用の図には、書き出せる組み合わせが十分にある。
-    expect(compared).toBeGreaterThan(30);
-    if (buildError) return;
-    if (intended) console.log(`意図した SVG の変更 ${changed.length} 件\n${changed.join('\n')}`);
-    else
-      expect(
-        changed,
-        `${base.slice(0, 7)} から SVG が変わりました。意図した変更なら ${revisionFile} の番号を増やし、理由を書いてください`,
-      ).toEqual([]);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
+test('SVG を比べる図と保存した SVG に、一覧からの漏れや余りがない', () => {
+  const reviews = readdirSync(reviewDir)
+    .filter((name) => name.endsWith('.infra'))
+    .map((name) => `${reviewDir}/${name}`);
+  const listed = Object.keys(cases);
+  expect(listed.filter((input) => input.startsWith(reviewDir)).sort()).toEqual(reviews.sort());
+  const files = listed.flatMap((input) =>
+    perspectives.flatMap((perspective) =>
+      (cases[input][perspective] ?? []).map((detail) =>
+        basename(expectedFile(input, perspective, detail)),
+      ),
+    ),
+  );
+  expect(files).toHaveLength(41);
+  if (!writing) expect(readdirSync(expectedDir).sort()).toEqual(files.sort());
 });
+
+for (const [input, views] of Object.entries(cases))
+  test(`印を使わない SVG の書き出しは、保存した SVG と同じバイト列になる: ${basename(input)}`, () => {
+    test.setTimeout(120_000);
+    const changed: string[] = [];
+    for (const perspective of perspectives)
+      for (const detail of details) {
+        const label = `${input} ${perspective} ${detail}`;
+        const name = basename(expectedFile(input, perspective, detail));
+        const output = test.info().outputPath(name);
+        const { status, stderr } = spawnSync(
+          process.execPath,
+          [
+            '--import',
+            './tests/browser/fixed-font.mjs',
+            'dist/cli.js',
+            'svg',
+            input,
+            '--style',
+            'agreement',
+            '--perspective',
+            perspective,
+            '--detail',
+            detail,
+            '--out',
+            output,
+          ],
+          { encoding: 'utf8' },
+        );
+        if (!views[perspective]?.includes(detail)) {
+          // 書き出せない組み合わせは、決まった誤りだけを認める。ほかの失敗や、書き出せるようになった変化は落とす。
+          expect(status, `${label}\n${stderr}`).toBe(1);
+          expect(stderr, label).toMatch(
+            views[perspective]
+              ? /章「[^」]+」には、書き出しに含められるコードとの対応がありません。/
+              : new RegExp(`章「[^」]+」では ${perspective} は選べません。`),
+          );
+          expect(existsSync(output), label).toBe(false);
+          continue;
+        }
+        expect(status, `${label}\n${stderr}`).toBe(0);
+        const actual = readFileSync(output);
+        const text = actual.toString('utf8');
+        // 検査用の字体にない字は環境の字体で描かれ、幅が変わる。使うときは make-font.py の範囲に足す。
+        expect(
+          text.replace(
+            /[\n\u0020-\u007e\u00a0-\u00ff\u2010-\u2bff\u3000-\u30ff\u4e00-\u9fff\uff01-\uffef]/g,
+            '',
+          ),
+          `${label} の検査用の字体にない字`,
+        ).toBe('');
+        for (const mark of ['single-point', 'data-point=', '点検の範囲'])
+          expect(text.includes(mark), `${label} ${mark}`).toBe(false);
+        const file = expectedFile(input, perspective, detail);
+        if (writing) {
+          mkdirSync(expectedDir, { recursive: true });
+          writeFileSync(file, actual);
+        } else if (!existsSync(file) || !readFileSync(file).equals(actual))
+          changed.push(`${file}（今の書き出し: ${output}）`);
+      }
+    expect(
+      changed,
+      '保存した SVG と違います。意図した変更なら、このファイルの先頭の手順で書き直してください',
+    ).toEqual([]);
+  });
