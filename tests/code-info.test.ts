@@ -536,32 +536,143 @@ test('普通の語・比較の相手・参照だけの式は、資格情報と�
     assert.equal(scanNamed({ name: 'password', text }).found, false, text);
 });
 
+test('関数の引数・比較の相手・方式の名前の後ろでも、秘密らしい値を見つける', () => {
+  findsAll(
+    [
+      (v) => `password = var.a || decodeURIComponent("${v}")`,
+      (v) => `password = var.a || JSON.parse('"${v}"')`,
+      (v) => `password = var.a || Buffer.from("${v}", "hex").toString()`,
+      (v) => `password = var.a || decode(var.b, "${v}")`,
+      (v) => `password = (var.a).concat("${v}")`,
+    ],
+    ['hunter2', '68756e74657232', ...written],
+  );
+  findsAll(
+    [
+      (v) => `password = var.a == "${v}" ? var.b : var.c`,
+      (v) => `password = var.a.includes("${v}") ? var.b : var.c`,
+      (v) => `token: refresh ${v}`,
+      (v) => `password: bcrypt "${v}"`,
+      (v) => `password is ${v}`,
+    ],
+    [
+      'abcdef0123456789abcdef0123456789',
+      '68756e74657232',
+      'abcDEF123',
+      'AAAAbbbb1111',
+      'Passw0rd',
+      mixed,
+    ],
+  );
+  for (const text of [
+    'password = var.a || Buffer.from(var.b, "base64").toString("utf8")',
+    'password = var.a.includes("production") ? var.b : var.c',
+    'signature: sha256 HmacSHA256',
+    'signature: required ChaCha20Poly1305',
+    'password: required PostgreSQL16',
+    'password = var.region == "ap-northeast-1" ? var.a : var.b',
+    'password = var.class == "db.t4g.medium" ? var.a : var.b',
+  ])
+    assert.doesNotMatch(scanCredentials(text).masked, /…"|… |…$/, text);
+});
+
+/** 値かもしれないが、説明とも読めるので知らせない書き方。 */
+const doubted: ((value: string) => string)[] = [
+  (v) => `token: refresh "${v}"`,
+  (v) => `token: refresh ${v}`,
+  (v) => `password: required if "${v}"`,
+  (v) => `signature: HMAC-SHA256 + "${v}"`,
+  (v) => `password = var.a == "${v}" ? var.b : var.c`,
+  (v) => `password = "${v}" == var.a ? var.b : var.c`,
+  (v) => `password = ("${v}" == var.a) ? var.b : var.c`,
+  (v) => `password = var.a.includes("${v}") ? var.b : var.c`,
+  (v) => `password = var.a, "${v}"`,
+  (v) => `password is ${v}`,
+  (v) => `DB_PASSWORD ${v}`,
+  (v) => `password = env("A") "${v}"`,
+  (v) => `password = (var.a) ${v}`,
+  (v) => `password = env("${v}")`,
+];
+test('知らせない書き方の値も、同じ語の ID・属性名・ファイル名として、ほかの知らせに写さない', () => {
+  for (const form of doubted) {
+    const text = form('hunter2');
+    assert.equal(scanCredentials(text).found, false, text);
+    const placed = placeTexts([
+      {
+        kind: '部品',
+        id: 'c_hunter2',
+        value: { label: text, 'meta.note': 'main.tf', 'meta.hunter2': 'a.tf', file: 'hunter2.tf' },
+      },
+      { kind: '部品', id: 'api', value: { label: `${text} hunter2.tf` } },
+    ]);
+    const notices = [...textCredentialNotice(placed), ...textCodeNotice(placed.texts, placed)];
+    assert.deepEqual(
+      notices.map((n) => n.code),
+      ['share.text-code'],
+    );
+    assert.doesNotMatch(JSON.stringify(notices), /hunter2/, text);
+    assert.deepEqual(notices[0].terms, ['main.tf', 'a.tf'], text);
+  }
+  // 属性の名前だけが password のときも同じ。
+  const { shows } = placeTexts([
+    { kind: '部品', id: 'a', value: { 'meta.password': 'var.a == "hunter2" ? var.b : var.c' } },
+  ]);
+  assert.equal(shows('c_hunter2'), false);
+  // 普通の英単語は、値とみなさない。
+  const plain = placeTexts([
+    { kind: '部品', id: 'a', value: { label: 'token: refresh database' } },
+  ]);
+  assert.equal(plain.shows('c_database'), true);
+});
+test('書き出した知らせに、警告しない値と同じ語の ID を写さない', () => {
+  for (const label of [
+    'token: refresh \\"hunter2\\"',
+    'password = var.a || decodeURIComponent(\\"hunter2\\")',
+  ]) {
+    const { diagram } = parseDSL(`diagram "例" {
+  aws.ec2 c_hunter2 "${label}" meta.note="main.tf"
+}`);
+    const notices = [...codeInfoNotice(diagram!, 'svg'), ...credentialNotice(diagram!)];
+    assert.ok(notices.some((n) => n.code === 'share.text-code'));
+    assert.doesNotMatch(JSON.stringify(notices), /hunter2/, label);
+  }
+});
+
 test('資格情報の多い図でも、伏せる処理は部品の数にほぼ比例した時間で終わる', () => {
-  const measure = (count: number): number => {
-    const parts = Array.from({ length: count }, (_, i) => ({
-      kind: '部品',
-      id: `shop_api_${i}`,
-      value: { label: `shop api ${i} password=${mixed}${i}` },
-    }));
-    // 遅い CI の揺れを除くため、いちばん速い回を比べる。
-    return Math.min(
-      ...[0, 1, 2].map(() => {
-        const start = performance.now();
-        const [notice] = textCredentialNotice(
-          placeTexts(
+  for (const [name, idOf, labelOf] of [
+    ['普通の ID', (i) => `shop_api_${i}`, (_, i) => `shop api ${i} password=${mixed}${i}`],
+    ['末尾に記号がある ID', (i) => `api-${i}-`, (id, i) => `${id} password=SENTINEL${i}`],
+    [
+      '11 個以上に分かれる ID',
+      (i) => `a-b-c-d-e-f-g-h-i-j-k-${i}`,
+      (id, i) => `${id} password=SENTINEL${i}`,
+    ],
+    ['知らせない値', (i) => `api-${i}-`, (id, i) => `${id} token: refresh "hunter${i}"`],
+  ] as [string, (i: number) => string, (id: string, i: number) => string][]) {
+    const measure = (count: number): number => {
+      const parts = Array.from({ length: count }, (_, i) => ({
+        kind: '部品',
+        id: idOf(i),
+        value: { label: labelOf(idOf(i), i) },
+      }));
+      // 遅い CI の揺れを除くため、いちばん速い回を比べる。
+      return Math.min(
+        ...[0, 1, 2].map(() => {
+          const start = performance.now();
+          const { texts } = placeTexts(
             parts,
             parts.map((part) => part.value),
-          ),
-        );
-        assert.equal(notice.places!.length, count);
-        return performance.now() - start;
-      }),
-    );
-  };
-  measure(500);
-  const [small, large] = [measure(500), measure(4000)];
-  // 部品が 8 倍のとき、比例なら約 8 倍、二乗なら約 64 倍かかる。
-  assert.ok(large < small * 24, `${small}ms → ${large}ms`);
+          );
+          assert.equal(texts.length, count);
+          return performance.now() - start;
+        }),
+      );
+    };
+    measure(500);
+    const [small, large] = [measure(500), measure(4000)];
+    // 部品が 8 倍のとき、比例なら約 8 倍、二乗なら約 64 倍かかる。
+    assert.ok(large < small * 24, `${name}: ${small}ms → ${large}ms`);
+  }
 });
 
 test('参照・方式の名前・ポートなどは、資格情報とみなさない', () => {

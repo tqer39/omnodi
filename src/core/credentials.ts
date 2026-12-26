@@ -4,7 +4,7 @@
  */
 import { isKnownAddress } from './code-terms.js';
 import type { SourceLocation } from './model.js';
-import { looksBareSecret, looksRandom, looksSecret } from './secret-words.js';
+import { isPlainWord, looksBareSecret, looksRandom, looksSecret } from './secret-words.js';
 
 /** つながった ASCII 文字。URL は日本語の文とつながって書かれることがある。パスワードには引用符も入り得る。 */
 const ascii = /[!-~]+/g;
@@ -130,10 +130,16 @@ const getter = /(?:^|\.)(?:getenv|env|get|fetch|getOrDefault|getProperty|lookup)
 /** どの引数も、そのまま値か値の一部になる関数。 */
 const passing =
   /(?:^|\.)(?:coalesce|try|nvl|ifnull|default|string|str|tostring|trimspace|sensitive|nonsensitive|concat|replace|replaceall|format|append|prepend|padstart|padend)$/i;
+/** 引数が値にならず、比べる相手になる関数。 */
+const predicate =
+  /(?:^|\.)(?:includes|contains|has|startsWith|endsWith|equals|indexOf|test|match)$/i;
+/** Buffer.from(値, "base64") のような、値の表し方の名前。 */
+const encoding = /^(?:utf-?(?:8|16)(?:le|be)?|base64(?:url)?|latin1|ascii|binary)$/i;
 const operator = /\|\|=?|\?\?=?|&&=?|[=!]==?|[<>]=?|[?:+|,]|(?:or|and|if|else)(?!\w)/iy;
 const comparison = /^(?:[=!]==?|[<>]=?|if)$/i;
 /** 「token: refresh 値」のように、方式の名前の後ろに続く語。 */
 const following = /\s{1,3}(?:"([^"\n]{4,200})"|'([^'\n]{4,200})'|([\w$+/.~-][!-~]{3,}))/y;
+const adjacent = /"([^"\n]{4,200})"|'([^'\n]{4,200})'|([\w$+/.~-][!-~]{3,})/y;
 /** 上限がないと、「password=」が空白なしで続く長い文で、終わりまで何度も読む。 */
 const word = /[!-~]{1,4000}/y;
 /** 上限で切れた値の続き。途中までしか隠さないと、残りが見える。 */
@@ -155,6 +161,12 @@ const isCompared = (value: string, text: string, end: number): boolean => {
 };
 
 type Range = [from: number, to: number];
+interface Written {
+  /** 値とみなして、知らせる所。 */
+  literals: Range[];
+  /** 説明とも読めるので知らせない所。値かもしれないため、同じ語の ID は伏せる。 */
+  doubts: Range[];
+}
 /**
  * 代入の右側の式を読み、直書きした値の範囲を返す。
  * 「||」の後ろのように値を置く所では、引用符で囲んだ語をすべて値とみなす。
@@ -164,8 +176,9 @@ function readExpression(
   text: string,
   start: number,
   limit = text.length,
-): { literals: Range[]; onlyReferences: boolean } {
+): Written & { onlyReferences: boolean } {
   const literals: Range[] = [];
+  const doubts: Range[] = [];
   /** 開いたかっこ。関数呼び出しなら、その名前。 */
   const opened: string[] = [];
   let at = start;
@@ -176,6 +189,8 @@ function readExpression(
   let known = true;
   let operand = true;
   let named: RegExpExecArray | null;
+  /** かっこか関数呼び出しを含むか。 */
+  let grouped = false;
   const take = (pattern: RegExp): RegExpExecArray | null => {
     pattern.lastIndex = at;
     const match = pattern.exec(text);
@@ -189,20 +204,29 @@ function readExpression(
     sign = passing.test(name) ? '||' : 'argument';
   };
   const isLiteral = (value: string, quoted: boolean): boolean => {
-    if (value.length < 4 || isSymbol(value)) return false;
     const name = opened.at(-1);
-    if (sign === 'argument' || comparison.test(sign)) return quoted && looksRandom(value);
-    if (sign === ',' && !(name && (getter.test(name) || passing.test(name))))
-      return looksSecret(value);
-    if (/^(?:\|\||\?\?)=?$|^,$/.test(sign)) return quoted || looksBareSecret(value);
+    if (comparison.test(sign)) return looksRandom(value);
+    if (name && encoding.test(value)) return false;
+    // 関数の引数。何をする関数か分からなければ、値とみなす。
+    if (name && (sign === 'argument' || sign === ',')) {
+      if (predicate.test(name)) return looksRandom(value);
+      // 「env("名前")」の 1 つ目の引数は、値の置き場所の名前。
+      if (sign === 'argument' && getter.test(name)) return looksRandom(value);
+      return quoted || looksBareSecret(value);
+    }
+    if (sign === ',') return looksSecret(value);
+    if (/^(?:\|\||\?\?)=?$/.test(sign)) return quoted || looksBareSecret(value);
     if (!quoted) return (/^[?:]$/.test(sign) && code ? looksBareSecret : looksSecret)(value);
     return sign === '' || code === true || looksSecret(value);
   };
   const add = (value: string, from: number, quoted: boolean): void => {
-    if (!isLiteral(value, quoted)) return;
-    if (at - from >= 4000 && at === from + value.length) take(rest);
-    literals.push([from, Math.max(from + value.length, value.length >= 4000 ? at : 0)]);
-    known = false;
+    if (value.length < 4 || isSymbol(value)) return;
+    const literal = isLiteral(value, quoted);
+    if (!literal && !quoted && isPlainWord(value)) return;
+    const cut = at - from >= 4000 && at === from + value.length;
+    if (cut) take(rest);
+    (literal ? literals : doubts).push([from, cut ? at : from + value.length]);
+    if (literal) known = false;
   };
   /** 上限より長い文字列は、閉じる引用符だけを探す。 */
   const takeLongString = (): boolean => {
@@ -214,34 +238,42 @@ function readExpression(
     if (end < 0) return false;
     at = end + 1;
     code ??= true;
-    if (isLiteral(text.slice(from, end), true)) {
-      literals.push([from, end]);
-      known = false;
-    }
+    add(text.slice(from, end), from, true);
     return true;
   };
   while (at < limit) {
     take(gap);
     if (at >= text.length) break;
     if (!operand) {
+      if (opened.length) grouped = true;
       if (opened.length && take(close)) {
         opened.pop();
+        grouped = true;
         const next = take(postfix);
         if (next?.[1]) {
-          opened.push('');
-          sign = 'argument';
+          const name = next[0].slice(0, -1);
+          opened.push(name);
+          sign = passing.test(name) ? '||' : 'argument';
           operand = true;
         }
         continue;
       }
       // 引数のない呼び出しと、最後の「,」の後ろには、語がない。
       const next = take(operator);
-      if (!next) break;
+      if (!next) {
+        // 「env("名前") 値」のように、かっこの後ろに演算子なしで並べた語。
+        const [, double, single, bare] = (grouped && take(adjacent)) || [];
+        const value = double ?? single ?? bare;
+        sign = 'adjacent';
+        code = false;
+        if (value) add(value, at - value.length - (bare ? 0 : 1), !bare);
+        break;
+      }
       sign = next[0].toLowerCase();
       // 「"prod" == var.env」の左側も、比較の相手。
       const last = literals.at(-1);
       if (comparison.test(sign) && last && /^["'`\s]*$/.test(text.slice(last[1], next.index)))
-        if (!looksRandom(text.slice(...last))) literals.pop();
+        if (!looksRandom(text.slice(...last))) doubts.push(literals.pop()!);
       operand = true;
       // 「required ? …」は、方式の名前で始まっていても式。
       if (sign === '?') code = true;
@@ -251,6 +283,14 @@ function readExpression(
         const key = /(?:\\?["'])?[\w.-]{1,100}(?:\\?["'])?\s{0,3}[=:](?!=)\s{0,3}/y;
         if (take(key) && !opened.at(-1)) break;
       }
+      continue;
+    }
+    // 書きかけの式では、演算子が続くことがある。後ろの値を見落とさないよう、読み進める。
+    const extra =
+      code === undefined ? null : take(/(?:\|\||\?\?|&&|[=!]==?|[?:+|,]|or|and|if|else)(?=\s)/iy);
+    if (extra) {
+      sign = extra[0];
+      known = false;
       continue;
     }
     operand = false;
@@ -323,10 +363,12 @@ function readExpression(
           const next = code ? null : take(following);
           const phrase = next?.[1] ?? next?.[2];
           const after = phrase ?? next?.[3];
-          if (after && isSymbol(value) && !isSymbol(after) && looksSecret(after)) {
+          if (after && isSymbol(value) && !isSymbol(after)) {
             const end = at - (phrase === undefined ? 0 : 1);
-            literals.push([end - after.length, end]);
-            break;
+            const literal = looksSecret(after);
+            if (literal || phrase !== undefined || !isPlainWord(after))
+              (literal ? literals : doubts).push([end - after.length, end]);
+            if (literal) break;
           }
           at = from + value.length;
         } else add(value, from, false);
@@ -337,6 +379,7 @@ function readExpression(
   }
   return {
     literals,
+    doubts,
     onlyReferences: known && references > 0 && bareLength(text.slice(at)) === 0,
   };
 }
@@ -369,19 +412,26 @@ const cookiePair = /(?:^|;)\s{0,3}([\w.-]{1,100})=([^;\s"']{4,})/g;
 const sessionName = /sess|sid$|auth|jwt|csrf|xsrf|remember/i;
 
 /** 代入の式の途中や、代入ではない書き方で、直書きした値の範囲。 */
-function writtenLiterals(text: string): Range[] {
-  const ranges: Range[] = [];
+function writtenLiterals(text: string): Written {
+  const literals: Range[] = [];
+  const doubts: Range[] = [];
   const starts = [...text.matchAll(expressionStart)];
   // 後ろの 10 個目の代入までに限る。限らないと、代入が続く長い文で同じ所を何度も読む。
-  for (const [i, match] of starts.entries())
-    ranges.push(
-      ...readExpression(text, match.index + match[0].length, starts[i + 10]?.index).literals,
-    );
+  for (const [i, match] of starts.entries()) {
+    const read = readExpression(text, match.index + match[0].length, starts[i + 10]?.index);
+    literals.push(...read.literals);
+    doubts.push(...read.doubts);
+  }
+  const add = (value: string, end: number, isValue: (value: string) => boolean): void => {
+    if (isStand(value)) return;
+    const literal = isValue(value);
+    if (literal || !isPlainWord(value))
+      (literal ? literals : doubts).push([end - value.length, end]);
+  };
   const read = (pattern: RegExp, isValue: (value: string) => boolean): void => {
     for (const match of text.matchAll(pattern)) {
       const value = match[1]!;
-      const from = match.index + match[0].lastIndexOf(value);
-      if (!isStand(value) && isValue(value)) ranges.push([from, from + value.length]);
+      add(value, match.index + match[0].lastIndexOf(value) + value.length, isValue);
     }
   };
   read(stated, looksSecret);
@@ -392,17 +442,39 @@ function writtenLiterals(text: string): Range[] {
     const from = match.index + match[0].length - match[1]!.length;
     for (const pair of match[1]!.matchAll(cookiePair)) {
       const [whole, name, value] = pair as unknown as [string, string, string];
-      const end = from + pair.index + whole.length;
-      if (!isStand(value) && (sessionName.test(name) ? looksBareSecret : looksSecret)(value))
-        ranges.push([end - value.length, end]);
+      add(
+        value,
+        from + pair.index + whole.length,
+        sessionName.test(name) ? looksBareSecret : looksSecret,
+      );
     }
   }
-  return ranges.sort(([a], [b]) => a - b);
+  return { literals, doubts };
 }
 
+/** 範囲を「…」に置き換える。 */
+function hideRanges(text: string, ranges: Range[]): string {
+  let shown = '';
+  let end = 0;
+  for (const [from, to] of ranges.sort(([a], [b]) => a - b)) {
+    if (to <= end) continue;
+    shown += from < end ? '' : `${text.slice(end, from)}…`;
+    end = to;
+  }
+  return shown + text.slice(end);
+}
+
+export interface Scanned {
+  masked: string;
+  /** 資格情報らしいものがあり、知らせるか。 */
+  found: boolean;
+  /** masked に加えて、値かもしれないが知らせない所も隠した文。ID などを伏せるかの判定に使う。 */
+  guarded: string;
+}
 /** 隠した文と、資格情報らしいものがあったか。利用者名だけの URL は、隠すが資格情報とはみなさない。 */
-export function scanCredentials(text: string): { masked: string; found: boolean } {
+export function scanCredentials(text: string): Scanned {
   let found = false;
+  let compares = false;
   const secret = (value: string): void => {
     if (!isStand(value)) found = true;
   };
@@ -453,38 +525,39 @@ export function scanCredentials(text: string): { masked: string; found: boolean 
     return `${name}…`;
   };
   const curl = /curl/i.test(text);
-  let shown = '';
-  let end = 0;
-  for (const [from, to] of writtenLiterals(text)) {
-    found = true;
-    if (to <= end) continue;
-    shown += from < end ? '' : `${text.slice(end, from)}…`;
-    end = to;
-  }
-  const masked = (shown + text.slice(end))
-    .replace(privateKey, () => {
-      found = true;
-      return '…';
-    })
-    // 「Bearer 値」は、方式の後ろだけを見る。
-    .replace(authorization, (whole, name: string, value: string) =>
-      hide(whole, name, value.replace(/^[a-z-]+\s+/i, '')),
-    )
-    .replace(assigned, (whole, name: string, value: string, at: number, all: string) =>
-      isCompared(value, all, at + whole.length) ? whole : hide(whole, name, value),
-    )
-    .replace(option, hide)
-    .replace(client, hide)
-    .replace(shortOption, hide)
-    // 「docker run -u 1000:1000」のような、利用者とグループの指定は除く。
-    .replace(login, (whole, name: string, value: string) =>
-      !curl && /^(?:\d+|[a-z]+)$/.test(value) ? whole : hide(whole, name, value),
-    )
-    .replace(scheme, hide)
-    .replace(ascii, (whole) => (whole.includes('://') ? url(whole) : whole.replace(run, plain)))
-    .replace(tokens, '…')
-    .replace(/…{2,}/g, '…');
-  return { masked, found };
+  const { literals, doubts } = writtenLiterals(text);
+  if (literals.length) found = true;
+  const mask = (shown: string, guard: boolean): string =>
+    shown
+      .replace(privateKey, () => {
+        found = true;
+        return '…';
+      })
+      // 「Bearer 値」は、方式の後ろだけを見る。
+      .replace(authorization, (whole, name: string, value: string) =>
+        hide(whole, name, value.replace(/^[a-z-]+\s+/i, '')),
+      )
+      .replace(assigned, (whole, name: string, value: string, at: number, all: string) => {
+        if (guard || !isCompared(value, all, at + whole.length)) return hide(whole, name, value);
+        compares = true;
+        return whole;
+      })
+      .replace(option, hide)
+      .replace(client, hide)
+      .replace(shortOption, hide)
+      // 「docker run -u 1000:1000」のような、利用者とグループの指定は除く。
+      .replace(login, (whole, name: string, value: string) =>
+        !curl && /^(?:\d+|[a-z]+)$/.test(value) ? whole : hide(whole, name, value),
+      )
+      .replace(scheme, hide)
+      .replace(ascii, (whole) => (whole.includes('://') ? url(whole) : whole.replace(run, plain)))
+      .replace(tokens, '…')
+      .replace(/…{2,}/g, '…');
+  const masked = mask(hideRanges(text, literals), false);
+  const warned = found;
+  const guarded =
+    doubts.length || compares ? mask(hideRanges(text, [...literals, ...doubts]), true) : masked;
+  return { masked, found: warned, guarded };
 }
 export const maskCredentials = (text: string): string => scanCredentials(text).masked;
 
@@ -498,13 +571,15 @@ export interface NamedText {
   at?: SourceLocation;
 }
 /** 「password」のような名前の値は、形によらず資格情報とみなす。 */
-export function scanNamed({ name, text }: Pick<NamedText, 'name' | 'text'>): {
-  masked: string;
-  found: boolean;
-} {
-  if (secretField.test(name) && scanCredentials(`password=${text}`).found)
-    return { masked: '…', found: true };
-  return scanCredentials(text);
+export function scanNamed({ name, text }: Pick<NamedText, 'name' | 'text'>): Scanned {
+  const scanned = scanCredentials(text);
+  if (!secretField.test(name)) return scanned;
+  const assigned = scanCredentials(`password=${text}`);
+  if (assigned.found) return { masked: '…', found: true, guarded: '…' };
+  return {
+    ...scanned,
+    guarded: assigned.guarded === assigned.masked ? scanned.guarded : assigned.guarded,
+  };
 }
 
 /** 構成の属性にも location という名前があり得るため、位置の形だけを読み飛ばす。 */
