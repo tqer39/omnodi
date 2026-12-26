@@ -1,7 +1,6 @@
 import { selectSavedView } from './display-controls';
 import { test, expect } from './fixtures';
 import { readFileSync } from 'node:fs';
-import { clickResource } from './settled-diagram';
 
 const remoteDraft = JSON.stringify({
   message: '外部LLMの候補',
@@ -173,7 +172,7 @@ test('合意用データとの併記は既存画面で解析・属性編集し�
   const node = page.locator('.react-flow__node[data-id="legacy"]');
   await expect(node).toBeVisible();
   await expect(page.locator('.react-flow__node')).toHaveCount(1);
-  await clickResource(node);
+  await node.locator('.resource-label').click();
   await page
     .getByRole('form', { name: 'リソース情報の編集' })
     .getByLabel('名前', { exact: true })
