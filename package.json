@@ -6,7 +6,7 @@
   "type": "module",
   "description": "独自 DSL と Terraform から対話型の構成図を生成します",
   "engines": {
-    "node": ">=24"
+    "node": ">=26.15.1"
   },
   "bin": {
     "omnodi": "dist/cli.js"

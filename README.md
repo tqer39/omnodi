@@ -111,7 +111,7 @@ GHCR パッケージは Public で公開済みです。`0.3.0` と `latest` を�
 
 ## 開発環境での起動
 
-mise を導入し、リポジトリを clone したディレクトリで実行します。Node.js 24.24.0、Python 3.15.3、Lefthook 2.3.2 は mise が管理します。
+mise を導入し、リポジトリを clone したディレクトリで実行します。Node.js 26.15.1、Python 3.15.3、Lefthook 2.3.2 は mise が管理します。
 
 ```bash
 mise run setup
@@ -448,7 +448,7 @@ OS の資格情報ストアのサービスID `infra-canvas.llm` も、保存済�
 LLMサービスの料金は利用者負担です。構文エラー時の自動修正も追加のAPI呼び出しになり、最大1回に制限しています。
 
 共通の設定例は [.env.example](.env.example) を参照してください。
-`.env.llm` にコピーして編集し、次のように起動できます（Node.js 24以上）。
+`.env.llm` にコピーして編集し、次のように起動できます（Node.js 26.15.1 以上）。
 `.env.llm` はGitの追跡対象外です。設定の反映にはサーバーの再起動が必要です。
 
 ```bash
