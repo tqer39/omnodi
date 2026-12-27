@@ -32,7 +32,7 @@ node dist/cli.js validate examples/agreement-branch.infra --format json
 | 書き方の一覧            | `schema agreement`・`schema architecture`・`schema aws-board`                     | 指定なしでも JSON |
 | 書き方と参照の検証      | `validate design.infra`                                                           | 使える            |
 | 点検                    | `inspect design.infra [--chapter ID] [--attack true]`                             | 使える            |
-| 2 案の比較              | `compare before.infra after.infra [--chapter ID]`                                 | 使える            |
+| 2 案の比較              | `compare before.infra after.infra [--chapter ID] [--attack true]`                 | 使える            |
 | Terraform の取り込み    | `import repo [--root .] [--json plan.json] --out model.json [--dsl actual.infra]` | 使える            |
 | 図と Terraform の照合   | `reconcile design.infra --code model.json [--chapter ID]`                         | 使える            |
 | `trace` と clone の照合 | `trace-check design.infra --clone <source ID>=<clone のパス>`                     | 使える            |

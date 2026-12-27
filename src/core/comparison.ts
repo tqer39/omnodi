@@ -21,6 +21,8 @@ export interface CompareItem {
   notes: string[];
   /** 違いのあった部品か区画の ID。修正前と修正後の両方の ID を含む。 */
   components?: string[];
+  /** CLI の JSON に足す、文にする前の値。 */
+  details?: Record<string, unknown>;
 }
 export interface CompareChange {
   type: 'part' | 'line' | 'step' | 'frame' | 'group';

@@ -72,7 +72,7 @@ test('線がもともと枠の中だった図は、退避配置に落ちず、�
   }
 });
 
-test('線を枠内に収められない図は、横長の退避配置にせず前の版と同じ配置に戻す', () => {
+test('線を枠内に収められない図は、退避配置にせず前の版と同じ配置に戻す', () => {
   assert.equal(escapes.length, 21);
   const fallen: string[] = [];
   for (const { seed, big, width, height, escaped } of escapes) {

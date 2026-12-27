@@ -479,6 +479,7 @@ export function parseDSL(source: string, limits: ParseLimits = {}): ParseResult 
           isSecretAttribute(
             key,
             Object.keys(usable()).filter((name) => !place.keys.has(name)),
+            Object.keys(usable()),
           )
             ? `未知の属性 ${key} です。秘密を表す名前なので、値を残さず消してください。`
             : `未知の属性 ${key} です。拡張テキスト属性には meta. 接頭辞を使用してください。`,

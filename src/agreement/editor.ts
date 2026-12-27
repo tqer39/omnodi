@@ -19,7 +19,11 @@ import { mountAgreement } from './view.js';
 import type { AgreementViewState } from './view.js';
 import { downloadFile, sharedHTML, standaloneSVG, usedAgreementIcons } from './share.js';
 import { agreementIconsReady } from './icon-store.js';
-import { hasAgreementCodeInfo, prepareAgreementShare } from '../core/agreement-source.js';
+import {
+  hasAgreementCodeInfo,
+  prepareAgreementShare,
+  withoutLocation,
+} from '../core/agreement-source.js';
 import { parseDSL } from '../core/parser.js';
 import { serializeDSL } from '../core/serialize.js';
 
@@ -77,7 +81,8 @@ export function mountAgreementEditor(root: HTMLElement): () => boolean {
   const includePrivate = () => el<HTMLInputElement>('#include-private-source').checked;
   const share = () => prepareAgreementShare(agreement, includePrivate());
   function renderSharing(): void {
-    const { notice } = share();
+    // 編集すると行が動くため、画面では位置を出さない。
+    const { notice } = prepareAgreementShare(withoutLocation(agreement), includePrivate());
     el('#source-sharing').hidden = !hasAgreementCodeInfo(agreement) && !notice.length;
     el('#source-sharing-summary').innerHTML = notice
       .map((line) => `<p>${escape(line)}</p>`)
