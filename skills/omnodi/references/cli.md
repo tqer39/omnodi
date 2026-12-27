@@ -11,7 +11,7 @@ SKILL.md の手順 0 で `schema` が動かないときに読む。
 
 ## 版が古いとき
 
-`schema`、`--format json`、分岐、`simpleDescription`、`reconcile` はリリース前の機能で、公開済み v0.3.0 の Docker イメージにはない。版番号は変わっていないので、版番号では見分けられない。次の 3 つで確かめる。
+`schema`、`--format json`、分岐、`simpleDescription`、`reconcile` は 0.4.0 で加わった機能で、v0.3.0 の Docker イメージにはない。0.4.0 より前の checkout は、版番号では見分けられない。次の 3 つで確かめる。
 
 ```sh
 git rev-parse HEAD
