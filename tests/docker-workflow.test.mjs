@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parse } from 'yaml';
@@ -43,4 +44,18 @@ test('Docker CI は公開を行わず、Release ワークフローに公開を�
   assert.deepEqual(Object.keys(workflow.jobs), ['test']);
   assert.equal(workflow.on.push.tags, undefined);
   assert.deepEqual(workflow.on.push.branches, ['main']);
+});
+
+test('実行環境の確認は Dockerfile の runtime と同じ Node イメージを使う', () => {
+  const step = workflow.jobs.test.steps.find(
+    ({ name }) => name === 'Dockerと対象CPUの実行環境を確認',
+  );
+  assert.doesNotMatch(step.run, /node:\d|sha256:/, '版と digest を直書きしないでください。');
+  const extract = step.run.split('\n').find((line) => line.startsWith('image='));
+  const image = execFileSync('bash', ['-c', `${extract}\nprintf '%s' "$image"`], {
+    encoding: 'utf8',
+  });
+  assert.match(image, /^node:\d+\.\d+\.\d+-bookworm-slim@sha256:[a-f0-9]{64}$/);
+  const bases = [...readFileSync('Dockerfile', 'utf8').matchAll(/^FROM (\S+)/gm)];
+  assert.deepEqual([...new Set(bases.map((match) => match[1]))], [image]);
 });

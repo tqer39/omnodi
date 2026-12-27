@@ -34,7 +34,9 @@ jobs:
       - name: Dockerと対象CPUの実行環境を確認
         run: |
           docker info > /dev/null
-          docker run --rm --platform linux/${{ matrix.arch }} node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 node --version
+          # Renovate は run: のイメージを更新しないので、Dockerfile の版と digest を使う。
+          image="$(awk '$1 == "FROM" && $NF == "runtime" { print $2 }' Dockerfile)"
+          docker run --rm --platform linux/${{ matrix.arch }} "${image:?Dockerfile に runtime の FROM がありません}" node --version
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: 検証用イメージをビルド
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
