@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { expectAgreementGeometry } from './agreement-geometry.js';
 import { mkdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -13,17 +13,19 @@ const shots = 'artifacts/agreement/screenshots';
 mkdirSync(shots, { recursive: true });
 const views = ['処理の流れ', 'ネットワーク', '認証', 'セキュリティ'];
 
-for (const color of ['light', 'dark'] as const) {
-  test(`合意用の図：4 観点・詳しさ・全再生状態を確認する（${color}）`, async ({ page }) => {
-    test.setTimeout(60000);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await page.emulateMedia({ colorScheme: color });
-    // 撮影中の別テストの HTML 生成で Vite が再読み込みしないよう、完成した成果物を使う。
-    await page.goto(offline);
-    for (const [viewIndex, view] of views.entries()) {
-      for (const presentation of ['地図のまま', '描き足し']) {
-        await page.getByRole('button', { name: presentation, exact: true }).click();
-        for (const detail of ['やさしく', 'くわしく']) {
+// 全状態の撮影を一つの60秒枠に集めず、同じ状態と検査を組み合わせごとに実行する。
+for (const color of ['light', 'dark'] as const)
+  for (const [viewIndex, view] of views.entries())
+    for (const presentation of ['地図のまま', '描き足し'])
+      for (const detail of ['やさしく', 'くわしく'])
+        test(`合意用の図：${view}・${detail}・${presentation}・全再生状態（${color}）`, async ({
+          page,
+        }) => {
+          test.setTimeout(60000);
+          await page.setViewportSize({ width: 1280, height: 720 });
+          await page.emulateMedia({ colorScheme: color });
+          await page.goto(offline);
+          await page.getByRole('button', { name: presentation, exact: true }).click();
           await page.getByRole('button', { name: view, exact: true }).click();
           await page.getByRole('button', { name: detail, exact: true }).click();
           if (view === '処理の流れ')
@@ -56,14 +58,12 @@ for (const color of ['light', 'dark'] as const) {
             if (step < count) await page.getByRole('button', { name: '次のステップ' }).click();
           }
           await expect(page.getByRole('button', { name: '次のステップ' })).toBeDisabled();
-        }
-      }
-    }
-    await expect(page.locator('.blocked .stop-mark')).toHaveCount(1);
-    await page.getByRole('button', { name: 'セキュリティ', exact: true }).click();
-    await expect(page.locator('.details')).toContainText('許可が必要（仮）');
-  });
-}
+          if (view === 'セキュリティ') {
+            await expect(page.locator('.blocked .stop-mark')).toHaveCount(1);
+            if (detail === 'くわしく')
+              await expect(page.locator('.details')).toContainText('許可が必要（仮）');
+          }
+        });
 
 test('固定、自由操作と復元、描き足し、キーボード、再生の停止', async ({ page }) => {
   await page.clock.install();
@@ -119,7 +119,12 @@ test('375px・ダーク・視差効果を減らす設定でも操作できる', 
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
     await page.getByRole('button', { name: '次のステップ' }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
-    expect(await page.locator('.canvas').evaluate((e) => e.scrollWidth)).toBeLessThanOrEqual(355);
+    expect(await page.locator('.canvas').evaluate((e) => e.clientWidth)).toBeLessThanOrEqual(355);
+    expect(
+      await page
+        .locator('.canvas svg')
+        .evaluate((e) => (e as SVGGraphicsElement).getScreenCTM()!.a),
+    ).toBeGreaterThanOrEqual(1);
     const font = await page
       .locator('.node-label')
       .first()
@@ -135,7 +140,9 @@ test('375px・ダーク・視差効果を減らす設定でも操作できる', 
   }
 });
 
-test('12 部品と戻り線・複数章・未知の値でも部品名と全体を維持する', async ({ page }) => {
+/** 12 部品の検査用データは観点ごとの検査で共有し、バンドルはワーカーごとに 1 度だけ作る。 */
+let twelveBundle: Promise<string> | undefined;
+function twelveComponentsBundle(): Promise<string> {
   const components = Array.from({ length: 12 }, (_, i) => ({
     id: `c${i}`,
     label: i === 0 ? 'WWW' : `部品 ${i + 1}`,
@@ -205,7 +212,7 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
           : [],
     })),
   );
-  const bundle = await build({
+  twelveBundle ??= build({
     stdin: {
       contents: `import {mountAgreement} from './src/agreement/view.ts';mountAgreement(document.querySelector('main'),${JSON.stringify(data)},'12 部品の図');`,
       resolveDir: process.cwd(),
@@ -214,35 +221,57 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
     bundle: true,
     write: false,
     format: 'iife',
-  });
+  }).then((bundle) => bundle.outputFiles[0].text);
+  return twelveBundle;
+}
+
+/** 12 部品の図を開く。 */
+async function openTwelveComponents(page: Page): Promise<void> {
+  const bundle = await twelveComponentsBundle();
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.setContent(
     `<html lang="ja"><head><style>${await readFile('src/agreement/style.css', 'utf8')}</style></head><body><main id="agreement-root"></main></body></html>`,
   );
-  await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  for (const view of views) {
-    await page.getByRole('button', { name: view, exact: true }).click();
-    await expect(page.locator('.node')).toHaveCount(12);
-    const metrics = await page.locator('.node-label').evaluateAll((nodes) =>
-      nodes.map((n) => {
-        const e = n as SVGGraphicsElement;
-        const box = e.getBoundingClientRect();
-        return {
-          font: parseFloat(getComputedStyle(e).fontSize) * (e.getScreenCTM()?.a ?? 1),
-          x: box.x,
-          y: box.y,
-          right: box.right,
-          bottom: box.bottom,
-        };
-      }),
+  await page.addScriptTag({ content: bundle });
+}
+
+/** 部品名が 14px 以上で図の中に収まり、線・札の間隔を保つことを確かめる。 */
+async function expectTwelveComponents(page: Page): Promise<void> {
+  await expect(page.locator('.node')).toHaveCount(12);
+  const metrics = await page.locator('.node-label').evaluateAll((nodes) =>
+    nodes.map((n) => {
+      const e = n as SVGGraphicsElement;
+      const box = e.getBoundingClientRect();
+      return {
+        font: parseFloat(getComputedStyle(e).fontSize) * (e.getScreenCTM()?.a ?? 1),
+        x: box.x,
+        y: box.y,
+        right: box.right,
+        bottom: box.bottom,
+      };
+    }),
+  );
+  for (const metric of metrics) {
+    expect(metric.font).toBeGreaterThanOrEqual(14);
+    expect(metric.x).toBeGreaterThan(0);
+    expect(metric.right).toBeLessThanOrEqual(
+      await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
     );
-    for (const metric of metrics) {
-      expect(metric.font).toBeGreaterThanOrEqual(14);
-      expect(metric.x).toBeGreaterThan(0);
-      expect(metric.right).toBeLessThanOrEqual(1280);
-      expect(metric.bottom).toBeLessThanOrEqual(720);
-    }
-    await expectAgreementGeometry(page);
+    expect(metric.bottom).toBeLessThanOrEqual(
+      await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+    );
+  }
+  await expectAgreementGeometry(page);
+}
+
+// 1 件で 4 観点を回すと遅い環境で上限の 30 秒に近づくため、観点ごとに分ける。検査の内容は変えない。
+for (const view of views)
+  test(`12 部品と戻り線・複数章・未知の値でも部品名と全体を維持する（${view}）`, async ({
+    page,
+  }) => {
+    await openTwelveComponents(page);
+    await page.getByRole('button', { name: view, exact: true }).click();
+    await expectTwelveComponents(page);
     await page.screenshot({ path: `${shots}/twelve-components-${views.indexOf(view)}.png` });
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
     await expectAgreementGeometry(page);
@@ -263,11 +292,30 @@ test('12 部品と戻り線・複数章・未知の値でも部品名と全体�
       fullPage: true,
     });
     await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
+    await page.getByRole('combobox', { name: '章' }).selectOption('1');
+    await expect(page.locator('.node')).toHaveCount(2);
+    await expect(page.locator('#progress')).toHaveText('0 / 1');
+  });
+
+// 観点ごとの検査はどれも「やさしく」から始まるため、「くわしく」のまま続けて切り替える経路を別に確かめる。
+test('12 部品で「くわしく」のまま観点を続けて切り替えても、部品名と全体を維持する', async ({
+  page,
+}) => {
+  await openTwelveComponents(page);
+  await page.getByRole('button', { name: 'くわしく', exact: true }).click();
+  for (const view of views) {
+    await page.getByRole('button', { name: view, exact: true }).click();
+    await expect(page.getByRole('button', { name: view, exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByRole('button', { name: 'くわしく', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expectTwelveComponents(page);
   }
-  await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
-  await page.getByRole('combobox', { name: '章' }).selectOption('1');
-  await expect(page.locator('.node')).toHaveCount(2);
-  await expect(page.locator('#progress')).toHaveText('0 / 1');
 });
 
 test('単一 HTML は外部通信を試みず、file URL でも再生できる', async ({ page }) => {
@@ -363,8 +411,12 @@ test('長い名前と区画名を含む 12 部品でも、14px と見出しの�
       )) {
         expect(bounds.x).toBeGreaterThanOrEqual(0);
         expect(bounds.y).toBeGreaterThanOrEqual(0);
-        expect(bounds.right).toBeLessThanOrEqual(1280);
-        expect(bounds.bottom).toBeLessThanOrEqual(720);
+        expect(bounds.right).toBeLessThanOrEqual(
+          await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
+        );
+        expect(bounds.bottom).toBeLessThanOrEqual(
+          await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+        );
       }
       await page.getByRole('button', { name: '次のステップ' }).click();
       await expectAgreementGeometry(page);
@@ -717,8 +769,12 @@ test('12 部品の大きな分岐と区画未定でも名前を 14px 以上で�
     )) {
       expect(rect.x).toBeGreaterThanOrEqual(0);
       expect(rect.y).toBeGreaterThanOrEqual(0);
-      expect(rect.right).toBeLessThanOrEqual(1280);
-      expect(rect.bottom).toBeLessThanOrEqual(720);
+      expect(rect.right).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
+      );
+      expect(rect.bottom).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+      );
     }
     await page.screenshot({ path: `${shots}/fanout-twelve-${i}.png` });
     await page.setViewportSize({ width: 375, height: 812 });
@@ -942,7 +998,7 @@ test('12 個の普通の日本語名を二行以内で読み、線と番号を�
   }
 });
 
-test('12 区画の全見出しが120文字でも二行に短縮し、全文と部品名14pxを保つ', async ({ page }) => {
+test('12 区画の120文字の見出しを全文で読み、部品名14pxと間隔を保つ', async ({ page }) => {
   const components: Agreement['components'] = Array.from({ length: 12 }, (_, i) => ({
     id: `z${i}`,
     label: `部品${i + 1}`,
@@ -1003,11 +1059,11 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
   for (const detail of ['やさしく', 'くわしく']) {
     await page.getByRole('button', { name: detail, exact: true }).click();
     await expect(page.locator('.node-label:visible')).toHaveCount(12);
-    await expect(page.locator('.heading-details li')).toHaveCount(12);
+    await expect(page.locator('.heading-details li')).toHaveCount(0);
     const headings = page.locator('.region-label');
     await expect(headings).toHaveCount(12);
     for (let i = 0; i < 12; i++) {
-      expect(await headings.nth(i).locator('tspan').count()).toBeLessThanOrEqual(2);
+      expect(await headings.nth(i).locator('tspan').count()).toBeGreaterThan(2);
       const bounds = await headings.nth(i).evaluate((n) => {
         const heading = (n as SVGGraphicsElement).getBBox();
         const regions = [
@@ -1015,7 +1071,10 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
         ] as SVGRectElement[];
         const region = regions.find(
           (r) =>
-            heading.x >= r.x.baseVal.value && heading.x < r.x.baseVal.value + r.width.baseVal.value,
+            heading.x >= r.x.baseVal.value &&
+            heading.x < r.x.baseVal.value + r.width.baseVal.value &&
+            heading.y >= r.y.baseVal.value &&
+            heading.y < r.y.baseVal.value + r.height.baseVal.value,
         )!;
         return {
           right: heading.x + heading.width,
@@ -1026,11 +1085,11 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
       });
       expect(bounds.right).toBeLessThanOrEqual(bounds.regionRight);
       expect(bounds.bottom).toBeLessThanOrEqual(bounds.regionBottom);
-      expect(await headings.nth(i).textContent()).toContain('…');
+      expect(await headings.nth(i).textContent()).not.toContain('…');
       if (i % 2) expect(await headings.nth(i).textContent()).toContain('（仮）');
       const full = String(components[i].facts[0].value);
       await expect(page.locator('#map-description')).toContainText(full);
-      await expect(page.locator('.heading-details li').nth(i)).toContainText(full);
+      await expect(headings.nth(i)).toContainText(full);
     }
     await expectAgreementGeometry(page);
     for (const bounds of await page.locator('.node rect,.region rect').evaluateAll((nodes) =>
@@ -1040,9 +1099,13 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
       }),
     )) {
       expect(bounds.left).toBeGreaterThanOrEqual(0);
-      expect(bounds.right).toBeLessThanOrEqual(1280);
+      expect(bounds.right).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().right),
+      );
       expect(bounds.top).toBeGreaterThanOrEqual(0);
-      expect(bounds.bottom).toBeLessThanOrEqual(720);
+      expect(bounds.bottom).toBeLessThanOrEqual(
+        await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+      );
     }
     await page.screenshot({
       path: `${shots}/all-long-zones-${detail === 'やさしく' ? 'simple' : 'full'}.png`,
@@ -1054,7 +1117,7 @@ test('12 区画の全見出しが120文字でも二行に短縮し、全文と�
   await page.screenshot({ path: `${shots}/all-long-zones-playing.png`, fullPage: true });
 });
 
-test('375pxの上向きと下向きの停止線は受け手側で止まり、仮と番号を重ねない', async ({ page }) => {
+test('375pxの停止線は配置された受け手側で止まり、仮と番号を重ねない', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   for (const direction of ['up', 'down', 'same-up', 'same-down', 'self', 'both', 'network-up']) {
     const source = direction === 'down' || direction === 'same-down' ? 'outside' : 'inside';
@@ -1170,21 +1233,28 @@ test('375pxの上向きと下向きの停止線は受け手側で止まり、仮
               other.y + other.height <= mark.y,
           ).toBe(true);
         }
-      const shape = await page.locator('.edge>path:first-of-type').first().getAttribute('d');
+      const shape = await page.locator('.edge[data-step="s"]>path:first-of-type').getAttribute('d');
       const points = shape!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
-      const sourceRect = await page
-        .locator(`.node[data-component="${source}"] rect`)
-        .evaluate((n) => ({
+      const rect = async (id: string) =>
+        page.locator(`.node[data-component="${id}"] rect`).evaluate((n) => ({
+          x: Number(n.getAttribute('x')),
           y: Number(n.getAttribute('y')),
+          width: Number(n.getAttribute('width')),
           height: Number(n.getAttribute('height')),
         }));
-      if (direction === 'up' || direction === 'same-up' || direction === 'network-up') {
-        expect(points.at(-1)!).toBeLessThan(points[1]);
-        expect(points[1]).toBe(sourceRect.y);
-      }
-      if (direction === 'down' || direction === 'same-down') {
-        expect(points.at(-1)!).toBeGreaterThan(points[1]);
-        expect(points[1]).toBe(sourceRect.y + sourceRect.height);
+      const sourceRect = await rect(source),
+        targetRect = await rect(target);
+      expect(points[0]).toBeGreaterThanOrEqual(sourceRect.x);
+      expect(points[0]).toBeLessThanOrEqual(sourceRect.x + sourceRect.width);
+      expect(points[1]).toBeGreaterThanOrEqual(sourceRect.y);
+      expect(points[1]).toBeLessThanOrEqual(sourceRect.y + sourceRect.height);
+      if (source !== target) {
+        // 区画が横に並ぶ場合も、送り手から実際の受け手がある側で停止する。
+        const dx = targetRect.x + targetRect.width / 2 - sourceRect.x - sourceRect.width / 2;
+        const dy = targetRect.y + targetRect.height / 2 - sourceRect.y - sourceRect.height / 2;
+        if (Math.abs(dx) >= Math.abs(dy))
+          expect((points.at(-2)! - points[0]) * Math.sign(dx)).toBeGreaterThan(0);
+        else expect((points.at(-1)! - points[1]) * Math.sign(dy)).toBeGreaterThan(0);
       }
       await page.screenshot({
         path: `${shots}/mobile-block-${direction}-${step}.png`,

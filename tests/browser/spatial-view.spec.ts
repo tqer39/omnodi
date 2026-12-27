@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { toggleArrowShape, toggleMembership } from './display-controls';
 import { test, expect, type Page } from './fixtures';
 
-const devServer = () => `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`;
+const devServer = () => `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`;
 async function openSample(page: Page, sample: string) {
   await page.goto(devServer());
   await page.getByRole('combobox', { name: 'サンプル', exact: true }).selectOption(sample);

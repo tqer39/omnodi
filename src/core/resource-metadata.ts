@@ -1,3 +1,5 @@
+import { launchTypes } from './attribute-schema.js';
+import { RuleError } from './diagnostic-fix.js';
 import { expressionMetadata } from './presentation.js';
 import type { Resource } from './model.js';
 
@@ -9,7 +11,9 @@ export interface ResourceMetadata {
 export function validateComputeAttributes(resource: Resource): void {
   for (const key of ['cpuRequest', 'memoryRequest', 'cpuLimit', 'memoryLimit']) {
     if (resource.attributes[key] !== undefined && typeof resource.attributes[key] !== 'string')
-      throw new Error(`${key} は Kubernetes quantity の文字列で指定してください。`);
+      throw new RuleError(`${key} は Kubernetes quantity の文字列で指定してください。`, {
+        attribute: key,
+      });
   }
   for (const key of ['cpu', 'memory', 'desiredCount', 'replicas']) {
     const value = resource.attributes[key];
@@ -19,21 +23,26 @@ export function validateComputeAttributes(resource: Resource): void {
         !Number.isSafeInteger(value) ||
         value < (key === 'memory' ? 1 : 0))
     )
-      throw new Error(`${key} は ${key === 'memory' ? '正' : '非負'}の整数で指定してください。`);
+      throw new RuleError(
+        `${key} は ${key === 'memory' ? '正' : '非負'}の整数で指定してください。`,
+        { attribute: key },
+      );
   }
   const launchType = resource.attributes.launchType;
   if (
     launchType !== undefined &&
-    (typeof launchType !== 'string' || !['FARGATE', 'EC2', 'EXTERNAL'].includes(launchType))
+    (typeof launchType !== 'string' || !(launchTypes as readonly string[]).includes(launchType))
   )
-    throw new Error('launchType は FARGATE・EC2・EXTERNAL で指定してください。');
+    throw new RuleError('launchType は FARGATE・EC2・EXTERNAL で指定してください。', {
+      attribute: 'launchType',
+    });
   for (const key of ['capacityProviders', 'requiresCompatibilities']) {
     const value = resource.attributes[key];
     if (
       value !== undefined &&
       (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !item.trim()))
     )
-      throw new Error(`${key} は空でない文字列の配列で指定してください。`);
+      throw new RuleError(`${key} は空でない文字列の配列で指定してください。`, { attribute: key });
   }
 }
 /** 名前や親から推測せず、そのリソースに明記された属性のみ表示する。 */

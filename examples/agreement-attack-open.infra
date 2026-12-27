@@ -1,0 +1,55 @@
+diagram "架空の予約サイト：1 台で届く所が残る設計" {
+  agreement {
+    component visitor "利用者" role="利用者" {
+      fact zone state=confirmed value="外部"
+      fact trustLevel state=confirmed value=external
+    }
+    component entrance "予約の入口" role="入口" product="Application Load Balancer" icon=aws.alb {
+      fact zone state=confirmed value="公開区画"
+      fact trustLevel state=confirmed value=public
+    }
+    component screen "予約の画面" role="画面を返すアプリ" product="Amazon ECS" icon=aws.ecs {
+      fact zone state=confirmed value="画面区画"
+      fact trustLevel state=confirmed value=internal
+    }
+    component booking "予約の処理" role="予約を受け付けるアプリ" product="Amazon ECS" icon=aws.ecs {
+      fact zone state=confirmed value="処理区画"
+      fact trustLevel state=confirmed value=internal
+    }
+    component store "予約データ" role="データベース" product="Amazon RDS" icon=aws.rds {
+      fact zone state=confirmed value="データ区画"
+      fact trustLevel state=confirmed value=confidential
+    }
+    component desk "会員の窓口" role="会員情報を返すアプリ" product="Amazon ECS" icon=aws.ecs {
+      fact zone state=confirmed value="画面区画"
+      fact trustLevel state=confirmed value=internal
+    }
+    component members "会員データ" role="データベース" product="Amazon RDS" icon=aws.rds {
+      fact zone state=confirmed value="データ区画"
+      fact trustLevel state=confirmed value=confidential
+    }
+    flow reserve "予約する" {
+      chapter submit "予約を受け付ける" components=[visitor, entrance, screen, booking, store, desk, members] {
+        step doEntrance visitor -> entrance perspective=process action="入口で受ける" description="利用者が予約の入口に依頼を渡します。失敗時の応答は未定です。" simpleDescription="利用者が予約の入口に頼みます。" intent=allow
+        step doScreen entrance -> screen perspective=process action="画面へ渡す" description="予約の入口が予約の画面に依頼を渡します。失敗時の応答は未定です。" simpleDescription="予約の入口が予約の画面に頼みます。" intent=allow
+        step doBooking screen -> booking perspective=process action="処理を頼む" description="予約の画面が予約の処理に依頼を渡します。失敗時の応答は未定です。" simpleDescription="予約の画面が予約の処理に頼みます。" intent=allow
+        step doStore booking -> store perspective=process action="予約を記録する" description="予約の処理が予約データに依頼を渡します。失敗時の応答は未定です。" simpleDescription="予約の処理が予約データに頼みます。" intent=allow
+        step doDesk entrance -> desk perspective=process action="窓口へ渡す" description="予約の入口が会員の窓口に依頼を渡します。失敗時の応答は未定です。" simpleDescription="予約の入口が会員の窓口に頼みます。" intent=allow
+        step doMembers desk -> members perspective=process action="会員を調べる" description="会員の窓口が会員データに依頼を渡します。失敗時の応答は未定です。" simpleDescription="会員の窓口が会員データに頼みます。" intent=allow
+        step netEntrance visitor -> entrance perspective=network action="入口で受ける" description="利用者から予約の入口への通信を通す設計です。ポートと失敗時の応答は未定です。" simpleDescription="利用者から予約の入口へ進めます。" intent=allow
+        step netScreen entrance -> screen perspective=network action="画面へ渡す" description="予約の入口から予約の画面への通信を通す設計です。ポートと失敗時の応答は未定です。" simpleDescription="予約の入口から予約の画面へ進めます。" intent=allow
+        step netBooking screen -> booking perspective=network action="処理を頼む" description="予約の画面から予約の処理への通信を通す設計です。ポートと失敗時の応答は未定です。" simpleDescription="予約の画面から予約の処理へ進めます。" intent=allow
+        step netStore booking -> store perspective=network action="予約を記録する" description="予約の処理から予約データへの通信を通す設計です。ポートと失敗時の応答は未定です。" simpleDescription="予約の処理から予約データへ進めます。" intent=allow
+        step netDesk entrance -> desk perspective=network action="窓口へ渡す" description="予約の入口から会員の窓口への通信を通す設計です。ポートと失敗時の応答は未定です。" simpleDescription="予約の入口から会員の窓口へ進めます。" intent=allow
+        step netMembers desk -> members perspective=network action="会員を調べる" description="会員の窓口から会員データへの通信を通す設計です。ポートと失敗時の応答は未定です。" simpleDescription="会員の窓口から会員データへ進めます。" intent=allow
+        step secEntrance visitor -> entrance perspective=security action="入口で受ける" description="利用者から予約の入口への接続だけを通す設計です。確認の方法と失敗時の応答は未定です。" simpleDescription="利用者から予約の入口へは通します。" intent=allow
+        step secScreen entrance -> screen perspective=security action="画面へ渡す" description="予約の入口から予約の画面への接続だけを通す設計です。確認の方法と失敗時の応答は未定です。" simpleDescription="予約の入口から予約の画面へは通します。" intent=allow
+        step secBooking screen -> booking perspective=security action="処理を頼む" description="予約の画面から予約の処理への接続だけを通す設計です。確認の方法と失敗時の応答は未定です。" simpleDescription="予約の画面から予約の処理へは通します。" intent=allow
+        step secStore booking -> store perspective=security action="予約を記録する" description="予約の処理から予約データへの接続だけを通す設計です。確認の方法と失敗時の応答は未定です。" simpleDescription="予約の処理から予約データへは通します。" intent=allow
+        step secDesk entrance -> desk perspective=security action="窓口へ渡す" description="予約の入口から会員の窓口への接続だけを通す設計です。確認の方法と失敗時の応答は未定です。" simpleDescription="予約の入口から会員の窓口へは通します。" intent=allow
+        step secMembers desk -> members perspective=security action="会員を調べる" description="会員の窓口から会員データへの接続だけを通す設計です。確認の方法と失敗時の応答は未定です。" simpleDescription="会員の窓口から会員データへは通します。" intent=allow
+        step stopVisitor visitor -> store perspective=security action="直接の接続を止める" description="利用者から予約データへの直接の接続を止める設計です。遮断の方式と確認の方法は未定です。" simpleDescription="利用者は予約データに直接つながりません。" intent=block
+      }
+    }
+  }
+}

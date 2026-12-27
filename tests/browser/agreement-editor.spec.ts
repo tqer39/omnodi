@@ -31,12 +31,17 @@ test('上限近くの設計を再び開けない大きさへ編集せず、保�
     buffer: Buffer.from(writeAgreementDraft(agreement)),
   });
   await expect(page.locator('.step-list li')).toHaveCount(1);
+  await page.locator('#design-method').selectOption('questions');
+  await expect(page.locator('#editor-error')).toContainText('2 MB 以下');
+  await expect(page.locator('#design-method')).toHaveValue('flow');
+  await expect(page.locator('.step-list li')).toHaveCount(1);
   await page.getByText('書いた流れと部品を見直す', { exact: true }).click();
   await page.getByLabel('APIの区画名', { exact: true }).fill('新しい区画名'.repeat(10));
   await page.getByLabel('APIの区画の状態', { exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('2 MB 以下');
   await expect(page.getByLabel('APIの区画名', { exact: true })).toHaveValue('検討中の区画');
   const downloadEvent = page.waitForEvent('download');
+  await page.locator('.file-menu > summary').click();
   await page.getByRole('button', { name: 'ファイルに保存' }).click();
   const download = await downloadEvent;
   const saved = await readFile((await download.path())!, 'utf8');
@@ -118,6 +123,7 @@ for (const width of [1280, 375]) {
     await expect(page.locator('.node.tentative')).toHaveCount(3);
     await expect(page.locator('#remaining')).toContainText('仮 7 件');
     const downloadEvent = page.waitForEvent('download');
+    await page.locator('.file-menu > summary').click();
     await page.getByRole('button', { name: 'ファイルに保存' }).click();
     const download = await downloadEvent;
     const destination = testInfo.outputPath('saved-design.json');
@@ -257,7 +263,7 @@ test('入力後の観点・詳しさ・選択を編集で保ち、状態欄の�
   await expect(page.getByLabel('利用者の区画名', { exact: true })).toHaveValue('別の区画');
 });
 
-test('外部モデルの後の章を見ながら最初の章へ黙って追加しない', async ({ page }) => {
+test('外部モデルへ追記すると最後の章へ追加し、最初の章は保持する', async ({ page }) => {
   const agreement = addAgreementStep(emptyAgreement(), {
     source: 'API',
     target: '記録',
@@ -279,12 +285,11 @@ test('外部モデルの後の章を見ながら最初の章へ黙って追加�
   });
   await page.getByRole('combobox', { name: '章', exact: true }).selectOption('1');
   await add(page, rows[0]);
-  await expect(page.getByRole('alert')).toContainText('追加できるのは最初の章');
+  await expect(page.locator('#editor-error')).toBeEmpty();
   await expect(page.getByRole('combobox', { name: '章', exact: true })).toHaveValue('1');
-  await expect(page.locator('.step-list li')).toHaveCount(1);
-  await page.getByRole('combobox', { name: '章', exact: true }).selectOption('0');
-  await page.getByRole('button', { name: '流れを追加', exact: true }).click();
   await expect(page.locator('.step-list li')).toHaveCount(2);
+  await page.getByRole('combobox', { name: '章', exact: true }).selectOption('0');
+  await expect(page.locator('.step-list li')).toHaveCount(1);
 });
 
 test('別観点の追加を取り消すと前の図へ戻り、別の設計を開くと最初から表示する', async ({ page }) => {
@@ -368,6 +373,7 @@ test('外部モデルの状態なし・未定を正しく示し、確定後も�
   await page.getByLabel('1. 渡すの状態', { exact: true }).selectOption('tentative');
   await page.getByLabel('2. 渡すの状態', { exact: true }).selectOption('confirmed');
   const downloadEvent = page.waitForEvent('download');
+  await page.locator('.file-menu > summary').click();
   await page.getByRole('button', { name: 'ファイルに保存' }).click();
   const download = await downloadEvent;
   const saved = readAgreementDraft(await readFile((await download.path())!, 'utf8'));

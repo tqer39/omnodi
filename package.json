@@ -1,6 +1,6 @@
 {
   "name": "omnodi",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -27,7 +27,7 @@
     "lint": "tsc --noEmit && oxlint --deny-warnings . && node scripts/lint-markdown.mjs",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "test": "node --import tsx --test tests/*.test.ts tests/*.test.mjs",
+    "test": "node --import tsx --test --test-concurrency=2 tests/*.test.ts tests/*.test.mjs",
     "build": "node scripts/build.mjs",
     "cli": "mise run cli",
     "check:static": "mise run check:static",
@@ -38,11 +38,11 @@
     "test:icons": "mise run test:icons"
   },
   "dependencies": {
-    "@aws-sdk/client-bedrock-runtime": "3.1161.0",
-    "@mlc-ai/web-llm": "0.2.88",
+    "@aws-sdk/client-bedrock-runtime": "3.1189.0",
+    "@mlc-ai/web-llm": "0.2.89",
     "@napi-rs/keyring": "2.1.2",
     "@xyflow/react": "12.12.1",
-    "elkjs": "0.12.1",
+    "elkjs": "0.12.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "smol-toml": "1.9.1",
@@ -50,16 +50,17 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
-    "@types/node": "26.6.6",
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "ajv": "8.20.0",
     "esbuild": "0.28.2",
     "markdownlint": "0.42.2",
-    "oxfmt": "0.78.0",
-    "oxlint": "1.92.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
     "tsx": "4.23.15",
-    "vite": "8.3.8"
+    "vite": "8.4.2"
   },
   "overrides": {
     "katex": "0.19.1"

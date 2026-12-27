@@ -1,0 +1,45 @@
+diagram "架空の会員サイト" {
+  agreement {
+    source site repository="https://git.example.com/sample/member-site" commit="0123456789abcdef0123456789abcdef01234567" visibility=public
+    component visitor "利用者" role="サイトを使う人"
+    component web "会員サイト" role="受付と確認"
+    component identity "本人確認サービス" role="外部の本人確認"
+    component store "会員記録" role="会員の保存先"
+    flow signin "ログイン" {
+      chapter confirm "本人の確認" components=[visitor, web, identity, store] {
+        step start visitor -> web perspective=process action="ログインを始める" description="ブラウザーが開始の API を呼び、会員サイトが確認用の値を Cookie に保存します。" simpleDescription="利用者がログインを始めます。" intent=allow {
+          trace source=site state=confirmed endpoint="GET /login" {
+            call startLogin file="src/auth/login.ts" lines=[12, 28] description="確認用の値を作り、Cookie に保存する"
+            call redirect file="src/auth/login.ts" lines=[29, 33] description="本人確認サービスへ移動させる"
+          }
+        }
+        step prove visitor -> identity perspective=process action="本人確認を受ける" description="利用者が外部の本人確認サービスで確認を受けます。内部の方式はこのサイトのコードからは分かりません。" simpleDescription="利用者が外部のサービスで本人確認を受けます。" intent=allow {
+          trace state=unavailable reason="外部の本人確認サービスの内部処理で、読めるコードがない"
+        }
+        step verify visitor -> web perspective=process action="戻り先で確かめる" description="会員サイトが戻り先の API で、確認用の値と期限を確かめます。" simpleDescription="会員サイトが、本人確認の結果が正しいか確かめます。" intent=allow decision="確認用の値と期限が正しいか" outcomes=["正しい", "正しくない"] {
+          trace source=site state=confirmed endpoint="GET /callback" {
+            call callback file="src/auth/callback.ts" lines=[8, 40] description="Cookie の値と期限を順に確かめる"
+            check state file="src/auth/callback.ts" lines=[14, 17] description="確認用の値が一致しない" outcome="正しくない" response="400 invalid state"
+            check expiry file="src/auth/callback.ts" lines=[18, 21] description="期限を過ぎている" outcome="正しくない" response="400 expired"
+            result description="両方を通ると会員の取得へ進む" outcome="正しい"
+          }
+        }
+        step reject web -> visitor perspective=process action="やり直しを知らせる" description="会員サイトが 400 を返し、この経路を終了します。" simpleDescription="会員サイトが、やり直しが必要だと知らせます。" intent=allow branch=verify outcome="正しくない" terminal=true {
+          trace source=site state=confirmed endpoint="GET /callback" {
+            check response file="src/auth/callback.ts" lines=[17, 21] description="確かめた箇所ごとに理由を返す" response="400"
+          }
+        }
+        step load web -> store perspective=process action="会員を探す" description="会員サイトが会員記録から、確認済みの識別子に合う会員を探します。" simpleDescription="会員サイトが会員の記録を探します。" intent=allow branch=verify outcome="正しい" {
+          trace source=site state=confirmed endpoint="GET /callback" {
+            call findMember file="src/members/repository.ts" lines=[31, 44] description="識別子で会員を 1 件探す" state=confirmed
+            call again function="MemberCache.get" file="src/members/cache.ts" lines=[10, 10] description="先に一時保存を見る" state=tentative reason="呼び出しが設定で切り替わり、どちらを使うかコードだけでは決まらない"
+          }
+        }
+        step finish web -> visitor perspective=process action="会員画面を見せる" description="会員サイトがログイン状態を作り、会員画面へ移動させます。" simpleDescription="会員サイトが会員画面を見せます。" intent=allow branch=verify outcome="正しい" terminal=true
+      }
+      chapter later "ログイン後の案内" components=[visitor, web] {
+        step guide web -> visitor perspective=process action="案内を見せる" description="会員サイトが会員向けの案内を返す設計で、応答の方式は未定です。" simpleDescription="会員サイトが案内を見せます。" intent=allow
+      }
+    }
+  }
+}

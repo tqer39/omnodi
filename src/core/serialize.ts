@@ -1,5 +1,6 @@
 import type { Attribute, Diagram, Resource } from './model.js';
 import { agreementDiagnostics } from './agreement.js';
+import { serializeAgreementSource, serializeAgreementTrace } from './agreement-source.js';
 
 const encode = (value: Attribute): string => JSON.stringify(value);
 const validId = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
@@ -90,9 +91,11 @@ export function serializeDSL(diagram: Diagram): string {
         );
     };
     lines.push('  agreement {');
+    for (const source of agreement.sources ?? [])
+      lines.push(`    ${serializeAgreementSource(source)}`);
     for (const component of agreement.components) {
       lines.push(
-        `    component ${identifier(component.id)} ${encode(component.label)} role=${encode(component.role)}${component.product === undefined ? '' : ` product=${encode(component.product)}`}${component.code === undefined ? '' : ` code=${encode(component.code)}`} {`,
+        `    component ${identifier(component.id)} ${encode(component.label)} role=${encode(component.role)}${component.product === undefined ? '' : ` product=${encode(component.product)}`}${component.icon === undefined ? '' : ` icon=${encode(component.icon)}`}${component.code === undefined ? '' : ` code=${encode(component.code)}`}${component.source === undefined ? '' : ` source=${identifier(component.source)}`} {`,
       );
       facts(component.facts, 3);
       lines.push('    }');
@@ -105,9 +108,23 @@ export function serializeDSL(diagram: Diagram): string {
         );
         for (const step of chapter.steps) {
           lines.push(
-            `        step ${identifier(step.id)} ${identifier(step.source)} -> ${identifier(step.target)} perspective=${step.perspective} action=${encode(step.action)} description=${encode(step.description)} intent=${step.intent} {`,
+            `        step ${identifier(step.id)} ${identifier(step.source)} -> ${identifier(step.target)} perspective=${step.perspective} action=${encode(step.action)} description=${encode(step.description)} intent=${step.intent}${(
+              [
+                'simpleDescription',
+                'decision',
+                'outcomes',
+                'branch',
+                'outcome',
+                'terminal',
+              ] as const
+            )
+              .filter((key) => step[key] !== undefined)
+              .map((key) => ` ${key}=${encode(step[key]!)}`)
+              .join('')} {`,
           );
           facts(step.facts, 5);
+          if (step.trace)
+            lines.push(...serializeAgreementTrace(step.trace).map((line) => `          ${line}`));
           lines.push('        }');
         }
         lines.push('      }');

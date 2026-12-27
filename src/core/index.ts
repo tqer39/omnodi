@@ -1,5 +1,8 @@
 export * from './model.js';
 export * from './agreement.js';
+export * from './agreement-source.js';
+export { withoutCodeInfo } from './code-info.js';
+export * from './agreement-icons.js';
 export * from './parser.js';
 export * from './serialize.js';
 export * from './display.js';
@@ -14,3 +17,4 @@ export * from './presentation.js';
 export * from './static-svg.js';
 export * from './spatial.js';
 export * from './security.js';
+export type { DiagnosticFix } from './diagnostic-fix.js';
