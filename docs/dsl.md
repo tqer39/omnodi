@@ -102,7 +102,7 @@ ID は従来と同じ形式で、合意用データ全体で一意です。情�
 step save desk -> archive perspective=process action="資料を保管する" description="受付が保存先への書き込みを要求します。" simpleDescription="受付が資料を保管先へ送り、あとで取り出せるようにします。" intent=allow
 ```
 
-自動の言い換えは行いません。製品名・内部名を説明の代わりにせず、誰が何をして何が起きるかを書きます。`action` と部品の表示名も役割で書いてください。この属性はリリース前のため、対応する checkout の CLI を使います。旧 CLI は未知の属性として拒否します。
+自動の言い換えは行いません。製品名・内部名を説明の代わりにせず、誰が何をして何が起きるかを書きます。`action` と部品の表示名も役割で書いてください。この属性は 0.4.0 で加わりました。0.3.0 以前の CLI は未知の属性として拒否します。
 
 ### 再生途中の判定と経路
 
@@ -120,7 +120,7 @@ step save desk -> archive perspective=process action="資料を保管する" des
 
 構文・JSON ともに検証し、不正な判定は `agreement.decision`、参照や結果の誤りは `agreement.branch`、経路がない結果は `agreement.decision.empty`、終了属性の型は `agreement.terminal`、共通の終了後にある到達不能な分岐は `agreement.branch.unreachable`、すべての経路の終了後などにある手順は `agreement.step.unreachable` で診断します。保存 JSON と DSL の再出力は属性を保持します。`validate` は正常 0・異常 1 のままです。`html --style agreement` は操作可能な分岐を同梱し、`svg --style agreement` は全経路の静的な地図を出力します。SVG には判定条件・結果ごとの手順番号・終了応答を示す可視の凡例を付けます。再生・選択・シーケンスの操作はできません。指定なしの既存出力は従来の構成探索用です。
 
-この機能はリリース前です。公開済み v0.3.0 などの旧 CLI は `decision` などを `attribute.unknown` として拒否し、終了 1 になります。版番号だけではリリース前の対応を区別できないため、[スキルの CLI 確認手順](../skills/omnodi/references/cli.md#版が古いとき) に従って checkout とサンプルの検証結果を確認してください。
+この機能は 0.4.0 で加わりました。0.3.0 以前の CLI は `decision` などを `attribute.unknown` として拒否し、終了 1 になります。0.4.0 より前の checkout は版番号だけでは対応を区別できないため、[スキルの CLI 確認手順](../skills/omnodi/references/cli.md#版が古いとき) に従って checkout とサンプルの検証結果を確認してください。
 
 章の `components` は重複のない宣言済み部品 ID の配列で、ステップの両端はその章の部品に含めます。
 1 枚の図は「章 × 観点」です。その観点のステップの両端に出る部品を重複なしで数え、12 部品までとします。
@@ -340,7 +340,7 @@ step data handler -> store perspective=network action="データへ届ける" de
 - 「詳細」と「アプリの処理」は、詳しさの切り替えに横に並びます。同時には選べません。
 - CLI では `--detail parameters` で初期表示を「詳細」にできます。`svg --style agreement` は、どの詳しさでもアイコンを SVG の中に埋め込み、外部を参照しません。
 
-この属性はリリース前の機能です。旧 CLI は `icon` を未知の属性として拒否します。
+この属性は 0.4.0 で加わりました。0.3.0 以前の CLI は `icon` を未知の属性として拒否します。
 
 ### 合意用画面の配置と詳しさ
 
