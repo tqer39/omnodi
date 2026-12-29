@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  access,
+  constants,
   lstat,
   mkdir,
   mkdtemp,
@@ -60,17 +62,24 @@ export function parseClones(args: string[]): Map<string, string> {
   return clones;
 }
 
-/** .git の中を、途中のシンボリックリンクもたどらずに読む。ない場合は undefined。 */
+/**
+ * .git の中を、途中のシンボリックリンクもたどらずに読む。ない場合は undefined。
+ * 種類が違うものをないとすると、packed-refs の古いコミットを HEAD としてしまう。
+ */
 async function readGitFile(git: string, path: string): Promise<string | undefined> {
   let current = git;
   const parts = path.split('/');
   for (const [index, part] of parts.entries()) {
     current = join(current, part);
-    const stat = await lstat(current).catch(() => undefined);
+    const stat = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
     if (!stat) return undefined;
     if (stat.isSymbolicLink())
       throw new Error('.git の中にシンボリックリンクがあるため読みません。');
-    if (index < parts.length - 1 ? !stat.isDirectory() : !stat.isFile()) return undefined;
+    if (index < parts.length - 1 ? !stat.isDirectory() : !stat.isFile())
+      throw new Error('.git の中に、ファイルとフォルダーの種類が違うものがあるため読みません。');
   }
   return readFile(current, 'utf8');
 }
@@ -151,28 +160,17 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
     GIT_OPTIONAL_LOCKS: '0',
     GIT_LITERAL_PATHSPECS: '1',
   };
-  /**
-   * git の診断にはパスなどが入り得るため、ないかどうかだけを返す。
-   * ないオブジェクトは fatal だけを出す。読めない・壊れたオブジェクトや時間切れは、
-   * ないと区別できるが内容は分からないため照合をやめる（LC_ALL=C で文言を固定している）。
-   */
-  const run = (args: string[]): Promise<Buffer | undefined> =>
+  /** git の診断にはパスなどが入り得るため、失敗の文には写さない。 */
+  const run = (args: string[], input = ''): Promise<{ stdout: Buffer; stderr: Buffer }> =>
     new Promise((resolve, reject) => {
-      execFile(
+      const child = execFile(
         'git',
         args,
         { cwd: temporary, env, encoding: 'buffer', maxBuffer: maxBlob + 1024, timeout: 30_000 },
         (error, stdout, stderr) => {
-          if (!error) resolve(stdout);
+          if (!error) resolve({ stdout, stderr });
           else if (error.code === 'ENOENT')
             reject(new Error('git が見つかりません。git を入れてから実行してください。'));
-          else if (
-            typeof error.code === 'number' &&
-            !error.killed &&
-            !error.signal &&
-            !/^error:/m.test(stderr.toString('latin1'))
-          )
-            resolve(undefined);
           else
             reject(
               new Error(
@@ -181,18 +179,62 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
             );
         },
       );
+      // git が入力を読まずに終わったときの EPIPE では落とさず、終了の結果で判断する。
+      child.stdin!.on('error', () => {}).end(input);
     });
+  /**
+   * git は、読めない pack や片方のファイルがない pack を、何も知らせずに飛ばすことがある。
+   * その中にあるかもしれないため、すべての pack を読めるときだけ「ない」と言える。
+   */
+  const packsReadable = async (): Promise<boolean> => {
+    const pack = join(objects, 'pack');
+    try {
+      const names = (await readdir(pack)).filter((name) => /\.(?:pack|idx)$/.test(name));
+      const stems = new Set(names.map((name) => name.replace(/\.\w+$/, '')));
+      for (const stem of stems)
+        for (const suffix of ['.pack', '.idx']) {
+          const path = join(pack, stem + suffix);
+          if (!(await lstat(path)).isFile()) return false;
+          await access(path, constants.R_OK);
+        }
+      return true;
+    } catch (error) {
+      return (
+        (error as NodeJS.ErrnoException).path === pack &&
+        (error as NodeJS.ErrnoException).code === 'ENOENT'
+      );
+    }
+  };
+  /**
+   * 終了コードと診断の文だけでは、ないことと読めないことを区別できない。
+   * git が missing と答え、ほかに何も知らせていないときだけ、ないとする。
+   */
+  const isMissing = async (object: string): Promise<boolean> => {
+    const { stdout, stderr } = await run(['cat-file', '--batch-check'], `${object}\n`);
+    return (
+      stdout.toString().trim() === `${object} missing` && !stderr.length && (await packsReadable())
+    );
+  };
+  /** object が本当にない場合は undefined。ほかの失敗では照合をやめる。 */
+  const readObject = async (args: string[], object: string): Promise<Buffer | undefined> => {
+    try {
+      return (await run(args)).stdout;
+    } catch (error) {
+      if (await isMissing(object)) return undefined;
+      throw error;
+    }
+  };
 
   const hasCommit = async (commit: string): Promise<boolean> =>
     commit.length === head.length &&
-    (await run(['cat-file', '-t', commit]))?.toString().trim() === 'commit';
+    (await readObject(['cat-file', '-t', commit], commit))?.toString().trim() === 'commit';
   if (!(await hasCommit(head))) throw new Error('HEAD のコミットを clone から読めません。');
 
   const load = async (commit: string, file: string): Promise<Content> => {
     const parts = file.split('/');
     let tree = commit;
     for (const [index, part] of parts.entries()) {
-      const listed = await run(['ls-tree', '-z', tree, '--', part]);
+      const listed = await readObject(['ls-tree', '-z', tree, '--', part], `${tree}^{tree}`);
       if (!listed) return { problem: 'フォルダーの情報が clone にない' };
       const entry = /^(\d{6}) (\w+) ([0-9a-f]+)\t/.exec(listed.toString('latin1'));
       if (!entry) return { problem: 'ファイルがない' };
@@ -203,10 +245,10 @@ async function openClone(path: string, temporary: string): Promise<Clone> {
         return { problem: 'ファイルがない' };
       tree = oid;
     }
-    const size = await run(['cat-file', '-s', tree]);
+    const size = await readObject(['cat-file', '-s', tree], tree);
     if (!size) return { problem: 'ファイルの内容が clone にない' };
     if (Number(size.toString()) > maxBlob) return { problem: '5 MB を超えるため読まない' };
-    const blob = await run(['cat-file', 'blob', tree]);
+    const blob = await readObject(['cat-file', 'blob', tree], tree);
     if (!blob) return { problem: 'ファイルの内容が clone にない' };
     if (blob.includes(0)) return { problem: 'テキストではないため読まない' };
     // 文字コードに依存せず元のバイト列を保つため latin1 で分ける。

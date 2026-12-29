@@ -993,7 +993,7 @@ function arrangeAgreement(
   const kept = direct();
   if (kept) return kept;
   // 同じ区画の線を枠内に収める配置がなければ、枠の外へ出ることを許す。
-  // 横へ広がる退避配置は、線が少し枠の外へ出る図より読みにくいため、最後に使う。
+  // 縦に長い退避配置は、線が少し枠の外へ出る図より読みにくいため、最後に使う。
   const expanded =
     routedAgreement(base) ??
     (base.groups.length

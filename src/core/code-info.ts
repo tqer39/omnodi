@@ -1,7 +1,13 @@
 import { resourceAttributes } from './attribute-schema.js';
-import { codeLikeCandidates, codeLikeTerms } from './code-terms.js';
+import { codeLikeCandidates } from './code-terms.js';
 import type { Attribute, Attributes, Connection, Diagram, Resource } from './model.js';
-import type { ShareNotice } from './share-notice.js';
+import {
+  placeTexts,
+  textCodeNotice,
+  textCredentialNotice,
+  type PlacedTexts,
+  type ShareNotice,
+} from './share-notice.js';
 
 /** 取り込んだ要素の ID は、アドレスを 16 進数にしただけなので、元に戻せる。 */
 const encodedId = /^tf_(?:[0-9a-f]{2})+$/;
@@ -10,12 +16,33 @@ const sourceKeys = [...locationKeys, 'provenance', 'terraformType'];
 const knownProvider = /^(aws|awscc|google|google-beta|azurerm|azuread|kubernetes)(?:\.|$)/;
 const knownType = /^(?:aws|awscc|google|azurerm|azuread|kubernetes)_/;
 
-const values = (attributes: Attributes): string[] =>
-  Object.values(attributes)
-    .flat()
-    .filter((value) => typeof value === 'string');
 const located = ({ provenance, attributes }: Resource): boolean =>
   locationKeys.some((key) => provenance?.[key] !== undefined || attributes[key] !== undefined);
+
+/** 図に書いた文と場所。コードの情報を除いた図には位置がないので、元の図の同じ順の要素から読む。 */
+const placed = (
+  { title, resources, connections, views }: Diagram,
+  original: Diagram,
+): PlacedTexts =>
+  placeTexts(
+    [
+      { kind: '題名', value: title },
+      ...resources.map((r, i) => ({
+        kind: '部品',
+        id: r.id,
+        value: r,
+        at: original.resources[i]?.location,
+      })),
+      ...connections.map((c, i) => ({
+        kind: '線',
+        id: c.id,
+        value: c,
+        at: original.connections[i]?.location,
+      })),
+      ...views.map((v) => ({ kind: 'view', id: v.id, value: v })),
+    ],
+    original,
+  );
 
 /** 書き出しに入るコードの情報を、書き出しの種類に合わせて知らせる。 */
 export function codeInfoNotice(
@@ -36,23 +63,18 @@ export function codeInfoNotice(
         text: `注意：Terraform などの取り込み元の情報（${format === 'html' ? 'アドレス・ファイル名・行など' : 'アドレス'}）が ${imported.length} 要素に残ります。コードを見てよい人にだけ渡してください。共有するときは --exclude-code-info true を付けると除けます。`,
       },
     ];
-  const texts = [
-    diagram.title,
-    ...resources.flatMap((r) => [r.label, ...values(r.attributes), ...(r.unresolved ?? [])]),
-    ...diagram.connections.flatMap((c) => values(c.attributes)),
-    ...diagram.views.map((v) => v.label ?? ''),
-  ];
-  const terms = [...new Set(texts.flatMap(codeLikeTerms))];
-  return terms.length
-    ? [
-        {
-          code: 'share.text-code',
-          terms,
-          text: `注意：Terraform のアドレスかファイル名に見える語が図にあります。共有してよいか確かめてください：${terms.join('、')}`,
-        },
-      ]
-    : [];
+  const all = placed(diagram, diagram);
+  // 種別や ID など、手で書いた文ではない欄は見ない。
+  const written = ['label', 'attributes', 'unresolved'];
+  return textCodeNotice(
+    all.texts.filter(({ path }) => !path.length || written.includes(path[0]!)),
+    all,
+  );
 }
+
+/** 書き出しに残る構成の文に、資格情報らしいものがあれば知らせる。 */
+export const credentialNotice = (diagram: Diagram, original = diagram): ShareNotice[] =>
+  textCredentialNotice(placed(diagram, original));
 
 /**
  * 取り込んだ構成から、コードの場所と名前をすべて除く。元の図は変えない。

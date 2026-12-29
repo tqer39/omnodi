@@ -389,7 +389,20 @@ for (const [width, height] of [
             const box = (await note.boundingBox())!;
             await page.mouse.move(canvas!.x + canvas!.width / 2, canvas!.y + 40);
             // 利用者と同じくホイールで、注記が画面の上から 3 分の 1 に来るまで送る。
+            const scrolled = await page.evaluate(
+              (delta) =>
+                Math.max(
+                  0,
+                  Math.min(document.documentElement.scrollHeight - innerHeight, scrollY + delta),
+                ),
+              box.y - height / 3,
+            );
             await page.mouse.wheel(0, box.y - height / 3);
+            // 送る前から見えている注記もあるので、送った分が届いたことを先に確かめる。遅れて届くと、次の注記の
+            // 送りに重なって行き過ぎる。
+            await expect
+              .poll(async () => Math.abs((await page.evaluate(() => scrollY)) - scrolled))
+              .toBeLessThanOrEqual(1);
             await expect
               .poll(
                 () =>

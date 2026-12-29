@@ -279,6 +279,11 @@ const catalog: Record<DiagramKind, () => Omit<CatalogDiagram, 'id'>> = {
           },
           members: { ...resourceAttributes.members!, onlyTypes: ['sg'], rule: '図の部品だけ' },
           securityGroups: { ...resourceAttributes.securityGroups!, rule: '4 つまで' },
+          ingress: {
+            ...resourceAttributes.ingress!,
+            description:
+              'SG の受信の許可。inspect --attack true で読む。決まっていなければ書かない',
+          },
         },
       }),
       statement('connection', {
