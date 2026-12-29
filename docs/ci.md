@@ -1,6 +1,7 @@
 # CI の実行環境
 
-通常の検証と月次アイコン更新は GitHub-hosted の `ubuntu-24.04` で実行します。
+通常の検証と月次アイコン更新は GitHub-hosted の `ubuntu-26.04` で実行します。
+Docker の起動検証と配布イメージの検証は `ubuntu-24.04` と `ubuntu-24.04-arm` で実行します。
 private・public の両方で動作し、個人のサーバーや常設 runner を必要としません。
 private の間は契約プランの実行時間・利用上限を確認してください。
 
