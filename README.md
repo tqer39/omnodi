@@ -355,7 +355,9 @@ npm 公開はしていません。ビルド後、ローカルのパス依存と�
 
 ## 検証
 
-コードの検査は Oxlint、整形は Oxfmt、型検査は `tsc --noEmit`、文書規約の検査は markdownlint を使います。
+コードの検査は Oxlint、整形は Oxfmt、型検査は TypeScript 7、文書規約の検査は markdownlint を使います。
+型検査だけを動かすときは `mise run typecheck` を使います。
+コード解析用の TypeScript 6 も `tsc` を持つため、`npx tsc` などで直接呼ぶと 6 で検査することがあります。
 `mise run format` で整形し、`mise run format:check` は書き換えず差分を検査します。
 独自 DSL・Terraform のサンプル、公式 SVG・資産 manifest、生成物、lockfile は整形対象から除外します。
 Markdown 内のサンプルコードも自動整形しません。
@@ -509,6 +511,9 @@ JS/TSはTypeScript ASTで呼び出しの所有関数・import別名・定数の�
 サービスの識別にはWrangler・libSQL・Discord・1PasswordなどのAPI/設定の知識が引き続き必要です。
 実行時の変数値・未確定の動的import・反射・完全な引数データフロー・実行条件・実行成功は未評価です。
 Python/Go等の呼び出し追跡にはまだ対応していません。
+JS/TSの構文解析はTypeScript 6系のAPI（`@typescript/typescript6`）を使います。
+6系は[重大な不具合などの修正に限って保守される](https://github.com/microsoft/TypeScript/issues/62963)ため、今後TypeScriptに加わる構文は正しく解析できないことがあります。
+[7.1で加わった新しいAPI](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/)は従来のAPIと形が違うため、解析したいコードが6系で読めない構文を使い始めたとき、または6系の修正が止まったときに移行を検討します。
 読めなかった参照先や上限による省略は診断に残します。秘密値・秘密参照の項目名は生成DSLへ出力しません。
 
 TOMLは専用パーサーで読み、Wranglerの環境・バインディング・mainを解析します。
