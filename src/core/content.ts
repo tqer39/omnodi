@@ -1,9 +1,27 @@
+import { RuleError, type FixHint } from './diagnostic-fix.js';
 import { securityRules } from './security.js';
 import { isBoundary, type Resource } from './model.js';
 
 export type ResourceContent =
   | { kind: 'table'; columns: string[]; rows: string[][] }
   | { kind: 'list'; items: string[] };
+
+/** 表とリストの書き方のうち、最初に合わない属性。 */
+function contentHint({ attributes }: Resource): FixHint {
+  const { display, columns, rows, items } = attributes;
+  if (display !== 'table' && display !== 'list') {
+    const to = items !== undefined ? 'list' : 'table';
+    return display === undefined ? { attribute: 'display', to } : { attribute: 'display' };
+  }
+  const [own, other] =
+    display === 'table' ? [{ columns, rows }, { items }] : [{ items }, { columns, rows }];
+  const extra = Object.entries(other).find(([, value]) => value !== undefined);
+  if (extra) return { attribute: extra[0], action: 'edit' };
+  const missing = Object.entries(own).find(
+    ([key, value]) => !Array.isArray(value) || (key === 'columns' && !value.length),
+  );
+  return { attribute: missing?.[0] ?? 'rows' };
+}
 
 /** HTMLを解釈しない、図上に表示するテキスト表・リスト。 */
 export function resourceContent(resource: Resource): ResourceContent | undefined {
@@ -21,10 +39,27 @@ export function resourceContent(resource: Resource): ResourceContent | undefined
       (operations !== undefined && !strings(operations)) ||
       [display, columns, rows, items].some((value) => value !== undefined) ||
       isBoundary(resource)
-    )
-      throw new Error(
+    ) {
+      const uml = ['uml.class', 'uml.interface'].includes(resource.type);
+      const malformed = Object.entries({ fields, operations }).find(
+        ([, value]) => value !== undefined && !strings(value),
+      )?.[0];
+      throw new RuleError(
         'fields / operations は UML クラス・インターフェースの文字列配列です。表・リストや境界と併用できません。',
+        uml && malformed !== undefined
+          ? { attribute: malformed }
+          : {
+              attribute: uml
+                ? (['display', 'columns', 'rows', 'items'].find((key) =>
+                    Object.hasOwn(resource.attributes, key),
+                  ) ?? 'boundary')
+                : fields !== undefined
+                  ? 'fields'
+                  : 'operations',
+              action: 'edit',
+            },
       );
+    }
     return {
       kind: 'table',
       columns: ['属性'],
@@ -58,7 +93,13 @@ export function resourceContent(resource: Resource): ResourceContent | undefined
     return undefined;
   const strings = (value: unknown): value is string[] =>
     Array.isArray(value) && value.every((item) => typeof item === 'string');
-  if (isBoundary(resource)) throw new Error('表・リストは入れ子境界に指定できません。');
+  if (isBoundary(resource))
+    throw new RuleError('表・リストは入れ子境界に指定できません。', {
+      attribute: ['display', 'columns', 'rows', 'items'].find((key) =>
+        Object.hasOwn(resource.attributes, key),
+      )!,
+      action: 'edit',
+    });
   if (
     display === 'table' &&
     strings(columns) &&
@@ -77,8 +118,9 @@ export function resourceContent(resource: Resource): ResourceContent | undefined
   }
   if (display === 'list' && strings(items) && columns === undefined && rows === undefined)
     return { kind: 'list', items };
-  throw new Error(
+  throw new RuleError(
     'display=table は columns と列数の倍数の rows、display=list は items の文字列配列を指定してください。',
+    contentHint(resource),
   );
 }
 

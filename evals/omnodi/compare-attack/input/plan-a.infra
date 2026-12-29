@@ -1,0 +1,25 @@
+diagram "架空の図書の予約：案 A" {
+  external.user user1 "利用者"
+  region region "リージョン 1" {
+    vpc vpc "VPC" {
+      subnet public_a "公開・AZ a" az=a role=public subnetType=public
+      subnet public_c "公開・AZ c" az=c role=public subnetType=public
+      subnet application_a "アプリ・AZ a" az=a role=application subnetType=private
+      subnet application_c "アプリ・AZ c" az=c role=application subnetType=private
+      subnet data_a "データ・AZ a" az=a role=data subnetType=private
+      subnet data_c "データ・AZ c" az=c role=data subnetType=private
+      aws.alb alb1 "受付の入口" subnets=[public_a, public_c] securityGroups=[lb_sg]
+      aws.ecs web1 "受付の画面" subnets=[application_a, application_c] securityGroups=[web_sg]
+      aws.ecs app1 "受付の処理" subnets=[application_a, application_c] securityGroups=[app_sg]
+      aws.rds rds1 "会員の記録" subnets=[data_a, data_c] securityGroups=[db_sg]
+      sg lb_sg "入口"
+      sg web_sg "画面" ingress=["tcp 443 sg:lb_sg"]
+      sg app_sg "処理" ingress=["tcp 443 sg:web_sg"]
+      sg db_sg "DB" ingress=["tcp 5432 sg:app_sg", "tcp 5432 sg:web_sg"]
+    }
+  }
+  user1 -> alb1
+  alb1 -> web1
+  web1 -> app1
+  app1 -> rds1
+}

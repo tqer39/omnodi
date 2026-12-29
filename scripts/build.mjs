@@ -4,7 +4,10 @@ import { mkdir, readFile, writeFile, chmod } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { bundleLicenseNotices, licenseNoticeHTML } from './build-licenses.mjs';
+import { agreementIconData, agreementTemplate } from './agreement-template.mjs';
 await mkdir('dist', { recursive: true });
+await writeFile('dist/agreement-template.html', await agreementTemplate());
+await writeFile('dist/agreement-icons.json', JSON.stringify(await agreementIconData()));
 const viewer = await build({
   entryPoints: ['src/viewer/main.tsx'],
   bundle: true,
@@ -73,5 +76,18 @@ await chmod('dist/cli.js', 0o755);
 execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '-p', 'tsconfig.build.json'], {
   stdio: 'inherit',
 });
-await viteBuild();
+const web = await viteBuild();
+// ディレクトリの走査ではなく、今回のビルドが生成したファイルだけを配信する。
+const previewFiles = (Array.isArray(web) ? web : [web]).flatMap((result) =>
+  result.output.map((file) => file.fileName),
+);
+await writeFile('dist/preview-files.json', JSON.stringify(previewFiles));
+for (const name of previewFiles.filter((name) => name.endsWith('.html'))) {
+  const filename = path.join('dist/web', name);
+  const page = await readFile(filename, 'utf8');
+  await writeFile(
+    filename,
+    page.replace('</body>', () => licenseNoticeHTML(notices) + '</body>'),
+  );
+}
 await writeFile('dist/web/THIRD_PARTY_LICENSES.txt', notices);

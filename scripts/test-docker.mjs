@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { mkdtemp, copyFile, chmod, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { chromium, expect } from '@playwright/test';
+import { checkPreviewPages } from './check-preview-pages.ts';
 
 const exec = promisify(execFile);
 const { fetch, AbortSignal } = globalThis;
@@ -52,7 +53,7 @@ try {
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.match(html, /<title>Omnodi<\/title>/);
-    assert.match(html, /id="omnodi-license-notices"/);
+    assert.match(html, /type="module"/);
   }).toPass({ timeout: 60000 });
   assert.notEqual(await docker('exec', container, 'id', '-u'), '0');
   await docker(
@@ -73,13 +74,15 @@ try {
   assert.equal((await fetch(`${url}/missing`)).status, 404);
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await checkPreviewPages(page, url);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   // アイコンやJS/CSSがCDNなしでも読み込めることを確認する。
   await page.route('**/*', (route) =>
     route.request().url().startsWith(`${url}/`) ? route.continue() : route.abort(),
   );
-  await page.goto(url);
+  await page.goto(`${url}/viewer.html`);
+  assert.match(await page.content(), /id="omnodi-license-notices"/);
   await page.locator('[data-id="api"] .resource-label').click();
   const form = page.getByRole('form', { name: 'リソース情報の編集' });
   await form.getByLabel('名前', { exact: true }).fill('Docker検証API');
@@ -98,13 +101,83 @@ try {
     /Cloud Run/,
   );
   assert.deepEqual(errors, []);
+  assert.match(
+    await docker(
+      'exec',
+      container,
+      'node',
+      'dist/cli.js',
+      'validate',
+      'examples/agreement-order.infra',
+    ),
+    /DSL は有効です/,
+  );
+  await docker(
+    'exec',
+    container,
+    'node',
+    'dist/cli.js',
+    'svg',
+    'examples/expressions.infra',
+    '--out',
+    '/tmp/legacy.svg',
+  );
+  await docker(
+    'exec',
+    container,
+    'node',
+    'dist/cli.js',
+    'html',
+    'examples/agreement-order.infra',
+    '--style',
+    'agreement',
+    '--out',
+    '/tmp/shared.html',
+  );
+  await assert.rejects(
+    docker(
+      'exec',
+      container,
+      'node',
+      'dist/cli.js',
+      'svg',
+      'examples/agreement-order.infra',
+      '--style',
+      'agreement',
+      '--out',
+      '/tmp/agreement.svg',
+    ),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.equal(
+        error.stderr,
+        '部品の参照先（code）を取り除きます（1 部品：api）。残るのは、visibility=public の source を部品の source に書いた code だけです。\n' +
+          '書き出しにコードの情報の欄は含まれません。\n' +
+          '新しい見た目の SVG には Playwright と Chromium が必要です。通常の配布と現在の Docker では使えません。代わりに画面のメニューから SVG を書き出してください。\n',
+      );
+      assert.doesNotMatch(error.stderr, /ERR_MODULE_NOT_FOUND|Cannot find package|\n\s+at /);
+      return true;
+    },
+  );
+  await docker(
+    'exec',
+    container,
+    'node',
+    '-e',
+    "const fs = require('node:fs'); if (!fs.readFileSync('/tmp/legacy.svg', 'utf8').includes('<svg') || !fs.readFileSync('/tmp/shared.html', 'utf8').includes('agreement-data') || fs.existsSync('/tmp/agreement.svg')) process.exit(1);",
+  );
+  console.log(
+    `${platform}: 開発依存なしで既定SVG・validate・共有HTML成功、新SVGは制約を案内して終了1`,
+  );
   await expect(async () => {
     assert.equal(
       await docker('inspect', '--format', '{{.State.Health.Status}}', container),
       'healthy',
     );
   }).toPass({ timeout: 60000, intervals: [1000] });
-  console.log(`${platform}: HTTP・API保護・非root・図の編集・DSL保存/読み込み・healthcheck成功`);
+  console.log(
+    `${platform}: 全画面のHTTP・新2D操作・API保護・非root・図の編集・DSL保存/読み込み・healthcheck成功`,
+  );
 } catch (error) {
   await reportContainerLogs(container);
   throw error;

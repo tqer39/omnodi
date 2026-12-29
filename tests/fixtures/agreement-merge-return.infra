@@ -1,0 +1,56 @@
+diagram "架空の注文アプリ：合意用の設計" version=1 {
+  agreement {
+    component customer "利用者" role="利用者" product="ブラウザー" {
+      fact zone state=confirmed value="外部"
+      fact trustLevel state=confirmed value="external"
+    }
+    component api "注文 API" role="API" code=["module.orders.example_service.api"] {
+      fact zone state=tentative value="アプリ区画"
+      fact trustLevel state=tentative value="internal"
+      fact product state=tentative value="コンテナー"
+      fact zoneReason state=confirmed value="外部から直接依頼を受けないため。"
+      fact cidr state=undecided
+      fact redundancy state=tentative value="二系統"
+    }
+    component database "注文データ" role="データベース" product="PostgreSQL" {
+      fact zone state=tentative value="データ区画"
+      fact trustLevel state=confirmed value="confidential"
+      fact zoneReason state=confirmed value="注文情報への接続元を限定するため。"
+      fact redundancy state=confirmed value="二系統"
+    }
+    component files "注文書" role="ファイル保存" product="オブジェクト保存" {
+      fact zone state=confirmed value="データ区画"
+      fact trustLevel state=confirmed value="confidential"
+    }
+    component identity "本人確認" role="認証サービス" product="Keycloak" {
+    }
+    component entry "注文の入口" role="入口" product="NGINX" {
+      fact zone state=confirmed value="公開区画"
+      fact trustLevel state=confirmed value="public"
+    }
+    component exit "外向きの出口" role="出口" {
+      fact zone state=confirmed value="公開区画"
+    }
+    component payment "決済サービス" role="外部 API" {
+      fact zone state=confirmed value="外部"
+    }
+    component authority "API の権限" role="権限" {
+    }
+    flow order "注文する" {
+      chapter merge "戻り線のある近道と長い経路の合流" components=["customer","entry","api","database","files"] {
+        step inbound customer -> entry perspective=network action="入口で受ける" description="入口で受ける設計です。" intent=allow simpleDescription="入口で受ける予定です。" {
+        }
+        step relay entry -> api perspective=network action="API へ渡す" description="API へ渡す設計です。" intent=allow simpleDescription="API へ渡す予定です。" {
+        }
+        step store api -> database perspective=network action="注文を保存する" description="注文を保存する設計です。" intent=allow simpleDescription="注文を保存する予定です。" {
+        }
+        step archive database -> files perspective=network action="注文書を残す" description="注文書を残す設計です。" intent=allow simpleDescription="注文書を残す予定です。" {
+        }
+        step direct customer -> database perspective=network action="利用者から直接保存する" description="利用者から直接保存する設計です。" intent=allow simpleDescription="利用者から直接保存する予定です。" {
+        }
+        step retry database -> entry perspective=network action="入口へ戻してやり直す" description="入口へ戻してやり直す設計です。" intent=allow simpleDescription="入口へ戻してやり直す予定です。" {
+        }
+      }
+    }
+  }
+}

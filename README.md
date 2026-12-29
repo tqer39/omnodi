@@ -7,7 +7,7 @@ React Flow が探索操作を、ELK.js が境界を含む自動配置を担当�
 旧名称は Infra Canvas です。CLI・パッケージ名は `omnodi`、リポジトリは `tqer39/omnodi` に変更しました。
 Docker イメージは `ghcr.io/tqer39/omnodi` から取得できます。
 
-[v0.2.0 を公開しました](https://github.com/tqer39/omnodi/releases/tag/v0.2.0)。主な機能・対応環境はリリースノートを参照してください。
+[v0.4.0 を公開しました](https://github.com/tqer39/omnodi/releases/tag/v0.4.0)。主な機能・対応環境はリリースノートを参照してください。
 
 本体は [MIT License](LICENSE) です。商用利用も可能です。
 同梱アイコンなどには提供元の別条件が適用されます。
@@ -21,22 +21,31 @@ Docker が動作する環境で実行します。clone・mise・Node.js のイ�
 [GHCR の公開イメージ](https://github.com/tqer39/omnodi/pkgs/container/omnodi)をログインなしで取得できます。
 
 ```bash
-docker run --rm --name omnodi -p 127.0.0.1:5180:5180 ghcr.io/tqer39/omnodi:0.2.0
+docker run --rm --name omnodi -p 127.0.0.1:5180:5180 ghcr.io/tqer39/omnodi:0.4.0
 ```
 
-ブラウザーで `http://127.0.0.1:5180/` を開くと AWS サンプルを表示します。終了は `Ctrl+C` です。
-「ファイルを開く」で手元の `.infra`・取り込み済みモデル JSON を読み込み、図や属性を編集できます。
+ブラウザーで `http://127.0.0.1:5180/` を開くと用途を選ぶ入口を表示します。
+「白紙から書く」で合意用の図、「AWS 構成図を作る」で要件からの設計や部品の配置、
+「実際の構成を見る」「そのほかの図」で従来の構成探索画面を開けます。
+従来画面には起動時に指定した入力（既定は AWS サンプル）を表示します。終了は `Ctrl+C` です。
+
+個別の URL は `/flow-editor.html`（白紙から書く）、`/agreement.html`（合意用サンプル）、
+`/aws-board.html`（AWS 構成図）、`/viewer.html`（従来画面）です。`/index.html` も用途の入口です。
+CLI の `preview` でも同じ URL を使えます。配信対象はビルド時に列挙した画面と静的アセットに限り、
+未知のパスやソースファイルは配信しません。
+従来画面の「ファイルを開く」で手元の `.infra`・取り込み済みモデル JSON を読み込み、図や属性を編集できます。
 編集結果は「DSL を保存」でホストへダウンロードしてください。コンテナーを削除してもダウンロードしたファイルは残ります。
 コンテナーのファイルシステムへの変更は `--rm` により削除されます。
 
 公開先は端末内だけに限定しています。コンテナー内部は `0.0.0.0` で待ち受けますが、
 ホスト側の `-p 127.0.0.1:5180:5180` を維持してください。認証付きの共有サーバー用途には対応していません。
 5180 が使用中なら `-p 127.0.0.1:5181:5180` とし、ブラウザーでは 5181 を開きます。
-上記は `:0.2.0` にバージョンを固定しています。最新の安定版を使う場合は `:latest` に置き換えてください。
+上記は `:0.4.0` にバージョンを固定しています。最新の安定版を使う場合は `:latest` に置き換えてください。
 `latest` を更新する場合は、起動前に `docker pull ghcr.io/tqer39/omnodi:latest` を実行します。
 
-Docker 版はブラウザーでの図の編集・保存・SVG/PNG出力・印刷と、CLI の validate・import・dsl・html・svg に対応します。
+Docker 版はブラウザーでの図の編集・保存・SVG/PNG出力・印刷と、CLI の schema・validate・inspect・compare・reconcile・import・dsl・html・svg に対応します。
 CLI の png/pdf 用の headless Chromium は同梱しません。CLI での実行が必要な場合は開発環境を使用してください。
+新しい見た目の CLI SVG（`svg --style agreement`）にも Playwright と Chromium が必要で、通常の配布、`--omit=dev` でのインストール、現在の Docker 実行イメージでは使えません。代わりに画面のメニューから SVG を書き出してください。
 単一 HTML のオフライン利用も引き続き可能です。
 
 ホストの GitHub CLI 認証・AWS プロファイル・OS の資格情報ストアは自動では引き継ぎません。
@@ -52,7 +61,7 @@ GitHub の公開リポジトリは取得でき、非公開リポジトリは画�
 カレントディレクトリを読み取り専用でマウントします（PowerShell では `$(pwd)` を `${PWD}` に置き換えます）。
 
 ```bash
-docker run --rm -p 127.0.0.1:5180:5180 --mount "type=bind,source=$(pwd),target=/data,readonly" ghcr.io/tqer39/omnodi:0.2.0 preview /data/example.infra --host 0.0.0.0 --port 5180
+docker run --rm -p 127.0.0.1:5180:5180 --mount "type=bind,source=$(pwd),target=/data,readonly" ghcr.io/tqer39/omnodi:0.4.0 preview /data/example.infra --host 0.0.0.0 --port 5180
 ```
 
 コンテナーの既定ユーザーは UID/GID 1000 です。Linux ではマウントするファイル・ディレクトリーをこのユーザーが読める必要があります。
@@ -83,7 +92,7 @@ main CI の成功と版・日本語ノートを確認してタグを作成し、
 プレリリースは `latest` を更新しません。通常の Docker CI と手動のタグ push は配布を行いません。
 既存タグ・イメージ・Release は SHA と digest を照合して再利用し、不一致は上書きせず停止します。
 準備・再実行・権限の詳細は [リリース運用](docs/releasing.md) を参照してください。
-GHCR パッケージは Public で公開済みです。`0.2.0` と `latest` をログインなしで取得でき、同じ配布 digest を参照します。
+GHCR パッケージは Public で公開済みです。`0.4.0` と `latest` をログインなしで取得でき、同じ配布 digest を参照します。
 パイプラインは可視性やリポジトリのアクセス設定を変更しません。
 旧配布先 `ghcr.io/tqer39/infra-canvas` は v0.1.0・v0.1.1 の互換用に残していますが、今後の更新は `ghcr.io/tqer39/omnodi` を使用してください。
 改名・配布先の調査結果は [Docker 配布の移行監査](docs/docker-release-migration-audit.md) を参照してください。
@@ -102,14 +111,14 @@ GHCR パッケージは Public で公開済みです。`0.2.0` と `latest` を�
 
 ## 開発環境での起動
 
-mise を導入し、リポジトリを clone したディレクトリで実行します。Node.js 24.22.0、Python 3.15.0、Lefthook 2.2.2 は mise が管理します。
+mise を導入し、リポジトリを clone したディレクトリで実行します。Node.js 26.15.1、Python 3.15.3、Lefthook 2.3.2 は mise が管理します。
 
 ```bash
 mise run setup
 mise run dev
 ```
 
-セットアップは Go 1.27.3 で`.standards/lock.json` に固定した採用版 dev-standards をビルドして検証用 CLI を配置し、依存インストール、Git フック登録、AIルール生成、headless Chromium の準備、ビルドを行い、再実行できます。
+セットアップは Go 1.27.5 で`.standards/lock.json` に固定した採用版 dev-standards をビルドして検証用 CLI を配置し、依存インストール、Git フック登録、AIルール生成、headless Chromium の準備、ビルドを行い、再実行できます。
 Linux で Chromium の OS 依存が不足する場合は `mise run browser:install-ci` を使います。
 macOS・Linux・Windows の共通入口は mise です（動作実測は macOS）。
 
@@ -173,16 +182,117 @@ node dist/cli.js dsl artifacts/terraform-model.json --out artifacts/terraform.in
 ```
 
 `mise run cli -- ...` も利用できます。
+点検・比較・照合・検証などの結果は、`--format json` で [JSON として受け取れます](docs/cli-json.md)。スキルや CI から使うときの形です。
+`node dist/cli.js schema` は、`.infra` に書ける宣言・属性・値・アイコンの一覧を JSON で出します。`validate --format json` の誤りには、機械が読める直し方が付きます。
+`preview` が表示する `/` は用途を選ぶ入口です。指定した入力の図は「実際の構成を見る」、
+または `/viewer.html` から開きます。
 HTML は JavaScript・CSS・アイコンを同梱した単一ファイルで、直接開いてオフラインで操作できます。
 横ホイールと Shift＋縦ホイールで左右にパンし、通常の縦ホイールでズームします。
-矢印のラベルはクリックまたは Tab でフォーカスでき、Enter／Space でも選択できます。
+部品と矢印のラベルはクリックまたは Tab でフォーカスでき、Enter／Space でも選択できます。
 選択した接続の種類・属性・接続元／先・集約前の接続を右パネルで確認できます。
 外部 CDN や開発サーバーへの接続は不要です。
 モデル JSON、DSL、HTML の構成情報は閲覧者に見えます。共有前に内容を確認してください。
+Terraform のアドレスやファイル名を見せられない相手には、`--exclude-code-info true` を付けて書き出します（[構成図を共有する](docs/terraform.md#構成図を共有する)）。
+合意用の図は、公開と書いていないコードの情報を既定で除きます（[非公開リポジトリと共有](docs/dsl.md#非公開リポジトリと共有)）。
 
 実リポジトリでは root を明示し、既存の認証手順で生成した `terraform show -json` を使います。
 CLI は Terraform を実行せず、ローカルのファイルを読み取ります。
+読み切れたと言えない入力は標準エラーに診断を出し、存在しない `--root` と失敗した plan は終了コード 1 で終わります。
 詳しい操作と対応範囲は [Terraform 取り込み](docs/terraform.md) に記載しています。
+取り込んだ結果は、`reconcile` で[合意用の図と照合](docs/2d-reconcile.md)できます。
+
+## 公式 Agent Skill: omnodi
+
+合意用の新しい 2D と共有 HTML は、再生途中の判定・経路選択とシーケンス図に対応します。共通の処理を一度だけ再生し、判定で停止して条件を表示します。結果を選ぶと同じ地図で経路を進め、最後の応答で停止し、直前の分岐に戻って選び直せます。説明・矢印・シーケンスを同期し、狭い幅ではシーケンスだけ横スクロールできます。
+
+この機能は v0.4.0 で加わりました。`ghcr.io/tqer39/omnodi:0.4.0` のイメージでも使えます。v0.3.0 以前のイメージでは使えません。リポジトリから使う場合は、v0.4.0 以降の checkout のルートで `mise run setup` を実行し、以下を使ってください。既存のセットアップ済み環境は `mise run build` で更新できます。0.4.0 より前の checkout は版番号では見分けられないので、`git rev-parse HEAD` とサンプルの `validate` でも対応を確かめます。
+
+```sh
+node dist/cli.js validate examples/agreement-branch.infra
+node dist/cli.js html examples/agreement-branch.infra --style agreement --out branch.html
+```
+
+シーケンス図は広い幅でも狭い幅でも地図のすぐ下に表示します。「やさしく」向けの文は任意の `simpleDescription`、「くわしく」は `description` に書けます。`simpleDescription` を省略した既存ファイルは、必須の `description` を両方の表示に使います。`description` の省略や空文字はエラーになります。いまの章に手順がない観点は選べません。章を手動で選ぶとき、選んでいた観点がなければ「処理の流れ」、それもなければ最初にある観点を代わりに表示し、元の観点がある章へ戻ると復元します。
+前後の移動・自動再生では表示中の代替観点を続け、元の観点がある章で復元します。
+「やさしく」は非エンジニア向け、「くわしく」はエンジニア向けです。公式スキルで新しい図を作るときは、それぞれの説明を必ず書きます。`simpleDescription` がなく `description` だけの既存の図も引き続き使えます。
+両方の文を持つ新規作成の例は [agreement-audience.infra](examples/agreement-audience.infra) にあります。
+手順に対応する API・関数・判定を `trace` に書くと、「アプリの処理」で固定したコミットの該当行まで確かめられます。例は [agreement-source.infra](examples/agreement-source.infra)、書き方と非公開リポジトリの扱いは [DSL 仕様](docs/dsl.md#手順とアプリの処理の対応) にあります。書いた行が変わっていないかは、`trace-check` で[ローカルの clone と照合](docs/dsl.md#ローカルの-clone-との照合)できます。
+一覧をマウスやキーボードで確認しても、現在の手順と説明は保ちます。確認中の手順は別色の太い帯と外側の枠で前面に重ね、描き足しではその手順だけ一時的に描きます。確認中は再生の待ち時間を止め、離れたら残り時間から再開します。SVG・印刷には確認表示を残しません。
+
+「ループ」は既定でオフです。オンにすると、最後の手順を読む間を置いて、選択済みの経路で同じ章を繰り返します。次章には進まず、未選択の判定では止まります。通常の一覧は1280pxで300pxへ広げ、「最大幅で読む」で図の下に幅いっぱいの一覧を表示できます。現在の説明と再生操作は残し、元から1列の画面では幅ボタンを表示しません。どちらも画面の操作で切り替え、DSLに属性を追加する必要はありません。
+
+CLIで `--perspective` を明示すると、選んだ章にその観点の手順がなければエラーとし、その章で選べる観点を伝えます。`--chapter` の省略時は最初の章を検査します。観点の指定がない場合と画面での章切り替えでは、従来の代替表示を使います。
+
+DSL の書き方と旧 CLI のエラーは [分岐の参照例](skills/omnodi/references/branch.md) と [DSL 仕様](docs/dsl.md#再生途中の判定と経路)、説明の書き分けは [読み手に合わせた説明](docs/dsl.md#読み手に合わせた説明) を参照してください。分岐のない図の直線再生も引き続き使えます。
+
+[Agent Skills 仕様](https://agentskills.io/specification)に沿った単一の公式スキル
+[`skills/omnodi`](skills/omnodi/SKILL.md) を同梱しています。`.infra` は LLM が書き、人は図を見て合意する、という使い方のためのスキルです。
+依頼から人に渡すまでを、次の 1 本の手順で進めます。
+
+1. 依頼を読み、合意用の図・実際の構成・AWS 構成図のどれにするかを決める（Terraform があれば取り込む）
+2. `schema` で書き方の一覧を取り、`.infra` を書く。分からないことは仮か未定にする
+3. `validate` の直し方に従い、通るまで直す（回数の上限があり、判断が要ることは人に聞く）
+4. `inspect` で点検し、問題なし・問題あり・判断できない・誤りに分けて扱う
+5. `reconcile`・`trace-check` で、図とコードを照合する
+6. 直したときは、`compare` で前の版と比べる
+7. HTML などを書き出し、点検の結果と、未定・判断できないことを添えて渡す
+
+詳しい説明は `references/` にあり、必要な場合だけ読みます。非公開のコードとの対応は、共有する書き出しに入れません。
+スキルを変えたときは、[評価課題](docs/skill-evals.md) で出力を試せます。
+「公式」は Omnodi が保守するスキルという意味です。Agent Skills の仕様元や各エージェント製品による認定を示すものではありません。
+
+### 読み込み・導入
+
+まずこのリポジトリを取得し、CLI は前述の開発セットアップで用意します。
+スキルだけをコピーしても CLI は入りません。npm 公開はしていません。
+コピーせず試す場合は、エージェントに次のように指示できます。
+これはファイルを指定した読み込みであり、自動発見への登録ではありません。
+
+```text
+/path/to/omnodi/skills/omnodi/SKILL.md を読み、このスキルで架空の受付サービスの図を作って。
+Omnodi CLI の checkout は /path/to/omnodi。生成物は作業用ディレクトリに保存して。
+```
+
+Claude Code で自動発見と `/omnodi` を使う場合は、利用先プロジェクトのルートで以下を実行します。
+既存の `omnodi` がある場合は上書きせず、内容を確認してください。
+`references/` も必要なので、フォルダー全体をコピーします。
+
+```sh
+mkdir -p .claude/skills
+test ! -e .claude/skills/omnodi && cp -R /path/to/omnodi/skills/omnodi .claude/skills/omnodi
+```
+
+新しい Claude Code セッションで `/omnodi` を呼び出せます。
+個人用に導入したい場合は、親ディレクトリを用意し、同様に既存の配置を確認してからコピーします。
+
+```sh
+mkdir -p ~/.claude/skills
+test ! -e ~/.claude/skills/omnodi && cp -R /path/to/omnodi/skills/omnodi ~/.claude/skills/omnodi
+```
+
+これは利用者が選んで実行する導入手順で、Omnodi のセットアップが個人環境へ自動導入することはありません。
+ほかの Agent Skills 対応エージェントでは、その製品のスキル検索先へ同じフォルダーを配置してください。
+[Claude Code のスキル導入仕様](https://code.claude.com/docs/en/skills)も参照してください。
+
+### 利用例
+
+```text
+/omnodi 架空の受付サービスを作って。利用者が API に依頼し、API が記録する。
+ネットワークは API から保存先へ、認証は利用者から API へ。
+利用者から保存先への直接接続は止める。方式・ポートは未定。
+4 観点とステップ再生のある合意用 HTML を書き出して開いて。
+```
+
+続けて「受付結果を利用者に返す処理を追加して、再検証して」と頼めます。
+既存資料を使う例は「匿名化した Terraform から実際の構成を整理し、改善提案は別の合意用図にして」です。
+`validate` は DSL の構文・参照を検証し、安全性や実環境の通信成立は判定しません。
+スキルは `inspect` の結果も添えて報告し、実行していない点検は未実行、図から分からない項目は判断できないと明示します。
+
+共有 HTML と、決めてほしいこと・点検の結果・確かめていないことの報告を受け取ってください。`.infra` は次に直すときの元になるので、保存しておきます。共有 HTML はブラウザーへドラッグしてオフラインで開けます。
+Orca 内では組み込みブラウザーの右ペインで開き、4 観点の切り替えと再生を確認します。
+合意用の画面内チャットによる生成ではなく、このスキルを読み込んだエージェントによるファイル編集です。
+合意用 SVG の CLI には開発環境の Playwright・Chromium が必要で、npm 配布向けの開発依存なしの構成と現在の Docker では使えません。
+AWS 構成図は合意用の共有 HTML・新しい SVG の対象外です。
 
 ## 公開 API
 
@@ -338,7 +448,7 @@ OS の資格情報ストアのサービスID `infra-canvas.llm` も、保存済�
 LLMサービスの料金は利用者負担です。構文エラー時の自動修正も追加のAPI呼び出しになり、最大1回に制限しています。
 
 共通の設定例は [.env.example](.env.example) を参照してください。
-`.env.llm` にコピーして編集し、次のように起動できます（Node.js 24以上）。
+`.env.llm` にコピーして編集し、次のように起動できます（Node.js 26.15.1 以上）。
 `.env.llm` はGitの追跡対象外です。設定の反映にはサーバーの再起動が必要です。
 
 ```bash
@@ -413,7 +523,7 @@ LLMへは秘密値を含まない引数受け渡し位置と解決数を、既�
 ## AI 開発ルール
 
 共通ルールは `.rulesync/rules/overview.md` にまとめています。
-`mise run rules:generate` で Codex、Claude Code、Devin、Copilot 向けに rulesync 33.0.0 から生成します。
+`mise run rules:generate` で Codex、Claude Code、Devin、Copilot 向けに rulesync 36.0.2 から生成します。
 Codex・Devin は共通の `AGENTS.md`、Copilot は `.github/copilot-instructions.md` を使います。
 Claude Code は `AGENTS.md` を読み込む構成とし、`includeRoot: false` で `CLAUDE.md` の出力を無効にしています。
 Claude Code の `AGENTS.md` 対応には v2.1.277 以降が必要です。
