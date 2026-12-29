@@ -1,6 +1,10 @@
 # CI の実行環境
 
-通常の検証と月次アイコン更新は GitHub-hosted の `ubuntu-24.04` で実行します。
+通常の検証と月次アイコン更新は GitHub-hosted の `ubuntu-26.04` で実行します。
+Docker の起動検証と配布イメージの検証は `ubuntu-24.04` と `ubuntu-24.04-arm` で実行します。
+配布イメージのビルドと push（Release の `publish`）も `ubuntu-24.04` で実行します。
+26.04 の Docker 29.4.2 には、pull したイメージが不完全になる [未修正の不具合](https://github.com/actions/runner-images/issues/15330) があるためです。
+修正版の Docker（29.9.0 以降）がランナーに入ったら、`renovate.json5` の停止を外して `publish` を上げます。
 private・public の両方で動作し、個人のサーバーや常設 runner を必要としません。
 private の間は契約プランの実行時間・利用上限を確認してください。
 

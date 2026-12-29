@@ -17,7 +17,7 @@ env:
 jobs:
   prepare:
     if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: write
@@ -43,6 +43,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   publish:
     needs: prepare
+    # 26.04 の Docker 29.4.2 は pull したイメージが不完全になり、save が壊れることがある。
+    # setup-qemu-action のキャッシュが load・pull・save を使うので、修正版（29.9.0 以降）が
+    # ランナーに入るまで上げない。上げるときは renovate.json5 の停止も外す。
+    # https://github.com/actions/runner-images/issues/15330
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -133,7 +137,7 @@ jobs:
           mise run release:verify
   finalize:
     needs: [prepare, publish, verify]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write

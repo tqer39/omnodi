@@ -344,6 +344,9 @@ test('公開 DAG は main の手動実行のみ、両 CPU 成功後だけ finali
   assert.deepEqual(workflow.jobs.verify.needs, ['prepare', 'publish']);
   assert.deepEqual(workflow.jobs.finalize.needs, ['prepare', 'publish', 'verify']);
   assert.equal(workflow.jobs.finalize.if, undefined);
+  assert.equal(workflow.jobs.prepare['runs-on'], 'ubuntu-26.04');
+  assert.equal(workflow.jobs.publish['runs-on'], 'ubuntu-24.04');
+  assert.equal(workflow.jobs.finalize['runs-on'], 'ubuntu-26.04');
   assert.equal(workflow.jobs.verify.strategy['fail-fast'], false);
   assert.deepEqual(workflow.jobs.verify.strategy.matrix.include, [
     { arch: 'amd64', runner: 'ubuntu-24.04' },
