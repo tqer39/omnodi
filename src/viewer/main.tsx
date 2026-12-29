@@ -777,7 +777,9 @@ function App() {
   useEffect(() => {
     const onMouseDown = (event: MouseEvent) => {
       // onMoveStart は少し動かすまで呼ばれないので、d3-zoom が押下を受け取る範囲を自分で見分ける。
-      // @xyflow/system の createFilter と同じく、中央ボタンは部品や矢印の上なら nopan でもパンになる。
+      // nopan でも、@xyflow/system の createFilter が中央ボタンのパンを例外で許す 4 種類の上なら記録する。
+      // panOnDrag の条件（Shift で無効になる場合など）は見ない。記録は中断時の後片付けだけに使うので、
+      // 余分に記録しても害はない。
       if (!(event.target instanceof Element)) return;
       if (!event.target.closest('.react-flow__renderer')) return;
       const middlePan =
