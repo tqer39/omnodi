@@ -1,6 +1,9 @@
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
+// npm の配布物に許諾文がない依存は、同じリポジトリから配布され、同じ許諾文が付いた依存から補う。
+const sharedLicenses = { 'react-compiler-runtime': '../react/LICENSE' };
+
 // バンドルに含まれた依存だけから原文の著作権・許諾表示を収集する。
 export async function bundleLicenseNotices(metafile) {
   const roots = new Set(
@@ -25,6 +28,8 @@ export async function bundleLicenseNotices(metafile) {
         ),
       )
       .sort();
+    if (!files.length && Object.hasOwn(sharedLicenses, pkg.name))
+      files.push(sharedLicenses[pkg.name]);
     if (!files.length) throw new Error(`依存の許諾文が見つかりません: ${pkg.name}`);
     sections.push(
       `${pkg.name}@${pkg.version} (${pkg.license ?? 'see license text'})`,

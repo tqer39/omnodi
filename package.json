@@ -42,7 +42,7 @@
     "@mlc-ai/web-llm": "0.2.89",
     "@napi-rs/keyring": "2.1.2",
     "@typescript/typescript6": "6.0.2",
-    "@xyflow/react": "12.12.1",
+    "@xyflow/react": "13.1.0",
     "elkjs": "0.12.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
