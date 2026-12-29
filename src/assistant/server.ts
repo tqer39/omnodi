@@ -18,7 +18,8 @@ export const githubCLIFetch: typeof fetch = async (input, init) => {
       ['api', url.pathname + url.search, '--method', 'GET', '--hostname', 'github.com'],
       {
         timeout: 30000,
-        // 大規模リポジトリの再帰ツリーは数十MBになり得る（GitHubの切り詰め上限は10万件）。
+        // GitHubの再帰ツリーは最大10万件・7MBと案内されているため、余裕を持たせる。
+        // https://docs.github.com/en/rest/git/trees#get-a-tree
         maxBuffer: 64000000,
         signal: init?.signal ?? undefined,
         env: { ...process.env, GH_PAGER: 'cat', GH_PROMPT_DISABLED: '1' },

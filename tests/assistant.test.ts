@@ -250,7 +250,7 @@ it(
     const dir = mkdtempSync(join(tmpdir(), 'fake-gh-'));
     const originalPath = process.env.PATH;
     try {
-      // 約8MBの再帰ツリー応答（実在の大規模リポジトリ相当）を返す偽のgh。
+      // GitHubの案内上限（7MB）を超える約8MBの再帰ツリー応答を返す偽のgh。
       writeFileSync(
         join(dir, 'gh'),
         `#!/usr/bin/env node
