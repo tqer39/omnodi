@@ -1,3 +1,5 @@
+@import './source-panel.css';
+
 :root {
   color-scheme: light dark;
   --paper: #fff;
@@ -7,16 +9,55 @@
   --line: #93a4b8;
   --accent: #1556ad;
   --danger: #ad263e;
+  --preview: #b34700;
 }
 @media print {
+  .map-scroll-note,
   .toolbar,
   .chapter-label,
   .step-panel,
   .agreement footer nav {
     display: none !important;
   }
+  .canvas {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .canvas svg {
+    width: 100% !important;
+    height: auto !important;
+  }
   .diagram-layout {
     display: block !important;
+  }
+  .sequence-scroll {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .playback-panel,
+  .sequence-heading {
+    position: static !important;
+  }
+  .playback-panel {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .preview-layer,
+  .sequence-preview-line,
+  .sequence-preview-core,
+  .sequence-preview-core-casing,
+  .sequence-preview-stop-casing,
+  [data-preview-only],
+  .emphasis-key {
+    display: none !important;
+  }
+  .reader-help {
+    display: none !important;
+  }
+  .perspective-help {
+    display: none !important;
   }
 }
 * {
@@ -82,7 +123,25 @@ select:focus-visible,
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 10px;
-  overflow: hidden;
+  overflow: clip;
+}
+.playback-panel {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: var(--paper);
+  max-height: 45vh;
+  overflow: auto;
+}
+.sequence-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+}
+.sequence-heading text {
+  fill: var(--ink);
+  font-size: 14px;
 }
 .toolbar {
   display: flex;
@@ -115,12 +174,20 @@ select:focus-visible,
 }
 #tentative-count {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
+}
+.map-scroll-note {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 8px 0;
+}
+.map-scroll-note button {
+  margin: 4px 0;
 }
 .canvas {
   height: clamp(310px, 61vh, 500px);
-  overflow: hidden;
-  touch-action: none;
+  overflow: auto;
+  touch-action: pan-x pan-y;
 }
 svg {
   display: block;
@@ -156,8 +223,8 @@ svg {
 }
 .node-badge {
   fill: var(--muted);
-  font-size: 12px;
-  text-anchor: end;
+  font-size: 14px;
+  text-anchor: middle;
 }
 .edge path {
   fill: none;
@@ -173,8 +240,31 @@ marker path {
 }
 .edge text {
   fill: var(--ink);
-  font-size: 12px;
+  font-size: 14px;
   text-anchor: middle;
+}
+.edge .badge-leader,
+.edge.active .badge-leader,
+.edge.blocked.active .badge-leader {
+  stroke: var(--muted);
+  stroke-width: 1;
+  stroke-dasharray: none;
+}
+.badge-anchor {
+  fill: var(--muted);
+  stroke: none;
+}
+.edge.active .badge-leader {
+  stroke: var(--accent);
+}
+.edge.active .badge-anchor {
+  fill: var(--accent);
+}
+.edge.blocked.active .badge-leader {
+  stroke: var(--danger);
+}
+.edge.blocked.active .badge-anchor {
+  fill: var(--danger);
 }
 .edge .provisional {
   text-anchor: middle;
@@ -196,7 +286,7 @@ marker path {
   stroke-width: 5;
 }
 .stop-status {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   fill: var(--ink);
   paint-order: stroke;
@@ -246,6 +336,8 @@ h2 {
 }
 .caption {
   min-height: 58px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .caption p {
   margin: 3px 0 0;
@@ -277,7 +369,7 @@ nav button {
 .design-note {
   color: var(--muted);
   margin: 10px 0;
-  font-size: 13px;
+  font-size: 14px;
 }
 .component-details {
   display: grid;
@@ -293,7 +385,7 @@ nav button {
   padding: 1px 5px;
   border: 1px solid var(--line);
   border-radius: 3px;
-  font-size: 13px;
+  font-size: 14px;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
@@ -312,10 +404,12 @@ nav button {
   color: var(--danger);
 }
 .free .canvas {
+  touch-action: none;
   cursor: grab;
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    --preview: #ffb454;
     --paper: #142236;
     --surface: #1c2e45;
     --ink: #e3edf9;
@@ -344,8 +438,8 @@ nav button {
     padding: 5px 8px;
   }
   .canvas {
-    height: var(--map-height, 420px);
-    touch-action: pan-y;
+    height: clamp(310px, 61vh, 500px);
+    touch-action: pan-x pan-y;
   }
   svg {
     min-width: 0;
@@ -376,12 +470,22 @@ nav button {
   }
 }
 
-.heading-details {
-  overflow-wrap: anywhere;
-}
 .diagram-layout {
   display: grid;
   min-width: 0;
+}
+.diagram-main {
+  min-width: 0;
+}
+.perspective-help {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+#perspectives button:disabled {
+  color: var(--muted);
+  opacity: 0.5;
 }
 .step-panel {
   border-top: 1px solid var(--line);
@@ -418,7 +522,17 @@ nav button {
 .node-subtitle {
   text-anchor: middle;
   fill: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
+}
+.node .redundant-seam {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+}
+.node-parameter {
+  text-anchor: middle;
+  fill: var(--ink);
+  font-size: 14px;
 }
 .diagram-annotation rect {
   fill: var(--paper);
@@ -446,9 +560,10 @@ nav button {
 }
 @media (min-width: 1240px) {
   .diagram-layout {
-    grid-template-columns: minmax(0, 1fr) 220px;
+    grid-template-columns: minmax(0, 1fr) 260px;
   }
   .step-panel {
+    padding-top: 0;
     border-top: 0;
     border-left: 1px solid var(--line);
     height: clamp(310px, 61vh, 500px);
@@ -462,12 +577,544 @@ nav button {
 }
 
 .node.unrelated .node-subtitle,
+.node.unrelated .node-parameter,
 .node.unrelated .node-badge {
   fill: var(--ink);
+}
+
+.branch-panel,
+.sequence-panel {
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.branch-panel button {
+  margin: 4px;
+  max-width: 100%;
+  white-space: normal;
+}
+.branch-panel button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.sequence-scroll {
+  /* 再生や一覧の予告で図が伸びても、後続のタップ対象を動かさない。 */
+  height: 260px;
+  max-height: calc(55vh - 16px);
+  overflow: auto;
+  max-width: 100%;
+}
+@media (max-width: 1239px) {
+  .step-panel {
+    max-height: none !important;
+  }
+}
+.sequence-panel .sequence {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.sequence text {
+  fill: var(--ink);
+  font-size: 14px;
+}
+.sequence path {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+.sequence marker path {
+  fill: var(--accent);
+  stroke: none;
+}
+.sequence .lifeline {
+  stroke: var(--line);
+  stroke-dasharray: 4 4;
+}
+.sequence .sequence-message.tentative path {
+  stroke-dasharray: 5 4;
+}
+.sequence .active path {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.sequence .active text {
+  fill: var(--accent);
+  font-weight: 700;
+}
+.sequence .sequence-blocked path,
+.sequence .sequence-blocked text {
+  stroke: var(--danger);
+}
+.sequence .sequence-blocked text {
+  fill: var(--danger);
+  stroke: none;
+}
+.sequence .sequence-message path.sequence-stop {
+  stroke-dasharray: none;
+}
+
+.emphasis-key,
+.reader-help {
+  margin: 0;
+  padding: 0 12px 8px;
+  font-size: 14px;
+}
+.emphasis-key span {
+  display: inline-block;
+  margin-right: 16px;
+}
+.current-key {
+  border-bottom: 4px solid var(--accent);
+}
+.preview-key {
+  /* 図を押し下げないよう、高さを取らない outline で囲む。 */
+  outline: 3px solid var(--preview);
+  border-radius: 4px;
+  margin-left: 3px;
+  padding: 0 6px;
+  width: 27em;
+  max-width: 100%;
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  /* 折り返して下の行に来たとき、枠を「現在の手順」の下線に重ねない。 */
+  .preview-key {
+    margin-top: 5px;
+  }
+}
+.edge.active > path:first-of-type,
+.sequence .active .sequence-line {
+  stroke-width: 3;
+}
+.preview-layer {
+  pointer-events: none;
+}
+/*
+ * 指している手順は、図の下地の色で縁を取った太い帯と、部品の外側の太い枠で示す。
+ * いまの手順（細めの実線と枠）とは太さと形でも見分けられ、仮の破線は帯の芯に残る。
+ */
+.preview-layer path {
+  fill: none;
+}
+.preview-layer .preview-casing {
+  stroke: var(--paper);
+  stroke-width: 15;
+  stroke-linejoin: round;
+}
+.preview-layer .preview-edge,
+.preview-layer .preview-stop,
+.sequence .sequence-message.preview path.sequence-preview-line {
+  fill: none;
+  stroke: var(--preview);
+  stroke-width: 7;
+  stroke-linejoin: round;
+  stroke-dasharray: none;
+}
+/* いまの手順と同じ線では帯を広げ、地の色を挟んで、いまの線の色を芯に残す。 */
+.preview-layer .preview-edge.current,
+.sequence .sequence-message.preview.active path.sequence-preview-line {
+  stroke-width: 11;
+}
+.preview-layer .preview-core-casing,
+.sequence .sequence-message.preview path.sequence-preview-core-casing {
+  stroke: var(--paper);
+  stroke-width: 6;
+  stroke-dasharray: none;
+}
+.preview-layer .preview-core {
+  stroke: var(--paper);
+  stroke-width: 2.5;
+}
+.preview-layer .preview-core.current {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.preview-layer .preview-core.current.blocked {
+  stroke: var(--danger);
+}
+.preview-layer .preview-core.tentative {
+  stroke-dasharray: 6 4;
+}
+.preview-layer .preview-stop-casing {
+  stroke: var(--paper);
+  stroke-width: 11;
+}
+.preview-layer .preview-stop {
+  stroke-width: 6;
+}
+.preview-layer .preview-node {
+  fill: var(--preview);
+  fill-opacity: 0.12;
+  stroke: var(--preview);
+  stroke-width: 4;
+}
+.preview-layer .preview-number {
+  fill: var(--preview);
+  stroke: var(--paper);
+  stroke-width: 2;
+}
+.preview-layer .preview-number.current {
+  fill: none;
+  stroke: var(--preview);
+  stroke-width: 4;
+}
+.preview-layer .preview-number-label {
+  fill: var(--paper);
+  font-size: 16px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.preview-layer marker path {
+  fill: var(--preview);
+}
+.sequence .sequence-message.preview path.sequence-preview-core {
+  stroke: var(--paper);
+  stroke-width: 2.5;
+}
+.sequence .sequence-message.preview.active path.sequence-preview-core {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.sequence .sequence-message.preview.active.sequence-blocked path.sequence-preview-core {
+  stroke: var(--danger);
+}
+.sequence .sequence-message.preview path.sequence-preview-stop-casing {
+  stroke: var(--paper);
+  stroke-width: 8;
+  stroke-linecap: square;
+  stroke-dasharray: none;
+}
+.sequence .sequence-message.preview path.sequence-stop {
+  stroke-width: 3;
+}
+.sequence .sequence-message.preview:not(.active) text {
+  fill: var(--preview);
+  font-weight: 700;
+}
+.sequence marker.preview-marker path {
+  fill: var(--preview);
+}
+.preview-only-node rect {
+  fill: var(--paper);
+  stroke: var(--muted);
+}
+.step-list li.preview::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border: 3px solid var(--preview);
+  background: color-mix(in srgb, var(--preview) 12%, transparent);
+  border-radius: 4px;
+  pointer-events: none;
+}
+.sequence-message[data-preview-only] .sequence-line {
+  visibility: hidden;
 }
 
 @media (min-width: 1240px) {
   html {
     scrollbar-gutter: stable;
+  }
+}
+
+.preview-provisional,
+.preview-status-owner {
+  fill: var(--preview);
+  stroke: var(--paper);
+  stroke-width: 4px;
+  paint-order: stroke;
+  text-anchor: middle;
+  font-size: 14px;
+  font-weight: 700;
+}
+.preview-status-owner {
+  text-anchor: start;
+}
+
+.step-heading {
+  position: static;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--paper);
+  padding: 6px 0;
+  margin: -8px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+.step-heading h3 {
+  font-size: 14px;
+  margin: 0;
+}
+#reading-width {
+  font-size: 14px;
+}
+#loop {
+  font-size: 14px;
+  padding: 6px 8px;
+}
+#loop[aria-pressed='true'] {
+  border: 2px solid var(--accent);
+  font-weight: 700;
+}
+@media (min-width: 1240px) {
+  .wide-steps .diagram-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wide-steps .step-panel {
+    height: auto;
+    max-height: none !important;
+    overflow: visible;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+@media (max-width: 700px) {
+  nav {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+@media (min-width: 1240px) {
+  #agreement-root {
+    padding-inline: clamp(0px, calc((100vw - 1280px) / 4), 24px);
+  }
+  .step-heading {
+    position: sticky;
+    margin-top: 0;
+  }
+}
+@media (min-width: 1280px) {
+  .diagram-layout {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
+@media screen and (max-width: 700px) and (max-height: 600px) {
+  .playback-panel {
+    display: grid;
+    grid-template-rows: minmax(26px, 1fr) auto auto;
+    max-height: max(45vh, 200px);
+    padding: 6px 8px;
+    gap: 6px;
+    border-top: 1px solid var(--line);
+    overflow: hidden;
+  }
+  footer {
+    display: contents;
+  }
+  .caption {
+    min-height: 0;
+    overflow: auto;
+  }
+  .branch-panel {
+    min-height: 48px;
+    max-height: 60px;
+    padding: 0;
+    overflow: auto;
+  }
+  .sequence-scroll {
+    max-height: min(calc(55vh - 16px), calc(100vh - 216px));
+  }
+}
+
+@media screen and (max-width: 700px) and (max-height: 359px),
+  screen and (max-width: 299px) and (max-height: 600px) {
+  .playback-panel {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .sequence-scroll {
+    max-height: calc(55vh - 16px);
+  }
+}
+
+/* 止まる部品の印は枠の太さと注記の記号・文字で示し、色だけに頼らない。 */
+.node.single-point rect {
+  stroke: var(--danger);
+  stroke-width: 3.5;
+}
+.node.single-point.partial rect {
+  stroke: var(--ink);
+}
+.node .single-point-inner {
+  fill: none;
+  stroke-width: 1.5;
+}
+/* 乗っ取りの届き方は、▲/△ の二重枠ではなく、部品の縁の内側の縦の帯で示す。 */
+.node:is(.attack-foothold, .attack-assumed, .attack-reached) > rect {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+.node.attack-reached > rect {
+  stroke: var(--danger);
+  stroke-width: 3.5;
+}
+.node .attack-bar {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 4;
+  stroke-dasharray: none;
+}
+.node.attack-assumed .attack-bar {
+  stroke-width: 1.5;
+}
+.node.attack-reached .attack-bar {
+  stroke: var(--danger);
+}
+/* 現在の手順と止める先の枠を、印の枠より優先する。印は内側の枠・帯と注記で残す。 */
+.node:is(.single-point, .attack-foothold, .attack-assumed, .attack-reached):is(
+    .active,
+    .blocked-target
+  )
+  > rect:first-of-type {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.node:is(.single-point, .attack-foothold, .attack-assumed, .attack-reached).blocked-target
+  > rect:first-of-type {
+  stroke: var(--danger);
+}
+/* 止める先の赤枠と同じ色にせず、印と見分けられるようにする。 */
+.node:is(.single-point, .attack-reached).blocked-target :is(.single-point-inner, .attack-bar) {
+  stroke: var(--ink);
+}
+.edge.attack-route > path:first-of-type {
+  stroke-width: 4;
+}
+.attack-arrow path {
+  fill: var(--ink);
+}
+.edge.attack-route:not(.active) > path:first-of-type {
+  stroke: var(--ink);
+}
+.inspection-scope {
+  margin: 0 12px 8px;
+  padding: 4px 8px;
+  border-left: 4px solid var(--accent);
+  background: var(--surface);
+  font-size: 14px;
+}
+.annotation-details {
+  overflow-wrap: anywhere;
+}
+
+@media screen and (min-width: 701px) {
+  /* 箱と通路を縮めず、地図全体をページの縦送りで読む。 */
+  .canvas {
+    height: auto;
+    max-height: none;
+  }
+  .free .canvas {
+    height: clamp(310px, 61vh, 500px);
+    max-height: min(61vh, 500px);
+  }
+}
+@media screen and (min-width: 1240px) {
+  .step-panel {
+    position: sticky;
+    top: 0;
+    align-self: start;
+  }
+}
+
+@media screen and (min-width: 1240px) {
+  .wide-map .diagram-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wide-map .step-panel {
+    position: static;
+    width: min(100%, 300px);
+    border-left: 0;
+    border-top: 0;
+    height: clamp(310px, 61vh, 500px);
+    overflow: auto;
+  }
+  .wide-map.wide-steps .step-panel {
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+}
+
+/* 部品が止まったら影響する流れの表。狭い欄でも 3 列のまま折り返して読む。 */
+:is(.stop-table, .attack-table) table {
+  width: 100%;
+  max-width: 960px;
+  border-collapse: collapse;
+  font-size: 14px;
+  table-layout: fixed;
+}
+:is(.stop-table, .attack-table) :is(th, td) {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.stop-table :is(th, td):first-child,
+.stop-table :is(th, td):nth-child(2) {
+  width: 28%;
+}
+.stop-table ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.stop-table td span {
+  display: block;
+  color: var(--muted);
+}
+.stop-table tr.stop td:nth-child(2) {
+  font-weight: 700;
+}
+
+.attack-table :is(th, td):first-child {
+  width: 17%;
+}
+.attack-table :is(th, td):nth-child(2) {
+  width: 19%;
+}
+.attack-table :is(th, td) span {
+  display: block;
+}
+.attack-table tr.fail td:nth-child(2) {
+  font-weight: 700;
+}
+@media (max-width: 700px) {
+  /* 操作欄の行を増やして図の枠を低くしないよう、この観点では押せないボタンと入れ替える。 */
+  #single-points:disabled:has(+ #attack-reach) {
+    display: none;
+  }
+  /* 1 文字長い分を余白で補い、入れ替えたボタンと同じ幅にする。 */
+  .toolbar #attack-reach {
+    padding-inline: 4px;
+  }
+  .attack-table :is(table, tbody, tr, th, td) {
+    display: block;
+    width: auto;
+  }
+  .attack-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .attack-table tbody tr {
+    margin-bottom: 8px;
+  }
+  .attack-table tbody :is(th, td):is(:first-child, :nth-child(2), :nth-child(n)) {
+    width: auto;
+  }
+  .attack-table tbody :is(th, td)::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-weight: 400;
   }
 }

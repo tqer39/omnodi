@@ -1,6 +1,24 @@
 import { build } from 'esbuild';
 import { readFile } from 'node:fs/promises';
 
+/** 「詳細」のアイコンを data URL の一覧にする。共有 HTML には図で使うものだけを入れる。 */
+export async function agreementIconData() {
+  const result = await build({
+    entryPoints: ['src/agreement/icons.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'neutral',
+    write: false,
+    loader: { '.svg': 'dataurl' },
+    outfile: 'icons.js',
+  });
+  const code = result.outputFiles[0].text;
+  const { agreementIcons } = await import(
+    `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
+  );
+  return agreementIcons;
+}
+
 export async function agreementTemplate() {
   const result = await build({
     entryPoints: ['src/agreement/share-main.ts'],

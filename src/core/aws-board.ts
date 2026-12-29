@@ -88,6 +88,8 @@ export interface BoardNode {
 }
 export interface BoardIssue {
   node: string;
+  /** node が部品や区画の ID ではないときの、関係する ID。部品がなければ空。 */
+  components?: string[];
   rule: BoardRule;
   message: string;
   fix: string;
@@ -117,7 +119,7 @@ function validateExceptionShapes(value: unknown): asserts value is BoardExceptio
   }
 }
 export const boardMaxBytes = 2_000_000;
-const boardParseLimits = {
+export const boardParseLimits = {
   maxResources: 300,
   maxConnections: 200,
   maxViews: 300,

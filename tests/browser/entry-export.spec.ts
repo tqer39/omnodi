@@ -76,15 +76,21 @@ for (const [width, height] of [
     );
     await expect(page.getByRole('button', { name: '自由に動かす', exact: true })).toHaveCount(0);
     await expect(page.locator('.node.tentative')).toHaveCount(4);
-    expect(await page.locator('body').textContent()).not.toMatch(
-      /\b(?:443|5432|10\.\d+\.\d+\.\d+)\b/,
-    );
+    // 埋め込みデータと画面の文は確かめ、同梱アイコンの座標を含むプログラム本体は除く。
+    expect(
+      await page.evaluate(() => {
+        const body = document.body.cloneNode(true) as HTMLElement;
+        body.querySelectorAll('script:not([type="application/json"])').forEach((s) => s.remove());
+        return body.textContent;
+      }),
+    ).not.toMatch(/\b(?:443|5432|10\.\d+\.\d+\.\d+)\b/);
     await page.getByRole('button', { name: 'くわしく', exact: true }).click();
     await page.getByRole('button', { name: '次のステップ', exact: true }).click();
     await expect(page.locator('.caption')).toContainText('申し込む');
     await expect(page.locator('.node-badge').first()).toHaveText('仮');
-    for (const label of ['ネットワーク', '認証', 'セキュリティ', '処理の流れ'])
-      await page.getByRole('button', { name: label, exact: true }).click();
+    for (const label of ['ネットワーク', '認証', 'セキュリティ'])
+      await expect(page.getByRole('button', { name: label, exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: '処理の流れ', exact: true }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
@@ -102,7 +108,8 @@ test('開発用入口から既存画面・AWSへ入り、今の構成探索を�
   for (const choice of ['実際の構成を見る', 'そのほかの図']) {
     await page.goto(base);
     await page.getByRole('button', { name: choice, exact: true }).click();
-    await expect(page).toHaveURL(/viewer\.html$/);
+    // 開発サーバーは約 270 件のモジュールを個別に返すため、読み込みの完了を待ってから描画を 5 秒以内で確かめる。
+    await page.waitForURL(/viewer\.html$/);
     await expect(page.locator('.react-flow')).toBeVisible();
   }
   await page.goto(base);

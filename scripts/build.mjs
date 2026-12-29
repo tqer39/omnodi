@@ -4,9 +4,10 @@ import { mkdir, readFile, writeFile, chmod } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { bundleLicenseNotices, licenseNoticeHTML } from './build-licenses.mjs';
-import { agreementTemplate } from './agreement-template.mjs';
+import { agreementIconData, agreementTemplate } from './agreement-template.mjs';
 await mkdir('dist', { recursive: true });
 await writeFile('dist/agreement-template.html', await agreementTemplate());
+await writeFile('dist/agreement-icons.json', JSON.stringify(await agreementIconData()));
 const viewer = await build({
   entryPoints: ['src/viewer/main.tsx'],
   bundle: true,

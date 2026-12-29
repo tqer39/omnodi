@@ -1,7 +1,7 @@
 [tools]
-node = "24.22.2"
-python = "3.15.2"
-lefthook = "2.2.2"
+node = "26.15.1"
+python = "3.15.3"
+lefthook = "2.3.2"
 
 [env]
 _.path = ["./node_modules/.bin"]
@@ -53,6 +53,19 @@ depends = ["build"]
 description = "合意用の図と架空サンプルをオフラインの単一 HTML にまとめる"
 run = "node --import tsx scripts/build-agreement.mjs"
 
+[tasks."outputs:diff"]
+description = "2 つの版で見本の出力をまとめて書き出し、違いを一覧にする（引数: --base 版 --head 版 --out 空のフォルダー）"
+run = "node --import tsx scripts/outputs-diff.ts"
+
+[tasks."skill:eval"]
+description = "スキルの評価課題を用意し、回答を機械で検査する（引数: list、prepare 課題 書き出し先、check 課題 回答のフォルダー）"
+run = "node --import tsx scripts/skill-evals.ts"
+
+[tasks."skill:eval:run"]
+depends = ["build"]
+description = "手元のエージェントに評価課題を解かせ、スキルあり・なしの合格の割合を比べる（費用がかかる。CI では動かない。引数: --help で一覧）"
+run = "node --import tsx scripts/skill-eval-run.ts"
+
 [tasks."docker:build"]
 description = "現在のCPU向けのDockerイメージをビルドする"
 run = "docker build --tag omnodi:local ."
@@ -80,12 +93,12 @@ run = "bash scripts/publish-icon-update.sh"
 [tasks."rules:generate"]
 description = "共通ルールから各AIの設定を生成する"
 run = "rulesync generate"
-tools = { "npm:rulesync" = "33.0.0" }
+tools = { "npm:rulesync" = "36.0.2" }
 
 [tasks."rules:check"]
 description = "各AI設定と共通ルールの同期を検証する"
 run = ["rulesync generate --check", "node --test tests/rulesync.test.mjs"]
-tools = { "npm:rulesync" = "33.0.0" }
+tools = { "npm:rulesync" = "36.0.2" }
 
 [tasks."release:prepare"]
 description = "main CI・版・日本語ノートを確認しリリースタグを作成（Release workflow専用）"

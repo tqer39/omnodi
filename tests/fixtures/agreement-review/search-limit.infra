@@ -1,0 +1,61 @@
+# 探索が上限に達し、線へ縦の通路を割り当てる架空の図
+diagram "架空の見学会の受付" {
+  agreement {
+    component c1 "見学の申込者" role="見学の申込者" {
+      fact zone state=confirmed value="外の窓口"
+    }
+    component c2 "受付の窓口" role="受付の窓口" {
+      fact zone state=confirmed value="外の窓口"
+    }
+    component c3 "予約の係" role="予約の係" {
+      fact zone state=confirmed value="館内の作業室"
+    }
+    component c4 "案内の係" role="案内の係" {
+      fact zone state=confirmed value="館内の作業室"
+    }
+    component c5 "資料の倉庫" role="資料の倉庫" {
+      fact zone state=confirmed value="奥の保管室"
+    }
+    component c6 "記録の台帳" role="記録の台帳" {
+      fact zone state=confirmed value="奥の保管室"
+    }
+    component c7 "連絡の係" role="連絡の係" {
+      fact zone state=confirmed value="館内の作業室"
+    }
+    component c8 "確認の係" role="確認の係" {
+      fact zone state=confirmed value="館内の作業室"
+    }
+    component c9 "掲示の係" role="掲示の係" {
+      fact zone state=confirmed value="奥の保管室"
+    }
+    flow visit "見学の受付" {
+      chapter main "受付から掲示まで" components=[c1, c2, c3, c4, c5, c6, c7, c8, c9] {
+        step s1 c5 -> c2 perspective=network action="送る" description="資料の倉庫から受付の窓口への通信を許可します。" intent=allow
+        step s2 c4 -> c3 perspective=network action="送る" description="案内の係から予約の係への通信を許可します。" intent=allow
+        step s3 c4 -> c7 perspective=network action="送る" description="案内の係から連絡の係への通信を許可します。" intent=allow
+        step s4 c5 -> c3 perspective=network action="送る" description="資料の倉庫から予約の係への通信を許可します。" intent=allow
+        step s5 c6 -> c9 perspective=network action="送る" description="記録の台帳から掲示の係への通信を許可します。" intent=allow {
+          fact permission state=tentative value="確認中"
+        }
+        step s6 c7 -> c3 perspective=network action="送る" description="連絡の係から予約の係への通信を許可します。" intent=allow
+        step s7 c4 -> c2 perspective=network action="止める" description="案内の係から受付の窓口への通信を止めます。" intent=block
+        step s8 c3 -> c8 perspective=network action="送る" description="予約の係から確認の係への通信を許可します。" intent=allow
+        step s9 c2 -> c9 perspective=network action="送る" description="受付の窓口から掲示の係への通信を許可します。" intent=allow
+        step s10 c9 -> c1 perspective=network action="送る" description="掲示の係から見学の申込者への通信を許可します。" intent=allow
+        step s11 c9 -> c8 perspective=network action="送る" description="掲示の係から確認の係への通信を許可します。" intent=allow
+        step s12 c4 -> c6 perspective=network action="送る" description="案内の係から記録の台帳への通信を許可します。" intent=allow
+        step s13 c5 -> c6 perspective=network action="送る" description="資料の倉庫から記録の台帳への通信を許可します。" intent=allow
+        step s14 c1 -> c6 perspective=network action="止める" description="見学の申込者から記録の台帳への通信を止めます。" intent=block {
+          fact permission state=tentative value="確認中"
+        }
+        step s15 c3 -> c4 perspective=network action="送る" description="予約の係から案内の係への通信を許可します。" intent=allow
+        step s16 c2 -> c3 perspective=network action="送る" description="受付の窓口から予約の係への通信を許可します。" intent=allow
+        step s17 c6 -> c4 perspective=network action="送る" description="記録の台帳から案内の係への通信を許可します。" intent=allow
+        step s18 c3 -> c9 perspective=network action="送る" description="予約の係から掲示の係への通信を許可します。" intent=allow
+        step s19 c5 -> c1 perspective=network action="送る" description="資料の倉庫から見学の申込者への通信を許可します。" intent=allow
+        step s20 c7 -> c1 perspective=network action="送る" description="連絡の係から見学の申込者への通信を許可します。" intent=allow
+        step s21 c7 -> c4 perspective=network action="止める" description="連絡の係から案内の係への通信を止めます。" intent=block
+      }
+    }
+  }
+}

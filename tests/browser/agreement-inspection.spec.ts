@@ -16,8 +16,10 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   const rows = page.locator('.step-list li');
   await expect(rows).toHaveCount(5);
   await rows.nth(2).hover();
-  await expect(progress(page)).toHaveText('3 / 5');
-  await expect(rows.nth(2)).toHaveAttribute('aria-current', 'step');
+  await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'persist');
+  await expect(progress(page)).toHaveText('0 / 5');
+  await expect(rows.nth(2)).toHaveClass(/preview/);
+  await expect(rows.nth(2)).not.toHaveAttribute('aria-current', 'step');
   await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'off');
   expect(await page.evaluate(() => scrollY)).toBe(0);
   const frames = await page.locator('.node rect').evaluateAll((nodes) =>
@@ -28,14 +30,17 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   );
   for (const b of frames) {
     expect(b.top).toBeGreaterThan(0);
-    expect(b.bottom).toBeLessThanOrEqual(720);
+    expect(b.bottom).toBeLessThanOrEqual(
+      await page.locator('.canvas svg').evaluate((e) => e.getBoundingClientRect().bottom),
+    );
   }
   await page.screenshot({ path: `${shots}/inspect-hover.png` });
   await page.locator('h1').hover();
   await expect(progress(page)).toHaveText('0 / 5');
   await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'polite');
   await rows.nth(3).focus();
-  await expect(progress(page)).toHaveText('4 / 5');
+  await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'receipt');
+  await expect(progress(page)).toHaveText('0 / 5');
   await page.keyboard.press('Enter');
   await page.locator('.canvas').focus();
   await expect(progress(page)).toHaveText('4 / 5');
@@ -50,8 +55,8 @@ test('一覧の一時表示・復元・確定と描き足しを図と並べて�
   await page.getByRole('button', { name: 'くわしく', exact: true }).click();
   await page.getByRole('button', { name: '描き足し', exact: true }).click();
   await rows.nth(4).hover();
-  await expect(progress(page)).toHaveText('5 / 5');
-  await expect(page.locator('.edge[visibility="hidden"]')).toHaveCount(0);
+  await expect(progress(page)).toHaveText('2 / 5');
+  await expect(page.locator('.preview-edge')).toHaveCount(1);
   await expect(rows).toHaveCount(5);
   await page.locator('h1').hover();
   await expect(progress(page)).toHaveText('2 / 5');
@@ -67,9 +72,11 @@ for (const method of ['hover', 'focus'] as const)
     await expect(progress(page)).toHaveText('1 / 5');
     await page.clock.runFor(1000);
     await page.locator('.step-list li').nth(3)[method]();
-    await expect(progress(page)).toHaveText('4 / 5');
+    await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'receipt');
+    await expect(progress(page)).toHaveText('1 / 5');
+    await expect(page.locator('.preview-layer')).toHaveCount(1);
     await page.clock.runFor(5000);
-    await expect(progress(page)).toHaveText('4 / 5');
+    await expect(progress(page)).toHaveText('1 / 5');
     if (method === 'hover') await page.locator('h1').hover();
     else await page.locator('.canvas').focus();
     await expect(progress(page)).toHaveText('1 / 5');
@@ -253,7 +260,7 @@ test('点が送り手から進み、停止印で止まり、隠れた画面と�
   await page.screenshot({ path: `${shots}/inspect-motion-reduced.png` });
 });
 
-test('375pxではタップで選び、図のすぐ下の一覧に保持する', async ({ browser }) => {
+test('375pxではシーケンス図の下の一覧をタップで選び、確定位置を保持する', async ({ browser }) => {
   const context = await browser.newContext({
     hasTouch: true,
     viewport: { width: 375, height: 812 },
@@ -287,7 +294,8 @@ test('くわしくの描き足しは白紙から始まり、表示済みの線�
   await page.getByRole('button', { name: '描き足し', exact: true }).click();
   await expect(page.locator('.diagram-annotation')).toHaveCount(0);
   await page.locator('.step-list li').first().hover();
-  await expect(page.locator('.diagram-annotation')).toHaveCount(1);
+  await expect(page.locator('.preview-edge')).toHaveCount(1);
+  await expect(page.locator('.diagram-annotation')).toHaveCount(0);
   await page.locator('h1').hover();
   await expect(page.locator('.diagram-annotation')).toHaveCount(0);
   await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
@@ -299,7 +307,7 @@ test('保存位置からの明示移動と一覧の追従は図をスクロー�
   await page.goto(offline);
   await page.locator('.canvas').focus();
   await page.locator('.step-list li').nth(3).hover();
-  await expect(progress(page)).toHaveText('4 / 5');
+  await expect(progress(page)).toHaveText('0 / 5');
   await page.keyboard.press('ArrowRight');
   await page.locator('h1').hover();
   await expect(progress(page)).toHaveText('1 / 5');
@@ -320,7 +328,7 @@ test('画面が隠れた間は自動再生も進まず、未定の明記を図�
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await page.goto(offline);
   await page.clock.pauseAt(new Date('2026-01-01T01:00:00Z'));
-  await expect(page.locator('.undecided-information')).toContainText('CIDRは未定');
+  await expect(page.locator('.undecided-information')).toContainText('通信に使う住所の範囲は未定');
   await page.getByRole('button', { name: '再生', exact: true }).click();
   await page.clock.runFor(1000);
   await page.evaluate(() => {
@@ -404,12 +412,18 @@ test('処理の一覧は上下キーで一時表示し、確定と区別してTa
   const rows = page.getByRole('listbox').getByRole('option');
   await page.locator('.canvas').focus();
   await page.keyboard.press('Tab');
+  await expect(page.locator('.sequence-scroll')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#reading-width')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(rows.first()).toBeFocused();
   await expect(rows.first()).toHaveAttribute('aria-selected', 'false');
+  // 地図直下のシーケンスへの Tab は画面外の領域を表示する。その後の一覧操作で位置を変えない。
+  const enteredScroll = await page.evaluate(() => scrollY);
   await page.keyboard.press('End');
   await expect(rows.last()).toBeFocused();
-  await expect(progress(page)).toHaveText('5 / 5');
-  await expect(rows.last().locator('.step-indicator')).toBeVisible();
+  await expect(progress(page)).toHaveText('0 / 5');
+  await expect(rows.last()).toHaveClass(/preview/);
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: '次のステップ' })).toBeFocused();
   await expect(progress(page)).toHaveText('0 / 5');
@@ -423,33 +437,36 @@ test('処理の一覧は上下キーで一時表示し、確定と区別してTa
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: '前のステップ' })).toBeFocused();
   await expect(progress(page)).toHaveText('2 / 5');
-  expect(await page.evaluate(() => scrollY)).toBe(0);
+  expect(await page.evaluate(() => scrollY)).toBe(enteredScroll);
 });
 
-test('一区画の12部品は必要時だけ折り返し、12文字名と線と番号を読める', async ({ page }) => {
-  test.setTimeout(60000);
-  const names = [
-    '注文受付決済依頼処理基盤',
-    '商品在庫引当処理管理基盤',
-    '顧客情報照会処理管理基盤',
-    '請求金額計算処理管理基盤',
-    '注文情報保存処理管理基盤',
-    '支払結果確認処理管理基盤',
-    '発送通知配信処理管理基盤',
-    '返金要求受付処理管理基盤',
-    '購入履歴参照処理管理基盤',
-    '配送状況照会処理管理基盤',
-    '割引条件確認処理管理基盤',
-    '会員登録受付処理管理基盤',
-  ];
-  for (const name of names) expect([...name]).toHaveLength(12);
-  await page.setViewportSize({ width: 1280, height: 720 });
-  for (const [longCount, returning] of [
-    [0, false],
-    [2, false],
-    [2, true],
-    [12, true],
-  ] as const) {
+for (const [longCount, returning] of [
+  [0, false],
+  [2, false],
+  [2, true],
+  [12, true],
+] as const)
+  test(`一区画の12部品は必要時だけ折り返し、12文字名と線と番号を読める（長名${longCount}・${returning ? '戻り' : '直列'}）`, async ({
+    page,
+  }) => {
+    test.setTimeout(60000);
+    const names = [
+      '注文受付決済依頼処理基盤',
+      '商品在庫引当処理管理基盤',
+      '顧客情報照会処理管理基盤',
+      '請求金額計算処理管理基盤',
+      '注文情報保存処理管理基盤',
+      '支払結果確認処理管理基盤',
+      '発送通知配信処理管理基盤',
+      '返金要求受付処理管理基盤',
+      '購入履歴参照処理管理基盤',
+      '配送状況照会処理管理基盤',
+      '割引条件確認処理管理基盤',
+      '会員登録受付処理管理基盤',
+    ];
+    for (const name of names) expect([...name]).toHaveLength(12);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     const components: Agreement['components'] = names.map((name, i) => ({
       id: `z${i}`,
       label: i < longCount ? name : `部品${i + 1}`,
@@ -510,11 +527,14 @@ test('一区画の12部品は必要時だけ折り返し、12文字名と線と�
     const positions = await page
       .locator('.node rect')
       .evaluateAll((ns) => ns.map((n) => [n.getAttribute('x'), n.getAttribute('y')]));
-    expect(new Set(positions.map((p) => p[0])).size).toBe(2);
+    expect(new Set(positions.map((p) => p[0])).size).toBeGreaterThanOrEqual(2);
+    expect(await page.locator('.canvas').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(
+      true,
+    );
     if (longCount === 0) {
       await expect(page.locator('.region')).toHaveCount(2);
-      expect(new Set(positions.slice(0, 6).map((p) => p[0])).size).toBe(1);
-      expect(new Set(positions.slice(6).map((p) => p[0])).size).toBe(1);
+      expect(new Set(positions.slice(0, 6).map((p) => p[0])).size).toBeGreaterThanOrEqual(2);
+      expect(new Set(positions.slice(6).map((p) => p[0])).size).toBeGreaterThanOrEqual(2);
     } else await expect(page.locator('.region')).toHaveCount(1);
     for (const color of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: color });
@@ -559,8 +579,7 @@ test('一区画の12部品は必要時だけ折り返し、12文字名と線と�
         await page.getByRole('button', { name: 'ネットワーク', exact: true }).click();
       }
     }
-  }
-});
+  });
 
 test('フォーカスが一覧を離れてもマウスが残る間は再生を止める', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
@@ -569,11 +588,16 @@ test('フォーカスが一覧を離れてもマウスが残る間は再生を�
   await page.getByRole('button', { name: '再生', exact: true }).click();
   const rows = page.locator('.step-list li');
   await rows.nth(3).hover();
-  await rows.nth(1).focus();
-  await expect(progress(page)).toHaveText('2 / 5');
-  await page.locator('.canvas').focus();
+  // ポインターを同じ行に残す条件なので、明示フォーカスではページを動かさない。
+  await rows.nth(1).evaluate((row) => (row as HTMLElement).focus({ preventScroll: true }));
+  await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'accept');
+  await expect(progress(page)).toHaveText('1 / 5');
+  await page
+    .locator('.canvas')
+    .evaluate((canvas) => (canvas as HTMLElement).focus({ preventScroll: true }));
   await page.clock.runFor(5000);
-  await expect(progress(page)).toHaveText('4 / 5');
+  await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'receipt');
+  await expect(progress(page)).toHaveText('1 / 5');
   await page.locator('h1').hover();
   await expect(progress(page)).toHaveText('1 / 5');
   await page.clock.runFor(3200);
@@ -588,7 +612,8 @@ test('狭い画面のEndキーは画面外の最終処理を見える位置へ�
   await page.keyboard.press('End');
   await expect(rows.last()).toBeFocused();
   await expect(rows.last()).toBeInViewport();
-  await expect(progress(page)).toHaveText('5 / 5');
+  await expect(progress(page)).toHaveText('0 / 5');
+  await expect(rows.last()).toHaveClass(/preview/);
 });
 
 test('省略した通信方式も明示的な未定と同じ未定一覧に残す', async ({ page }) => {
@@ -616,7 +641,7 @@ test('省略した通信方式も明示的な未定と同じ未定一覧に残�
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     summaries.push(await page.locator('.undecided-information li').allTextContents());
   }
-  expect(summaries[0]).toContain('処理1：通信方式は未定');
+  expect(summaries[0]).toContain('処理1：やり取りの方法は未定');
   expect(summaries[0]).toContain('処理1：補足は未定');
   expect(summaries[0]).toEqual(summaries[1]);
 });
@@ -639,7 +664,11 @@ for (const width of [1280, 375])
         await page.keyboard.press('ArrowDown');
         const rows = page.locator('.step-list li');
         await expect(rows.nth(2)).toBeFocused();
-        await expect(progress(page)).toHaveText('3 / 5');
+        await expect(page.locator('.preview-layer')).toHaveAttribute(
+          'data-preview-step',
+          'persist',
+        );
+        await expect(progress(page)).toHaveText(`${saved} / 5`);
         await expect(rows.nth(saved - 1)).toHaveAttribute('aria-selected', 'true');
         await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'off');
         const target = page.getByRole('button', { name: label, exact: true });
@@ -734,9 +763,10 @@ for (const label of ['くわしく', 'ネットワーク'])
     await page.keyboard.press('Home');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    await expect(progress(page)).toHaveText('3 / 5');
+    await expect(progress(page)).toHaveText('1 / 5');
+    await expect(page.locator('.preview-layer')).toHaveAttribute('data-preview-step', 'persist');
     await page.clock.runFor(5000);
-    await expect(progress(page)).toHaveText('3 / 5');
+    await expect(progress(page)).toHaveText('1 / 5');
     const target = page.getByRole('button', { name: label, exact: true });
     await target.click();
     await expect(target).toHaveAttribute('aria-pressed', 'true');

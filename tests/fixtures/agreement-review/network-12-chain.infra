@@ -1,0 +1,62 @@
+diagram "架空の資料受付" { agreement {
+component n0 "受付1" role="窓口1" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="受付場所"
+}
+component n1 "受付2" role="窓口2" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="受付場所"
+}
+component n2 "受付3" role="窓口3" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="受付場所"
+}
+component n3 "受付4" role="窓口4" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="受付場所"
+}
+component n4 "受付5" role="窓口5" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="受付場所"
+}
+component n5 "受付6" role="窓口6" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="受付場所"
+}
+component n6 "受付7" role="窓口7" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="保管場所"
+}
+component n7 "受付8" role="窓口8" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="保管場所"
+}
+component n8 "受付9" role="窓口9" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="保管場所"
+}
+component n9 "受付10" role="窓口10" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="保管場所"
+}
+component n10 "受付11" role="窓口11" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="保管場所"
+}
+component n11 "受付12" role="窓口12" {
+fact product state=tentative value="架空候補"
+fact zone state=confirmed value="保管場所"
+}
+flow f "資料" { chapter c "確認" components=[n0,n1,n2,n3,n4,n5,n6,n7,n8,n9,n10,n11] {
+step s0 n0 -> n1 perspective=network action="渡す1" description="資料を渡します。" intent=allow
+step s1 n1 -> n2 perspective=network action="渡す2" description="資料を渡します。" intent=allow
+step s2 n2 -> n3 perspective=network action="渡す3" description="資料を渡します。" intent=allow
+step s3 n3 -> n4 perspective=network action="渡す4" description="資料を渡します。" intent=allow
+step s4 n4 -> n5 perspective=network action="渡す5" description="資料を渡します。" intent=allow
+step s5 n5 -> n6 perspective=network action="渡す6" description="資料を渡します。" intent=allow
+step s6 n6 -> n7 perspective=network action="渡す7" description="資料を渡します。" intent=allow
+step s7 n7 -> n8 perspective=network action="渡す8" description="資料を渡します。" intent=allow
+step s8 n8 -> n9 perspective=network action="渡す9" description="資料を渡します。" intent=allow
+step s9 n9 -> n10 perspective=network action="渡す10" description="資料を渡します。" intent=allow
+step s10 n10 -> n11 perspective=network action="渡す11" description="資料を渡します。" intent=allow
+} } } }

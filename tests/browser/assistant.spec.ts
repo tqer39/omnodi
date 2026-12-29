@@ -297,6 +297,8 @@ test('壊れた引用符は拒否し、修正失敗時にも未検証の応答�
     return route.fulfill({ json: { text } });
   });
   await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
+  // 描画の前に数えると 0 になるので、図が出てから数える。
+  await expect(page.locator('.react-flow__node').first()).toBeVisible();
   const nodes = await page.locator('.react-flow__node').count();
   await page.getByRole('button', { name: 'チャット', exact: true }).click();
   await page.getByRole('combobox', { name: 'LLM接続先' }).selectOption('bedrock');
