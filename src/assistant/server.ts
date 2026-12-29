@@ -3,6 +3,9 @@ import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { loadRepository } from './repository.js';
 const exec = promisify(execFile);
+// ghの出力上限は1回ごとの値なので、同時に解析する数も絞ってメモリの使用量を抑える。
+const MAX_ACTIVE_REPOSITORIES = 2;
+let activeRepositories = 0;
 /** ghの認証をGitHub読み取りだけに使用し、認証情報はHTTP応答へ含めない。 */
 export const githubCLIFetch: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
@@ -43,9 +46,11 @@ export const githubCLIFetch: typeof fetch = async (input, init) => {
         : stderr.includes('HTTP 401')
           ? 401
           : 502;
-    return new Response(JSON.stringify({ message: 'GitHubの認証・権限を確認してください。' }), {
-      status,
-    });
+    const message =
+      status === 502
+        ? 'GitHubの応答を読み込めませんでした。'
+        : 'GitHubの認証・権限を確認してください。';
+    return new Response(JSON.stringify({ message }), { status });
   }
 };
 export async function handleRepositoryRequest(
@@ -94,14 +99,23 @@ export async function handleRepositoryRequest(
       (value.root !== undefined && typeof value.root !== 'string')
     )
       throw new Error('URL・branch・フォルダーを確認してください。');
-    const repository = await loadRepository(
-      value.url,
-      String(value.ref ?? ''),
-      String(value.root ?? ''),
-      controller.signal,
-      githubCLIFetch,
-    );
-    reply(200, repository);
+    if (activeRepositories >= MAX_ACTIVE_REPOSITORIES) {
+      reply(503, { error: 'ほかのリポジトリを読み込み中です。終わってから再試行してください。' });
+      return true;
+    }
+    activeRepositories++;
+    try {
+      const repository = await loadRepository(
+        value.url,
+        String(value.ref ?? ''),
+        String(value.root ?? ''),
+        controller.signal,
+        githubCLIFetch,
+      );
+      reply(200, repository);
+    } finally {
+      activeRepositories--;
+    }
   } catch (error) {
     reply(400, {
       error: controller.signal.aborted ? '読み込みを中止しました。' : (error as Error).message,
