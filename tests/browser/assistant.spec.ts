@@ -757,6 +757,34 @@ test('別のリポジトリの取得に失敗しても古い根拠を再利用�
   await expect(page.locator('.document-title')).toHaveText(title);
 });
 
+for (const [name, status, error] of [
+  ['同時読み込みの上限', 503, 'ほかのリポジトリを読み込み中です。終わってから再試行してください。'],
+  ['読み取りの失敗', 400, 'GitHubの読み込みに失敗しました (502)。'],
+] as const)
+  test(`リポジトリの${name}の後は読み込み中の表示を残さず、再試行できる`, async ({ page }) => {
+    let reads = 0;
+    await page.route('**/api/repository/status', (r) => r.fulfill({ json: { available: true } }));
+    await page.route('**/api/repository', (r) => {
+      reads++;
+      return r.fulfill({ status, json: { error } });
+    });
+    await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
+    await page.getByRole('button', { name: 'チャット', exact: true }).click();
+    await page.getByText('リポジトリURLから作成', { exact: true }).click();
+    await page
+      .getByRole('textbox', { name: 'リポジトリURL', exact: true })
+      .fill('https://github.com/example/infra');
+    const read = page.getByRole('button', { name: 'リポジトリを読み込む', exact: true });
+    await read.click();
+    await expect(page.locator('.chat-error')).toContainText(error);
+    await expect(page.locator('.chat-status')).toContainText(
+      'リポジトリの読み込みを完了できませんでした。',
+    );
+    await expect(page.locator('.chat-status')).not.toContainText('読み込んでいます');
+    await read.click();
+    await expect.poll(() => reads).toBe(2);
+  });
+
 test('モデル未起動でもWranglerの宣言から概要候補を作り明示反映する', async ({ page }) => {
   await page.route('**/api/repository/status', (r) => r.fulfill({ json: { available: true } }));
   await page.route('**/api/repository', (r) =>
