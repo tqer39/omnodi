@@ -17,7 +17,8 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    # 全ブラウザーテストを 1 台で流す。実測は全体で約 41 分、うちブラウザーテストが約 34 分（917 件、2 ワーカー）。
+    timeout-minutes: 60
     env:
       INFRA_TEST_PORT: '5183'
     steps:
@@ -55,7 +56,9 @@ jobs:
       - run: mise run browser:install-ci
         if: steps.collected.outputs.changed == 'true'
       - name: 通常画面とオフラインHTMLの表示検証
-        run: mise run test:browser -- --workers=1
+        # 準備や子プロセスが固まったとき、ジョブの上限を待たずに止める。
+        timeout-minutes: 45
+        run: mise run test:browser
         if: steps.collected.outputs.changed == 'true'
       - name: 差分の記録
         id: diff

@@ -3,10 +3,13 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { runInNewContext } from 'node:vm';
+import { parse as parseToml } from 'smol-toml';
 import { parse } from 'yaml';
+import playwright from '../playwright.config.ts';
 
 const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8'));
 const icons = parse(readFileSync('.github/workflows/update-icons.yml', 'utf8'));
+const { tasks } = parseToml(readFileSync('mise.toml', 'utf8'));
 const verify = ci.jobs.verify;
 
 // このワークフローが使う数値比較・文字列比較・論理和はJSでも同じ真偽になる。
@@ -88,12 +91,20 @@ test('PRのmerge-baseを取得できる履歴とOS依存を準備し、通常CI�
   assert.equal(prepare.with.install_args, "${{ matrix.shard == 1 && 'node python' || 'node' }}");
   assert.doesNotMatch(JSON.stringify(ci), /secrets\.|self-hosted|RUNNER_NAME|CHECKOUT_TOKEN/);
   assert.ok(icons.jobs.update.steps.some((step) => step.run === 'mise run browser:install-ci'));
-  assert.ok(
-    icons.jobs.update.steps.some((step) => step.run === 'mise run test:browser -- --workers=1'),
-  );
   const index = (fragment) => verify.steps.findIndex((step) => step.run?.includes(fragment));
   assert.ok(index('ci-policy.mjs changes') < index('mise run install'));
   assert.ok(index('mise run check:static') < index('mise run test:browser'));
+});
+
+test('アイコン更新は全ブラウザーテストを2ワーカーで流し、固まったらジョブの上限より先に止める', () => {
+  const job = icons.jobs.update;
+  const browser = job.steps.find((step) => step.run?.startsWith('mise run test:browser'));
+  // 引数・タスク・設定ファイルのどこで減らしても、1 台では時間内に終わらなくなる。
+  assert.equal(browser.run, 'mise run test:browser');
+  assert.equal(tasks['test:browser'].run, 'playwright test');
+  assert.equal(playwright.workers, 2);
+  assert.equal(browser['timeout-minutes'], 45);
+  assert.equal(job['timeout-minutes'], 60);
 });
 
 test('アイコン保守は既定ブランチを使い、秘密の参照先をコードに固定しない', () => {
