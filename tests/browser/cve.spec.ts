@@ -33,7 +33,7 @@ test('CVE 一覧を保存し、未反映の下書きを守りながら根拠付�
       },
     });
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: '脆弱性情報', exact: true }).click();
   const panel = page.getByRole('complementary', { name: '脆弱性情報' });
   await panel.getByRole('button', { name: '直近7日間を取得' }).click();
@@ -62,7 +62,7 @@ test('CVE 一覧を保存し、未反映の下書きを守りながら根拠付�
 });
 
 test('保存済み一覧を読み込み、不正なファイルは現在の一覧を維持する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: '脆弱性情報', exact: true }).click();
   const panel = page.getByRole('complementary', { name: '脆弱性情報' });
   const input = panel.locator('input[type=file]');
@@ -99,7 +99,7 @@ test('保存済み一覧を読み込み、不正なファイルは現在の一�
 });
 
 test('対象 CVE の確認済み事例を一覧から開き、条件と出典を表示できる', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: '脆弱性情報', exact: true }).click();
   const panel = page.getByRole('complementary', { name: '脆弱性情報' });
   await panel.locator('input[type=file]').setInputFiles({
@@ -147,7 +147,7 @@ test('対象 CVE の確認済み事例を一覧から開き、条件と出典を
 });
 
 test('別リポジトリの GHSA 一覧を読み込み、CVE 以外を出典付きで図にする', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: '脆弱性情報', exact: true }).click();
   const panel = page.getByRole('complementary', { name: '脆弱性情報' });
   await panel.locator('input[type=file]').setInputFiles({
@@ -203,7 +203,7 @@ test('別リポジトリの GHSA 一覧を読み込み、CVE 以外を出典付�
 });
 
 test('壊れた保存済みデータと不正な任意項目を拒否して画面を維持する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.evaluate(async () => {
     await new Promise<void>((resolve, reject) => {
       const open = indexedDB.open('infra-canvas-cve', 1);
@@ -286,7 +286,7 @@ test('取得中の読み込みを防ぎ、閉じた後の古い応答で新し�
       .fulfill({ json: { totalResults: 0, startIndex: 0, vulnerabilities: [] } })
       .catch(() => {});
   });
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: '脆弱性情報', exact: true }).click();
   let panel = page.getByRole('complementary', { name: '脆弱性情報' });
   await panel.getByRole('button', { name: '直近7日間を取得' }).click();
@@ -325,7 +325,7 @@ test('取得中の読み込みを防ぎ、閉じた後の古い応答で新し�
 });
 
 test('保存失敗後に以前の保存済み一覧を再表示する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('button', { name: '脆弱性情報', exact: true }).click();
   const panel = page.getByRole('complementary', { name: '脆弱性情報' });
   const input = panel.locator('input[type=file]');

@@ -1,0 +1,61 @@
+{
+  "probe": "anthropic-api",
+  "signIn": ["claude", "auth", "status"],
+  "solve": [
+    "claude",
+    "--print",
+    "--safe-mode",
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--settings",
+    "{settings}",
+    "--no-session-persistence",
+    "--model",
+    "{model}",
+    "--tools",
+    "Bash,Read,Write,Edit,Glob,Grep",
+    "--permission-mode",
+    "acceptEdits",
+    "--permission-prompts",
+    "none",
+    "--allowedTools",
+    "Bash(node {cli}/dist/cli.js *)"
+  ],
+  "env": { "CLAUDE_CODE_TMPDIR": "{scratch}" },
+  "settings": {
+    "sandbox": {
+      "enabled": true,
+      "failIfUnavailable": true,
+      "allowUnsandboxedCommands": false,
+      "autoAllowBashIfSandboxed": false,
+      "filesystem": {
+        "denyWrite": [
+          "{cli}",
+          "/tmp/claude",
+          "/private/tmp/claude",
+          "/tmp/claude-{uid}",
+          "/private/tmp/claude-{uid}",
+          "{home}/.npm"
+        ],
+        "denyRead": ["{home}", "{tmp}", "/private/tmp", "{repository}"],
+        "allowRead": ["{work}", "{cli}", "{node}", "{scratch}"]
+      },
+      "network": { "allowedDomains": [], "strictAllowlist": true }
+    }
+  },
+  "judge": [
+    "claude",
+    "--print",
+    "--safe-mode",
+    "--setting-sources",
+    "",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--model",
+    "{model}",
+    "--tools",
+    ""
+  ],
+  "models": { "solve": "sonnet", "judge": "opus" }
+}

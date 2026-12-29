@@ -1,4 +1,5 @@
 import { validateArchitecture } from './architecture.js';
+import { agreementDiagnostics } from './agreement.js';
 import { resourceContent } from './content.js';
 import { validateConfiguration } from './configuration.js';
 import { validateComputeAttributes } from './resource-metadata.js';
@@ -151,6 +152,11 @@ export function validateDiagram(value: unknown): Diagram {
     )
       throw new Error('診断の code・severity・ソース位置を確認してください。');
   validateArchitecture(diagram);
+  if (diagram.agreement !== undefined) {
+    const diagnostic = agreementDiagnostics(diagram.agreement)[0];
+    if (diagnostic)
+      throw new Error(`${diagnostic.line}:${diagnostic.column} ${diagnostic.message}`);
+  }
   return diagram;
 }
 

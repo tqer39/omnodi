@@ -4,7 +4,7 @@ import { parseDSL } from '../core/parser.js';
 import { validateDiagram } from '../core/validate.js';
 import { serializeDSL } from '../core/serialize.js';
 import type { Diagram } from '../core/model.js';
-import { modelDSL } from './model-context.js';
+import { assertChatRepository, assertChatSource, modelDSL } from './model-context.js';
 
 export interface Draft {
   message: string;
@@ -55,6 +55,7 @@ export function validateDraft(raw: unknown): Draft {
   )
     throw new Error('モデルの応答にDSL・説明・注意点がありません。');
   const dsl = value.dsl.trim().replace(/^```(?:infra|dsl|text)?\s*\n([\s\S]*?)\n```$/, '$1');
+  assertChatSource(dsl);
   const parsed = parseDSL(dsl);
   if (!parsed.diagram || parsed.diagnostics.some((item) => item.severity === 'error'))
     throw new Error(
@@ -148,6 +149,7 @@ export function buildMessages(
       '現在のDSLと会話がモデルの入力上限を超えています。図や依頼を小さくして再試行してください。',
     );
   if (repository) {
+    assertChatRepository(repository.files);
     const snippets: string[] = [];
     const analysis = repository.analysis ?? analyzeRepository(repository);
     const evidenceBudget = Math.max(0, Math.floor(remaining * 0.45));

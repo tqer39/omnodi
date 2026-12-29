@@ -1,0 +1,19 @@
+diagram "架空の停止受付" { agreement {
+component n0 "受付0" role="受付" { fact zone state=confirmed value="資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画" }
+component n1 "受付1" role="受付" { fact zone state=confirmed value="資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画" }
+component n2 "受付2" role="受付" { fact zone state=confirmed value="資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画" }
+component n3 "受付3" role="受付" { fact zone state=confirmed value="資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画資料を受け付けて確認する内側の区画" }
+component n4 "受付4" role="受付" { fact zone state=confirmed value="資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画" }
+component n5 "受付5" role="受付" { fact zone state=confirmed value="資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画" }
+component n6 "受付6" role="受付" { fact zone state=confirmed value="資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画" }
+component n7 "受付7" role="受付" { fact zone state=confirmed value="資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画資料を外の担当へ届ける外側の区画" }
+flow f "停止" { chapter c "停止の章" components=[n0,n1,n2,n3,n4,n5,n6,n7] {
+step forward0 n0 -> n4 perspective=network action="止める" description="ここで止めます。" intent=block
+step forward1 n1 -> n5 perspective=network action="止める" description="ここで止めます。" intent=block
+step forward2 n2 -> n6 perspective=network action="止める" description="ここで止めます。" intent=block
+step forward3 n3 -> n7 perspective=network action="止める" description="ここで止めます。" intent=block
+step backward0 n4 -> n0 perspective=network action="止める" description="ここで止めます。" intent=block
+step backward1 n5 -> n1 perspective=network action="止める" description="ここで止めます。" intent=block
+step backward2 n6 -> n2 perspective=network action="止める" description="ここで止めます。" intent=block
+step backward3 n7 -> n3 perspective=network action="止める" description="ここで止めます。" intent=block
+} } } }

@@ -1,0 +1,37 @@
+diagram "架空の資料受付" { agreement {
+component a0 "窓口a0" role="受付"
+component a1 "窓口a1" role="受付"
+component a2 "窓口a2" role="受付"
+component a3 "窓口a3" role="受付"
+component a4 "窓口a4" role="受付"
+component a5 "窓口a5" role="受付"
+component a6 "窓口a6" role="受付"
+component a7 "窓口a7" role="受付"
+component a8 "窓口a8" role="受付"
+flow f "受付" { chapter ch "資料受付" components=[a0,a1,a2,a3,a4,a5,a6,a7,a8] {
+step s0 a8 -> a2 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s1 a7 -> a4 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s2 a7 -> a2 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s3 a0 -> a3 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s4 a6 -> a1 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s5 a7 -> a6 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s6 a4 -> a4 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s7 a1 -> a3 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s8 a5 -> a7 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s9 a0 -> a1 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s10 a8 -> a7 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s11 a5 -> a5 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s12 a0 -> a8 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s13 a4 -> a6 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s14 a7 -> a4 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s15 a0 -> a5 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s16 a3 -> a0 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s17 a7 -> a3 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s18 a3 -> a4 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s19 a5 -> a5 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s20 a6 -> a3 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s21 a2 -> a6 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s22 a6 -> a6 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s23 a2 -> a0 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+step s24 a8 -> a2 perspective=process action="受け付ける" description="資料を受け付けます。" intent=allow
+} } } }
