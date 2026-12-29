@@ -88,9 +88,9 @@ test('PRのmerge-baseを取得できる履歴とOS依存を準備し、通常CI�
   assert.equal(prepare.with.install_args, "${{ matrix.shard == 1 && 'node python' || 'node' }}");
   assert.doesNotMatch(JSON.stringify(ci), /secrets\.|self-hosted|RUNNER_NAME|CHECKOUT_TOKEN/);
   assert.ok(icons.jobs.update.steps.some((step) => step.run === 'mise run browser:install-ci'));
-  assert.ok(
-    icons.jobs.update.steps.some((step) => step.run === 'mise run test:browser -- --workers=1'),
-  );
+  // 全件を CI と同じワーカー数（playwright.config.ts）で流し、1 台で終わる上限にする。
+  assert.ok(icons.jobs.update.steps.some((step) => step.run === 'mise run test:browser'));
+  assert.equal(icons.jobs.update['timeout-minutes'], 60);
   const index = (fragment) => verify.steps.findIndex((step) => step.run?.includes(fragment));
   assert.ok(index('ci-policy.mjs changes') < index('mise run install'));
   assert.ok(index('mise run check:static') < index('mise run test:browser'));
