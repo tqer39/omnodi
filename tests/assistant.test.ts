@@ -1,6 +1,8 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -333,44 +335,119 @@ it('ghが未ログインなら認証なしの読み取りに1回だけ切り替�
   );
 });
 
-it('同時に読み込むリポジトリは2件までにし、終われば次を受け付ける', fakeGhTest, async () => {
-  const load = () =>
-    requestRepository('POST', 'http://127.0.0.1:5194', '{"url":"https://github.com/a/b"}');
-  await withFakeGh(
-    `fs.writeFileSync(__dirname + '/started-' + process.pid, '');
-const timer = setInterval(() => {
-  if (!fs.existsSync(__dirname + '/release')) return;
-  clearInterval(timer);
-  process.stderr.write('HTTP 404');
-  process.exitCode = 1;
-}, 20);`,
-    async (dir) => {
-      const running = [load(), load()];
-      try {
-        const deadline = Date.now() + 20000;
-        while (readdirSync(dir).filter((name) => name.startsWith('started-')).length < 2) {
-          assert.ok(Date.now() < deadline, '偽のghが2件起動しない');
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        const extra = load();
-        // 制限が外れても待ち続けないよう、短い時間で区切る。
-        const rejected = await Promise.race([
-          extra,
-          new Promise<undefined>((resolve) => setTimeout(resolve, 2000)),
-        ]);
-        assert.equal(rejected?.status, 503);
-        assert.match(rejected.result, /読み込み中/);
-      } finally {
-        writeFileSync(join(dir, 'release'), '');
-        await Promise.all(running);
-      }
-      assert.deepEqual(
-        (await Promise.all(running)).map(({ status }) => status),
-        [400, 400],
-      );
-      assert.equal((await load()).status, 400);
-    },
+// /repos/a/quick は直ちに404を返し、ほかはreleaseファイルができるまで待つ偽のgh。
+const waitingGh = `const finish = () => { process.stderr.write('HTTP 404'); process.exitCode = 1; };
+if (path === '/repos/a/quick') finish();
+else {
+  fs.writeFileSync(__dirname + '/started-' + process.pid, '');
+  const timer = setInterval(() => {
+    if (!fs.existsSync(__dirname + '/release')) return;
+    clearInterval(timer);
+    finish();
+  }, 20);
+}`;
+const loadLocal = (repo: string) =>
+  requestRepository('POST', 'http://127.0.0.1:5194', `{"url":"https://github.com/a/${repo}"}`);
+async function waitUntil(done: () => boolean | Promise<boolean>, message: string): Promise<void> {
+  const deadline = Date.now() + 10000;
+  while (!(await done())) {
+    assert.ok(Date.now() < deadline, message);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+const waitForTwoGh = (dir: string) =>
+  waitUntil(
+    () => readdirSync(dir).filter((name) => name.startsWith('started-')).length === 2,
+    '偽のghが2件起動しない',
   );
+
+it('同時に読み込むリポジトリは2件までにし、終われば次を受け付ける', fakeGhTest, async () => {
+  await withFakeGh(waitingGh, async (dir) => {
+    const running = [loadLocal('b'), loadLocal('b')];
+    try {
+      await waitForTwoGh(dir);
+      const rejected = await loadLocal('quick');
+      assert.equal(rejected.status, 503);
+      assert.match(rejected.result, /読み込み中/);
+    } finally {
+      writeFileSync(join(dir, 'release'), '');
+      await Promise.all(running);
+    }
+    assert.deepEqual(
+      (await Promise.all(running)).map(({ status }) => status),
+      [400, 400],
+    );
+    assert.equal((await loadLocal('quick')).status, 400);
+  });
+});
+
+it('読み込み中にクライアントが切断したら、同時読み込みの枠を返す', fakeGhTest, async () => {
+  await withFakeGh(waitingGh, async (dir) => {
+    const handled: Promise<boolean>[] = [];
+    const server = createServer((req, res) => {
+      handled.push(handleRepositoryRequest(req, res));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const client = new AbortController();
+    const running = [1, 2].map(() =>
+      fetch(`${origin}/api/repository`, {
+        method: 'POST',
+        headers: { origin },
+        body: '{"url":"https://github.com/a/b"}',
+        signal: client.signal,
+      }).catch((error: Error) => error.name),
+    );
+    try {
+      await waitForTwoGh(dir);
+      assert.equal((await loadLocal('quick')).status, 503);
+      client.abort();
+      assert.deepEqual(await Promise.all(running), ['AbortError', 'AbortError']);
+      // releaseを作らないため、切断でghを止めない限り枠は空かない。
+      await waitUntil(
+        async () => (await loadLocal('quick')).status === 400,
+        '切断した読み込みの枠が空かない',
+      );
+    } finally {
+      client.abort();
+      writeFileSync(join(dir, 'release'), '');
+      await Promise.all(handled);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
+
+it('読み込みが時間切れになったら中止し、同時読み込みの枠を返す', fakeGhTest, async (t) => {
+  // 全体の期限（2分）だけを手で進め、ghの期限などほかのタイマーは実時間のままにする。
+  const expire: (() => void)[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', ((callback: () => void, delay?: number) => {
+    if (delay !== 120000) return realSetTimeout(callback, delay);
+    expire.push(callback);
+    return realSetTimeout(() => {}, 0);
+  }) as typeof setTimeout);
+  await withFakeGh(waitingGh, async (dir) => {
+    const running = [loadLocal('b'), loadLocal('b')];
+    try {
+      await waitForTwoGh(dir);
+      assert.equal(expire.length, 2);
+      assert.equal((await loadLocal('quick')).status, 503);
+      for (const callback of expire.slice(0, 2)) callback();
+      // releaseを作らないため、期限でghを止めない限り枠は空かない。
+      await waitUntil(
+        async () => (await loadLocal('quick')).status === 400,
+        '時間切れの読み込みの枠が空かない',
+      );
+    } finally {
+      writeFileSync(join(dir, 'release'), '');
+      await Promise.all(running);
+    }
+    for (const { status, result } of await Promise.all(running)) {
+      assert.equal(status, 400);
+      assert.match(result, /読み込みを中止しました/);
+    }
+  });
 });
 
 it('Markdownで囲まれた完全なDSLは外枠だけ除去し、内部の不正な参照は拒否する', () => {

@@ -278,8 +278,10 @@ export function ChatPanel({
         }
       }
     } catch (error) {
-      if (!controller.signal.aborted) setError((error as Error).message);
-      else setStatus('読み込みを中止しました。');
+      if (!controller.signal.aborted) {
+        setError((error as Error).message);
+        setStatus('リポジトリの読み込みを完了できませんでした。');
+      } else setStatus('読み込みを中止しました。');
     } finally {
       setReading(false);
     }
