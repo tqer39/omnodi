@@ -19,7 +19,7 @@ for (const offline of [false, true])
     await page.goto(
       offline
         ? 'file://' + resolve('artifacts/expressions.html')
-        : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`,
+        : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`,
     );
     if (!offline)
       await page
@@ -77,7 +77,7 @@ for (const offline of [false, true])
     }
   });
 test('信頼境界のラベルはズーム・折りたたみ後も見出しや他のラベルと重ならない', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('combobox', { name: 'サンプル', exact: true }).selectOption('architecture');
   await expect(page.locator('.membership-overlay')).toHaveCount(0);
   await toggleMembership(page);
@@ -121,7 +121,7 @@ test('信頼境界のラベルはズーム・折りたたみ後も見出しや�
 test('曲線や跨る囲みの背後のノードをクリックでき、AWSアイコンを設定・保存できる', async ({
   page,
 }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   const source = `diagram "hit testing" {
     account prod "本番" provider=aws {
       external.node a x=24 y=100 fixed=true
@@ -183,7 +183,7 @@ test('曲線や跨る囲みの背後のノードをクリックでき、AWSア�
 });
 
 test('矢印トグル・囲み・配置移動の操作が図の位置を維持し説明を表示する', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.getByRole('combobox', { name: 'サンプル', exact: true }).selectOption('architecture');
   await expect(page.getByRole('combobox', { name: '構成の詳しさ', exact: true })).toBeVisible();
   await expect(page.locator('.layout-status')).toHaveCount(0);
@@ -228,7 +228,7 @@ test('矢印トグル・囲み・配置移動の操作が図の位置を維持�
 });
 
 test('一直線の端点でも曲線が実際に膨らみ、直線へ戻せる', async ({ page }) => {
-  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`);
+  await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
   await page.locator('input[type=file]').setInputFiles({
     name: 'curve.infra',
     mimeType: 'text/plain',

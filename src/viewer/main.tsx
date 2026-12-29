@@ -6,12 +6,14 @@ import { renderSVG, printDocument, type PrintOptions } from '../core/static-svg'
 import { ChatPanel } from './ChatPanel';
 import { CvePanel } from './CvePanel';
 import { Magnifier } from './Magnifier';
-import {
-  absolutePlacements,
-  bridgePath,
-  curvedRoutePath,
-  nearestPathPoint,
-} from '../core/geometry';
+import { SpatialView } from './SpatialView';
+import { CreateWizard } from './CreateWizard';
+import { WalkthroughPanel } from './WalkthroughPanel';
+import { FlowParticles, usePrefersReducedMotion } from './FlowParticles';
+import { buildWalkthrough } from '../core/walkthrough';
+import type { SpatialViewControls } from './SpatialViewport';
+import { absolutePlacements, bridgePath } from '../core/geometry';
+import { connectionPath, connectionLabelAnchor } from './connection-path';
 import { resourceMetadata } from '../core/resource-metadata';
 import { resourceContent } from '../core/content';
 import {
@@ -41,14 +43,18 @@ import {
   getBezierPath,
   applyNodeChanges,
   useReactFlow,
+  useStoreApi,
   type Node,
   type Edge,
   type NodeProps,
   type EdgeProps,
   type NodeChange,
+  type FitViewOptions,
+  type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './style.css';
+import './guided.css';
 import { parseDSL } from '../core/parser';
 import { validateDiagram } from '../core/validate.js';
 import { serializeDSL } from '../core/serialize';
@@ -63,9 +69,11 @@ import {
   type View,
   type Resource,
   type DisplayGraph,
+  type EdgeRoute,
   type LayoutResult,
 } from '../core/model';
 import { getIcon, getIconHomepage } from '../assets/icons';
+import { iconDataURL } from '../assets/icon-data-url';
 import { getResourceIconType } from '../assets/resource-icons';
 import { getCountryFlag } from '../assets/flags';
 import { getRegionCountry, getResourceRegion } from '../assets/regions';
@@ -286,7 +294,15 @@ function RegionFlag({ resource }: { resource: Resource }) {
   );
 }
 
-function ResourceCard({ data }: NodeProps<ResourceNode>) {
+function ResourceFace({
+  data,
+  onSelect,
+  selected,
+}: {
+  data: ResourceData;
+  onSelect?: () => void;
+  selected?: boolean;
+}) {
   const { resource, collapsed, onToggle, related, muted } = data;
   const boundary = isBoundary(resource);
   const icon = getIcon(data.iconType);
@@ -319,6 +335,15 @@ function ResourceCard({ data }: NodeProps<ResourceNode>) {
       data-appearance={String(resource.attributes.appearance ?? 'default')}
       className={`resource-card ${data.compact ? 'compact-card' : ''} ${boundary && !collapsed ? 'boundary-card' : ''} ${boundary && resource.type.startsWith('aws.') ? 'detail-boundary-card' : ''} ${collapsed ? 'collapsed-card' : ''} ${related ? 'related' : ''} ${muted ? 'muted' : ''}`}
     >
+      {onSelect && (
+        <button
+          type="button"
+          className="spatial-node-select"
+          aria-label={resource.label}
+          aria-pressed={selected}
+          onClick={onSelect}
+        />
+      )}
       {shaped && (
         <svg
           className="notation-outline"
@@ -335,9 +360,10 @@ function ResourceCard({ data }: NodeProps<ResourceNode>) {
           )}
         </svg>
       )}
-      <Handle type="target" position={Position.Left} />
-      <Handle type="source" position={Position.Right} />
-      {Array.isArray(resource.attributes.ports) &&
+      {!onSelect && <Handle type="target" position={Position.Left} />}
+      {!onSelect && <Handle type="source" position={Position.Right} />}
+      {!onSelect &&
+        Array.isArray(resource.attributes.ports) &&
         resource.attributes.ports.map((port, index, ports) => (
           <span key={port}>
             <Handle
@@ -462,7 +488,10 @@ function ResourceCard({ data }: NodeProps<ResourceNode>) {
     </div>
   );
 }
-function AnnotationCard({ data }: NodeProps<ResourceNode>) {
+function ResourceCard({ data }: NodeProps<ResourceNode>) {
+  return <ResourceFace data={data} />;
+}
+function AnnotationCard({ data }: { data: ResourceData }) {
   return (
     <aside className="annotation-card" data-note-id={data.resource.id}>
       <strong>{data.resource.label}</strong>
@@ -471,37 +500,13 @@ function AnnotationCard({ data }: NodeProps<ResourceNode>) {
   );
 }
 const nodeTypes = { resource: ResourceCard, annotation: AnnotationCard };
-type RouteData = {
-  points: { x: number; y: number }[];
-  label?: { x: number; y: number };
-  labelAnchor?: { x: number; y: number };
-};
 function RoutedConnection(props: EdgeProps) {
-  const route = props.data?.route as RouteData | undefined;
+  const route = props.data?.route as EdgeRoute | undefined;
   const curved = props.data?.edgeShape === 'bezier';
   const fallback = curved ? getBezierPath(props) : getSmoothStepPath(props);
-  const path = route?.points.length
-    ? curved
-      ? curvedRoutePath(
-          route.points,
-          (props.data?.curveObstacles ?? []) as {
-            x: number;
-            y: number;
-            width: number;
-            height: number;
-          }[],
-          Number(props.data?.parallelOffset ?? 0),
-        )
-      : String(props.data?.routedPath ?? bridgePath(route.points, []))
-    : fallback[0];
+  const path = route?.points.length ? connectionPath(route, props.data) : fallback[0];
   const labelPosition = route?.label ?? { x: fallback[1], y: fallback[2] };
-  const curveAnchor = curved ? nearestPathPoint(path, labelPosition) : undefined;
-  const labelAnchor = curved
-    ? curveAnchor &&
-      Math.hypot(curveAnchor.x - labelPosition.x, curveAnchor.y - labelPosition.y) > 16
-      ? curveAnchor
-      : undefined
-    : route?.labelAnchor;
+  const labelAnchor = connectionLabelAnchor(path, labelPosition, curved, route?.labelAnchor);
   const markerId = `notation-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const marker = connectionMarker({ kind: props.data?.kind as Connection['kind'] });
   const atStart = marker === 'diamond' || marker === 'filled-diamond';
@@ -532,6 +537,9 @@ function RoutedConnection(props: EdgeProps) {
         markerStart={atStart ? `url(#${markerId})` : undefined}
         style={props.style}
       />
+      {props.data?.flow ? (
+        <FlowParticles d={path} color={color} playing={props.data.flow === 'playing'} />
+      ) : null}
       {labelAnchor && (
         <path
           d={`M ${labelAnchor.x},${labelAnchor.y} L ${labelPosition.x},${labelPosition.y}`}
@@ -568,6 +576,7 @@ function RoutedConnection(props: EdgeProps) {
   );
 }
 const edgeTypes = { routed: RoutedConnection };
+const sameViewport = (a: Viewport, b: Viewport) => a.x === b.x && a.y === b.y && a.zoom === b.zoom;
 
 /** 図・DSL・表示履歴を同期し、選択対象の編集と候補からの連続追加を提供する。 */
 function App() {
@@ -620,6 +629,12 @@ function App() {
   const [documentVersion, setDocumentVersion] = useState(0);
   const [source, setSource] = useState(() => (initial ? serializeDSL(initial) : defaultSource));
   const [editorOpen, setEditorOpen] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const wizardOpener = useRef<HTMLButtonElement>(null);
+  const [createdNotice, setCreatedNotice] = useState<string>();
+  // 説明中のステップは接続 ID で追い、図の編集で順番が変わっても同じ接続を指す。
+  const [tour, setTour] = useState<{ id: string; playing: boolean }>();
+  const reducedMotion = usePrefersReducedMotion();
   const [chatOpen, setChatOpen] = useState(false);
   const [cveOpen, setCveOpen] = useState(false);
   const [diagnostics, setDiagnostics] = useState<string[]>([]);
@@ -631,6 +646,10 @@ function App() {
   const [exportScale, setExportScale] = useState(1);
   const [printPages, setPrintPages] = useState<NonNullable<PrintOptions['pages']>>('fit');
   const [editLayout, setEditLayout] = useState(false);
+  const [showSpatial, setShowSpatial] = useState(false);
+  const showSpatialRef = useRef(showSpatial);
+  showSpatialRef.current = showSpatial;
+  const spatialControls = useRef<SpatialViewControls>(null);
   const [showMembership, setShowMembership] = useState(false);
   const [viewDisplayName, setViewDisplayName] = useState('');
   const [overlayBoxes, setOverlayBoxes] = useState<
@@ -707,18 +726,42 @@ function App() {
     [],
   );
   const flow = useReactFlow<ResourceNode>();
+  const flowStore = useStoreApi<ResourceNode>();
   const [magnifierZoom, setMagnifierZoom] = useState<number>();
   const magnifierActive = magnifierZoom !== undefined;
   const magnifierZoomRef = useRef(magnifierZoom);
   magnifierZoomRef.current = magnifierZoom;
-  const fitView = (options: Parameters<typeof flow.fitView>[0]) => {
-    const zoom = magnifierZoomRef.current;
-    return flow.fitView({
-      ...options,
-      ...(zoom !== undefined
-        ? { minZoom: zoom, maxZoom: zoom, interpolate: 'linear' as const }
-        : {}),
-    });
+  // 図を押している間に自動で動くと、押した所と離した所がずれ、選んだつもりの部品が選ばれない。
+  // 押している間は止める。部品や矢印の上で離したら、同じ所を続けて押せるように、そのまま動かさない。
+  // 背景で離し、図も動かしていなければ、図が画面の外に残らないように続ける。
+  const pressed = useRef<{ pointers: Set<number>; viewport: Viewport } | undefined>(undefined);
+  const runningFit = useRef<FitViewOptions<ResourceNode> | undefined>(undefined);
+  const deferredFit = useRef<FitViewOptions<ResourceNode> | undefined>(undefined);
+  const fitView = useCallback(
+    (options: FitViewOptions<ResourceNode>) => {
+      if (pressed.current) {
+        deferredFit.current = options;
+        return;
+      }
+      const zoom = magnifierZoomRef.current;
+      deferredFit.current = undefined;
+      runningFit.current = options;
+      void flow
+        .fitView({
+          ...options,
+          ...(zoom !== undefined
+            ? { minZoom: zoom, maxZoom: zoom, interpolate: 'linear' as const }
+            : {}),
+        })
+        .then(() => {
+          if (runningFit.current === options) runningFit.current = undefined;
+        });
+    },
+    [flow],
+  );
+  const fitResource = (id: string) => {
+    if (showSpatialRef.current) spatialControls.current?.fit([id]);
+    else fitView({ nodes: [{ id }], padding: 0.7, maxZoom: 1.2, duration: 450 });
   };
   useEffect(() => {
     if (!magnifierActive) return;
@@ -768,6 +811,75 @@ function App() {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0 || !(event.target instanceof Element)) return;
+      if (!event.target.closest('.react-flow')) return;
+      // 拡大・全体表示・ミニマップの操作は、自動の移動より優先し、後から続けない。
+      if (event.target.closest('.react-flow__panel')) {
+        runningFit.current = undefined;
+        deferredFit.current = undefined;
+        return;
+      }
+      // 2 本目からの指は足すだけにし、すべて離すまで止めておく。最初の指なら、離したことが届かずに
+      // 残った記録があっても作り直す。
+      if (pressed.current && !event.isPrimary) {
+        pressed.current.pointers.add(event.pointerId);
+        return;
+      }
+      const viewport = flow.getViewport();
+      pressed.current = { pointers: new Set([event.pointerId]), viewport };
+      if (!runningFit.current) return;
+      deferredFit.current = runningFit.current;
+      // 頼んだ移動は React Flow の中で次の描画を待つので、待っている分を取り消してから、動いている分を止める。
+      flowStore.setState({ fitViewQueued: false, fitViewOptions: undefined });
+      void flow.setViewport(viewport);
+    };
+    const onWheel = () => {
+      runningFit.current = undefined;
+      deferredFit.current = undefined;
+    };
+    const release = () => {
+      const press = pressed.current;
+      if (!press) return;
+      pressed.current = undefined;
+      runningFit.current = undefined;
+      // 離した直後のクリックを処理し終えてから続ける。
+      requestAnimationFrame(() => {
+        const options = deferredFit.current;
+        if (!options || pressed.current) return;
+        deferredFit.current = undefined;
+        if (sameViewport(press.viewport, flow.getViewport())) fitView(options);
+      });
+    };
+    const onPointerEnd = (event: PointerEvent) => {
+      const pointers = pressed.current?.pointers;
+      if (!pointers?.delete(event.pointerId)) return;
+      // タッチの event.target は押した時の要素のままなので、離した所の要素を調べる。
+      const hit = document.elementFromPoint(event.clientX, event.clientY);
+      if (
+        event.type === 'pointerup' &&
+        hit?.closest('.react-flow') &&
+        !hit.classList.contains('react-flow__pane')
+      )
+        deferredFit.current = undefined;
+      if (pointers.size === 0) release();
+    };
+    element.addEventListener('pointerdown', onPointerDown, true);
+    element.addEventListener('wheel', onWheel, { capture: true, passive: true });
+    window.addEventListener('pointerup', onPointerEnd, true);
+    window.addEventListener('pointercancel', onPointerEnd, true);
+    window.addEventListener('blur', release);
+    return () => {
+      element.removeEventListener('pointerdown', onPointerDown, true);
+      element.removeEventListener('wheel', onWheel, true);
+      window.removeEventListener('pointerup', onPointerEnd, true);
+      window.removeEventListener('pointercancel', onPointerEnd, true);
+      window.removeEventListener('blur', release);
+    };
+  }, [flow, flowStore, fitView]);
   const displayOptionsAnchor = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!filtersOpen) return;
@@ -1056,7 +1168,13 @@ function App() {
             labelBgStyle: { fill: '#fff', fillOpacity: 0.95 },
             labelBgPadding: [5, 3] as [number, number],
             type: 'routed',
-            data: { route: routes.get(edge.id), kind: edge.kind, compact: layout.compact },
+            data: {
+              route: routes.get(edge.id),
+              kind: edge.kind,
+              compact: layout.compact,
+              // 3D では監視信号を通常の通信と別の床下レーンに通す。
+              signals: edge.attributes.signals,
+            },
           })),
         );
         setGraph(display);
@@ -1107,7 +1225,10 @@ function App() {
     }
     const frame = requestAnimationFrame(() => {
       autoFitContext.current = context;
-      void fitView({ padding: lastLayout?.compact ? 0.06 : 0.14, duration: 250 });
+      fitView({ padding: lastLayout?.compact ? 0.06 : 0.14, duration: 250 });
+      // 3D は全体を収めると名札が読めないほど縮むため、読める大きさを優先する。
+      // 配管や注記まで含めた全体は「全体」ボタンで表示する。
+      spatialControls.current?.showInitial();
     });
     return () => cancelAnimationFrame(frame);
   }, [graph, flow]);
@@ -1120,13 +1241,31 @@ function App() {
   const selectedConnection = graph?.connections.find(
     (edge) => edge.id === selectedEdge || edge.originalIds.includes(selectedEdge ?? ''),
   );
-  const selectionActive = Boolean(selected || selectedConnection);
+  const walkthrough = useMemo(() => (diagram ? buildWalkthrough(diagram) : []), [diagram]);
+  const tourIndex = tour ? walkthrough.findIndex((step) => step.connectionId === tour.id) : -1;
+  const tourStep = tourIndex >= 0 ? walkthrough[tourIndex] : undefined;
+  // 折りたたみで集約した接続も、元の接続 ID から表示中の線を探す。
+  const tourConnection = tourStep
+    ? graph?.connections.find(
+        (edge) =>
+          edge.id === tourStep.connectionId || edge.originalIds.includes(tourStep.connectionId),
+      )
+    : undefined;
+  const tourEnds = tourStep
+    ? [tourStep.source, tourStep.target].map((id) => graph?.representative[id] ?? id)
+    : [];
+  const highlightedConnection = tourConnection ?? (tourStep ? undefined : selectedConnection);
+  const selectionActive = Boolean(selected || selectedConnection || tourStep);
   const focus = activeId ? (graph?.representative[activeId] ?? activeId) : undefined;
   const related = useMemo(() => {
     const ids = new Set<string>();
-    if (selectedConnection) {
-      ids.add(selectedConnection.source);
-      ids.add(selectedConnection.target);
+    if (highlightedConnection) {
+      ids.add(highlightedConnection.source);
+      ids.add(highlightedConnection.target);
+      return ids;
+    }
+    if (tourEnds.length) {
+      tourEnds.forEach((id) => ids.add(id));
       return ids;
     }
     if (focus) {
@@ -1157,7 +1296,8 @@ function App() {
       });
     }
     return ids;
-  }, [focus, graph, selectedConnection]);
+    // tourEnds は tourStep と graph から決まる。
+  }, [focus, graph, highlightedConnection, tourStep]);
   const renderedNodes = useMemo(
     () =>
       nodes.map((node) => ({
@@ -1188,15 +1328,17 @@ function App() {
         const parallel = edges.filter(
           (other) => other.source === edge.source && other.target === edge.target,
         );
-        const match = selectedConnection
-          ? edge.id === selectedConnection.id
-          : edge.source === focus ||
-            edge.target === focus ||
-            (Boolean(
-              graph?.resources.some((resource) => resource.id === focus && isBoundary(resource)),
-            ) &&
-              related.has(edge.source) &&
-              related.has(edge.target));
+        const match = highlightedConnection
+          ? edge.id === highlightedConnection.id
+          : tourStep
+            ? false
+            : edge.source === focus ||
+              edge.target === focus ||
+              (Boolean(
+                graph?.resources.some((resource) => resource.id === focus && isBoundary(resource)),
+              ) &&
+                related.has(edge.source) &&
+                related.has(edge.target));
         return {
           ...edge,
           selected: edge.id === selectedConnection?.id,
@@ -1221,12 +1363,14 @@ function App() {
               (parallel.findIndex((other) => other.id === edge.id) - (parallel.length - 1) / 2) *
               64,
             routedPath: bridgePath(
-              (edge.data?.route as RouteData | undefined)?.points ?? [],
+              (edge.data?.route as EdgeRoute | undefined)?.points ?? [],
               edges
                 .filter((other) => other.id.localeCompare(edge.id, 'en') < 0)
-                .map((other) => (other.data?.route as RouteData | undefined)?.points ?? []),
+                .map((other) => (other.data?.route as EdgeRoute | undefined)?.points ?? []),
             ),
             onSelect: selectConnection,
+            flow:
+              edge.id === tourConnection?.id ? (tour?.playing ? 'playing' : 'paused') : undefined,
             accessibleLabel: `${graph?.resources.find((resource) => resource.id === edge.source)?.label ?? edge.source} → ${graph?.resources.find((resource) => resource.id === edge.target)?.label ?? edge.target}: ${edge.label}`,
           },
           zIndex: match ? activeEdgeZ : 1,
@@ -1241,7 +1385,10 @@ function App() {
       edges,
       focus,
       related,
-      selectedConnection,
+      highlightedConnection,
+      tourStep,
+      tourConnection,
+      tour?.playing,
       selectConnection,
       graph,
       selectionActive,
@@ -1349,7 +1496,7 @@ function App() {
       );
     if (!needsLayout) {
       pendingFocus.current = undefined;
-      void fitView({ nodes: [{ id }], padding: 0.7, maxZoom: 1.2, duration: 450 });
+      fitResource(id);
       return;
     }
     pendingFocus.current = { id, previousGraph: graph };
@@ -1370,12 +1517,7 @@ function App() {
     const representative = pending.id;
     if (nodes.some((node) => node.id === representative)) {
       const frame = requestAnimationFrame(() => {
-        void fitView({
-          nodes: [{ id: representative }],
-          padding: 0.7,
-          maxZoom: 1.2,
-          duration: 450,
-        });
+        fitResource(representative);
         pendingFocus.current = undefined;
       });
       return () => cancelAnimationFrame(frame);
@@ -1403,6 +1545,8 @@ function App() {
       }),
     });
     pendingFocus.current = undefined;
+    setTour(undefined);
+    setCreatedNotice(undefined);
     setHovered(undefined);
     setQuery('');
     setDocumentVersion((current) => current + 1);
@@ -1558,13 +1702,7 @@ function App() {
             ),
           );
           if (!icon) return;
-          if (icon.startsWith('data:')) icons[resource.id] = icon;
-          else {
-            const response = await fetch(icon);
-            if (!response.ok) throw new Error('同梱アイコンを読み込めません。');
-            const text = await response.text();
-            icons[resource.id] = 'data:image/svg+xml,' + encodeURIComponent(text);
-          }
+          icons[resource.id] = icon.startsWith('data:') ? icon : await iconDataURL(icon);
         }),
       );
       const svg = renderSVG(
@@ -1625,6 +1763,7 @@ function App() {
     (direction: 'undo' | 'redo') => {
       const target = direction === 'undo' ? history.past.at(-1) : history.future[0];
       if (!target) return;
+      if (target.documentKey !== history.present.documentKey) setTour(undefined);
       if (target.diagram !== diagram || target.source !== history.present.source) {
         setSource(target.source);
       }
@@ -1641,6 +1780,7 @@ function App() {
       }
       setDocumentVersion((current) => current + 1);
       pendingFocus.current = undefined;
+      setCreatedNotice(undefined);
       setSelected(undefined);
       setSelectedEdge(undefined);
       setHovered(undefined);
@@ -1653,9 +1793,80 @@ function App() {
     },
     [history, diagram, view, scope],
   );
+  const startTour = () => {
+    const first = walkthrough[0];
+    if (!first) return;
+    setCreatedNotice(undefined);
+    // 視差効果を減らす設定では自動で進めず、利用者の操作で進める。
+    setTour({ id: first.connectionId, playing: !reducedMotion });
+  };
+  useEffect(() => {
+    if (reducedMotion) setTour((current) => current && { ...current, playing: false });
+  }, [reducedMotion]);
+  const moveTour = (index: number) => {
+    const step = walkthrough[index];
+    if (step) setTour((current) => current && { ...current, id: step.connectionId });
+  };
+  useEffect(() => {
+    if (tour && tourIndex < 0) setTour(undefined);
+  }, [tour, tourIndex]);
+  useEffect(() => {
+    if (!tour?.playing || tourIndex < 0) return;
+    const timer = setTimeout(() => {
+      const next = walkthrough[tourIndex + 1];
+      setTour(
+        (current) =>
+          current &&
+          (next ? { ...current, id: next.connectionId } : { ...current, playing: false }),
+      );
+    }, 4800);
+    return () => clearTimeout(timer);
+  }, [tour, tourIndex, walkthrough]);
+  useEffect(() => {
+    if (!tour?.playing) return;
+    const pause = () => {
+      if (document.visibilityState === 'hidden')
+        setTour((current) => current && { ...current, playing: false });
+    };
+    document.addEventListener('visibilitychange', pause);
+    return () => document.removeEventListener('visibilitychange', pause);
+  }, [tour?.playing]);
+  const revealTour = () => {
+    if (!tourStep || !diagram) return;
+    // 展開のため詳細範囲を解除しても、利用者のパン・ズームを保持する。
+    autoFitContext.current = { diagram, view, scope: undefined };
+    const ancestors = new Set<string>();
+    for (const id of [tourStep.source, tourStep.target]) {
+      let resource = diagram.resources.find((item) => item.id === id);
+      while (resource?.parentId && !ancestors.has(resource.parentId)) {
+        ancestors.add(resource.parentId);
+        resource = diagram.resources.find((item) => item.id === resource!.parentId);
+      }
+    }
+    dispatchHistory({
+      type: 'commit',
+      update: (current) => ({
+        ...current,
+        scope: undefined,
+        collapsed: current.collapsed.filter((id) => !ancestors.has(id)),
+        expanded: [...new Set([...current.expanded, ...ancestors])],
+      }),
+    });
+  };
+  const showTour = () => {
+    if (!tourConnection) return;
+    const ids = [tourConnection.source, tourConnection.target];
+    if (showSpatialRef.current) spatialControls.current?.fit(ids);
+    else fitView({ nodes: ids.map((id) => ({ id })), padding: 0.5, maxZoom: 1.2, duration: 450 });
+  };
+  const closeWizard = () => {
+    setWizardOpen(false);
+    requestAnimationFrame(() => wizardOpener.current?.focus());
+  };
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        wizardOpen ||
         event.defaultPrevented ||
         event.isComposing ||
         event.altKey ||
@@ -1684,7 +1895,7 @@ function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [restoreHistory]);
+  }, [restoreHistory, wizardOpen]);
   return (
     <main className="app-shell" data-action-labels={showActionLabels}>
       <header className="topbar">
@@ -1695,7 +1906,9 @@ function App() {
           <strong>Omnodi</strong>
           <span>構造と流れを、見渡す。</span>
         </div>
-        <div className="document-title">{diagram?.title ?? '構成図'}</div>
+        <div className="document-title" title={diagram?.title ?? '構成図'}>
+          {diagram?.title ?? '構成図'}
+        </div>
         <div className="history-actions" role="group" aria-label="操作履歴">
           <button
             className="toolbar-button"
@@ -1715,6 +1928,19 @@ function App() {
           </button>
         </div>
         <div className="header-actions" role="group" aria-label="ファイル">
+          <button
+            ref={wizardOpener}
+            title="質問に答えて構成図の雛形を作る"
+            className="toolbar-button create-button"
+            aria-haspopup="dialog"
+            aria-expanded={wizardOpen}
+            onClick={() => {
+              setTour((current) => current && { ...current, playing: false });
+              setWizardOpen(true);
+            }}
+          >
+            <ActionLabel icon="create">新しく作る</ActionLabel>
+          </button>
           <button
             title="ファイルを開く"
             className="toolbar-button"
@@ -1858,11 +2084,12 @@ function App() {
             </select>
           </label>
           <p>現在のビューと固定位置を反映します。PDFは印刷画面から保存できます。</p>
+          {showSpatial && <p>画像出力・印刷は 2D 表示で利用できます。</p>}
           {(['svg', 'png', 'pdf'] as const).map((format) => (
             <button
               className="toolbar-button"
               key={format}
-              disabled={busy || !lastLayout}
+              disabled={busy || !lastLayout || showSpatial}
               onClick={() => void exportDrawing(format)}
             >
               {format === 'pdf' ? '印刷 / PDF を保存' : `${format.toUpperCase()} をダウンロード`}
@@ -1911,22 +2138,44 @@ function App() {
           </aside>
         )}
         <div
-          className="canvas-area"
+          className={`canvas-area${showSpatial ? ' spatial-active' : ''}`}
           ref={canvas}
           style={{ '--edge-label-z-index': labelLayer } as CSSProperties}
         >
           <div className="canvas-toolbar" role="group" aria-label="図の操作">
             <div className="display-controls toolbar-group" role="group" aria-label="表示">
+              <div className="projection-picker" role="group" aria-label="図の投影">
+                {(['2D', '3D'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="toolbar-button"
+                    aria-pressed={showSpatial === (mode === '3D')}
+                    onClick={() => {
+                      setHovered(undefined);
+                      setShowSpatial(mode === '3D');
+                    }}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
               <button
                 className="toolbar-button"
+                disabled={showSpatial}
                 aria-label="ルーペ"
                 aria-pressed={magnifierActive}
-                title="ポインター周辺を2倍に拡大（起動中は縮尺を固定・Escで終了）"
+                title={
+                  showSpatial
+                    ? 'ルーペは 2D 表示で使えます'
+                    : 'ポインター周辺を2倍に拡大（起動中は縮尺を固定・Escで終了）'
+                }
                 onClick={() => {
                   if (magnifierActive) setMagnifierZoom(undefined);
                   else {
                     const viewport = flow.getViewport();
                     void flow.setViewport(viewport);
+                    runningFit.current = undefined;
                     setMagnifierZoom(viewport.zoom);
                   }
                 }}
@@ -2308,13 +2557,15 @@ function App() {
               <button
                 className="toolbar-button"
                 aria-pressed={editLayout}
-                disabled={Boolean(scope)}
+                disabled={Boolean(scope) || showSpatial}
                 title={
-                  scope
-                    ? '配置は全体表示で編集できます'
-                    : editLayout
-                      ? '移動を完了してレイアウト編集を終了します'
-                      : 'ノードを移動し、DSLへ位置を保存します'
+                  showSpatial
+                    ? '2D 表示で配置を編集できます'
+                    : scope
+                      ? '配置は全体表示で編集できます'
+                      : editLayout
+                        ? '移動を完了してレイアウト編集を終了します'
+                        : 'ノードを移動し、DSLへ位置を保存します'
                 }
                 onClick={() => setEditLayout(!editLayout)}
               >
@@ -2353,6 +2604,20 @@ function App() {
             <div className="toolbar-group" role="group" aria-label="接続・囲み">
               <span className="toolbar-group-label">接続・囲み</span>
               <ConnectionHelp visibleKinds={effectiveKinds} onToggle={toggleKind} />
+              {/* 独立した段を増やさず、接続の操作と並べてキャンバスを広く保つ。 */}
+              <button
+                className="toolbar-button walkthrough-toggle"
+                aria-pressed={Boolean(tour)}
+                disabled={!walkthrough.length}
+                title={
+                  walkthrough.length
+                    ? '矢印の順に、処理の流れを説明します'
+                    : '接続がないため説明できません'
+                }
+                onClick={() => (tour ? setTour(undefined) : startTour())}
+              >
+                <ActionLabel icon="play">処理の流れ</ActionLabel>
+              </button>
             </div>
             {scope && (
               <div className="scope-bar">
@@ -2372,7 +2637,53 @@ function App() {
               </div>
             )}
           </div>
-          {editLayout && (
+          {createdNotice && (
+            <aside className="created-notice" role="status">
+              <p>{createdNotice}</p>
+              <button className="toolbar-button" onClick={startTour}>
+                <ActionLabel icon="play">処理の流れを再生</ActionLabel>
+              </button>
+              <button
+                className="created-notice-close"
+                aria-label="案内を閉じる"
+                onClick={() => setCreatedNotice(undefined)}
+              >
+                ×
+              </button>
+            </aside>
+          )}
+          {tourStep && (
+            <WalkthroughPanel
+              steps={walkthrough}
+              index={tourIndex}
+              playing={Boolean(tour?.playing)}
+              reducedMotion={reducedMotion}
+              visibility={{
+                visible: Boolean(tourConnection),
+                revealable:
+                  !tourConnection &&
+                  (Boolean(scope) ||
+                    tourEnds.some((id, index) => id !== [tourStep.source, tourStep.target][index])),
+              }}
+              onToggle={() =>
+                setTour((current) => {
+                  if (!current || reducedMotion) return current;
+                  // 最後のステップで再生したときは最初から流す。
+                  if (!current.playing && tourIndex === walkthrough.length - 1)
+                    return { id: walkthrough[0]!.connectionId, playing: true };
+                  return { ...current, playing: !current.playing };
+                })
+              }
+              onMove={moveTour}
+              onEnd={() => {
+                setTour(undefined);
+                canvas.current?.querySelector<HTMLButtonElement>('.walkthrough-toggle')?.focus();
+              }}
+              onReveal={revealTour}
+              onShow={showTour}
+            />
+          )}
+          {editLayout && !showSpatial && (
             <aside className="layout-help" role="status">
               カードをドラッグして移動します。移動した配置は固定され、DSLに保存されます。
               「移動を完了」で終了し、「固定を解除」で自動配置に戻せます。
@@ -2415,7 +2726,13 @@ function App() {
               setSource(serializeDSL(next));
               setDiagram(next);
             }}
+            // 縮小してもフォーカスの枠が細くならないように、倍率を CSS へ渡す。描き直しは要らない。
+            onMove={(_, viewport) =>
+              canvas.current?.style.setProperty('--viewport-zoom', String(viewport.zoom))
+            }
             onNodesChange={onNodesChange}
+            // 矢印はラベルのボタンで選ぶ。線にも止まると、何も起きない Tab の停止が増える。
+            edgesFocusable={false}
             edges={renderedEdges}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
@@ -2424,6 +2741,15 @@ function App() {
             onNodeClick={(_, node) => {
               setSelectedEdge(undefined);
               setSelected(node.id);
+            }}
+            onKeyDown={(event) => {
+              // 部品の中のボタンの操作は、そのボタンに任せる。
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              if (!(event.target instanceof HTMLElement)) return;
+              if (!event.target.classList.contains('react-flow__node')) return;
+              event.preventDefault();
+              setSelectedEdge(undefined);
+              setSelected(event.target.dataset.id);
             }}
             onPaneClick={clearSelection}
             minZoom={magnifierZoom ?? 0.05}
@@ -2514,6 +2840,35 @@ function App() {
             />
             {magnifierActive && <Magnifier />}
           </ReactFlow>
+          <SpatialView
+            ref={spatialControls}
+            active={showSpatial}
+            layout={lastLayout}
+            nodes={renderedNodes}
+            edges={renderedEdges}
+            overlays={showMembership ? graph?.overlays : undefined}
+            onClear={clearSelection}
+            onHover={setHovered}
+            onSelectEdge={selectConnection}
+            onSelectNode={(id) => {
+              setSelectedEdge(undefined);
+              setSelected(id);
+            }}
+            renderNode={(node) =>
+              node.type === 'annotation' ? (
+                <AnnotationCard data={node.data} />
+              ) : (
+                <ResourceFace
+                  data={node.data}
+                  selected={node.selected}
+                  onSelect={() => {
+                    setSelectedEdge(undefined);
+                    setSelected(node.id);
+                  }}
+                />
+              )
+            }
+          />
           {busy && (
             <div className="layout-status" role="status">
               構成を配置しています…
@@ -2867,6 +3222,25 @@ function App() {
           )}
         </aside>
       </section>
+      {wizardOpen && (
+        <CreateWizard
+          replacing={Boolean(diagram)}
+          blocked={
+            suggestionBlocked
+              ? 'DSL エディターに未反映の変更があります。下書きを守るため作成できません。「解析して反映」するか、下書きを元に戻してから作成してください。'
+              : undefined
+          }
+          onCancel={closeWizard}
+          onCreate={(blueprint) => {
+            acceptDiagram(blueprint.diagram);
+            setShowSpatial(true);
+            setCreatedNotice(
+              `「${blueprint.diagram.title}」を作成しました。確認が必要な事項 ${blueprint.unresolved.length} 件は右側の「確認が必要な情報」で確認できます。`,
+            );
+            closeWizard();
+          }}
+        />
+      )}
       {diagnostics.length > 0 && (
         <div className="diagnostics" role="alert">
           <button aria-label="診断を閉じる" onClick={() => setDiagnostics([])}>

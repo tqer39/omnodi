@@ -62,6 +62,8 @@ SVG に同じ固定版のブランドカラー（`hex`）を適用したもの�
 CC0 は各社の商標利用の許諾を意味しません。各ブランドの権利と利用条件は別途適用されます。
 
 構成図でサービスを識別する用途に限定し、Omnodi 自体のロゴや提携・承認の表示に使いません。
+3D 表示では AWS アイコンを変形せず板の正面に置き、GitHub はコードで作った Octocat の立体で表します。
+新しい素材は取得していません。方式と利用許諾の前提は [3D の公式ロゴと Octocat](guided-creation.md#3d-の公式ロゴと-octocat) に記録しています。
 Linear・Neon・Resend は配布ファイルの変更を禁じています。形状・色の変更を行いません。
 2026年10月16日に [Fly.io の公式ブランド規約](https://docs.fly.io/about/brand/) を再確認しました。
 ブランド素材の利用には書面での明示許可を要求し、構成図への同梱を無条件に認める例外は確認できませんでした。
@@ -167,3 +169,66 @@ HA/外部VPN/トンネルはCloud VPN、Router interface/BGP peerはCloud Router
 組織・OU・Organizationsアカウントは公式AWSのService/Resource Iconsを使います。
 Root・ポリシー・適用設定はOrganizationsのサービスアイコンを共有し、型名で区別します。
 原本・出典・ハッシュをマニフェストに記録し、月次更新とオフラインHTMLの対象に含めます。
+
+## 合意用の図の「詳細」で使う AWS アイコン
+
+合意用の図の「詳細」で部品に出すため、2026年12月22日に次の 10 種を公式配布物から追加しました。
+API Gateway・CloudFront・Cognito・SQS・SNS・ElastiCache・Secrets Manager・WAF・KMS・CloudWatch です。
+既存の AWS アイコンと同じ配布 ZIP（`Icon-package_07312026`、SHA-256 は上の表と同じ）の
+`Architecture-Service-Icons_07312026` にある 48px の SVG を、変更せずに保存しています。
+ZIP 内のパスとハッシュはマニフェストに記録し、月次更新の対象に含めます。既存画面の対応表にも同じ型名で入ります。
+
+合意用の図で使えるアイコンは `src/core/agreement-icons.ts` の 26 種です。
+共有 HTML には、その図で使うアイコンだけを埋め込みます。既存画面の全アイコンは入れません。
+アイコンを使わない図の HTML に画像は入りません。ただし「詳細」を表示する実行コードが共有用の画面に加わったため、
+既存の例（`examples/agreement-order.infra`）の共有 HTML 全体は、追加の時点で 6,423 バイト（約 4.7%）増えました。
+CLI の書き出しは `mise run build` で作る `dist/agreement-icons.json` から必要な分だけを読みます。
+画面から書き出すときも、開発サーバー（Vite）が URL で渡すアイコンを読み込んで埋め込み、
+共有 HTML と SVG に外部の参照を残しません。
+取得の失敗、画像でない応答、壊れた画像、通信の切断のときは書き出しを断り、画面に理由を示します。
+失敗は覚えないので、通信が戻れば同じ画面で書き出し直せます。既存画面の SVG・PNG・PDF の書き出しも同じです。
+
+### 書き出しに埋め込めるアイコンの条件
+
+開発サーバーから読み込むアイコンは、次の条件をすべて満たすものだけを埋め込みます。
+満たさないアイコンは、一部を取り除いて使うことはせず、書き出しごと断ります。同梱のアイコンはすべて満たします。
+同梱のアイコンを追加・更新するときも、この条件に合わせてください。
+
+- 形式は SVG か PNG で、応答の `Content-Type` も `image/svg+xml` か `image/png` であること。
+- 大きさは 256 KiB まで。取得から画像としての読み込みまでを 10 秒以内に終えること。
+- SVG は UTF-8 で、`xmlns` を書いた正しい XML であること。PNG は途中で切れていないこと。
+
+SVG で受け付けるものと断るものは次のとおりです。
+
+| 対象                      | 受け付ける                                                                          | 断る                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 図形                      | `path`、`rect`、`circle`、`ellipse`、`line`、`polyline`、`polygon`                  | 文字の `text`、画像の `image`（`data:` で埋め込んだ画像も含む）             |
+| まとまりと再利用          | `svg`、`g`、`defs`、`symbol`、`use`                                                 | `a`、`foreignObject`、SVG 以外の要素                                        |
+| 塗りと切り抜き            | `linearGradient`、`radialGradient`、`stop`、`pattern`、`marker`、`clipPath`、`mask` | `filter`                                                                    |
+| 説明と見た目              | `title`、`desc`、`style`                                                            | `script`、`animate` や `set` などの動き                                     |
+| 参照                      | 同じ SVG の中を指す `href="#id"`、`xlink:href="#id"`、`url(#id)`                    | 外部や `data:`・`javascript:` を指す参照、`xml:base`                        |
+| 属性の値と `style` の中身 | 右を含まないもの                                                                    | `@`（`@import` など）、`\`（エスケープ）、`image-set()`、`image()`、`src()` |
+| そのほか                  | コメント、XML 宣言                                                                  | `on` で始まる属性、`DOCTYPE`、`xml-stylesheet` などの処理命令               |
+
+「受け付ける」にない要素は、表に書いていないものも断ります。
+文字は `path` に変換し、影やぼかしは使わない形に直すと受け付けられます。
+この条件は `src/assets/icon-data-url.ts` で確かめています。
+Chromium・Firefox・WebKit で同じ結果になることを手元で確かめました。CI で流すのは Chromium だけです。
+そのため、Firefox と WebKit だけに出る違いは CI では見つかりません。
+この条件やアイコンを読み込む処理を変えるときと、Playwright やブラウザーを更新するときは、
+`mise exec -- npx playwright install firefox webkit` のあと、
+`mise exec -- npx playwright test tests/browser/icon-data-url.spec.ts tests/browser/icon-export.spec.ts --browser=all` で確かめてください。
+
+### 公式配布物との一致
+
+追加した 10 種を含む 26 種は、公式の配布 ZIP の SVG とバイト単位で一致します（SHA-256 をマニフェストと照合済み）。
+
+### 利用条件の確認状況
+
+同じ日に利用条件を再確認しました。ソフトウェアに同梱して配布することを明示して許可する記載は見つかっていません。
+
+- [公式ページ](https://aws.amazon.com/architecture/icons/) は、顧客とパートナーが構成図を作るためにアイコンを使うことを認めています。白書・プレゼンテーション・データシート・ポスターなどの資料への利用も認めています。
+- 公式ページと配布 ZIP には、リポジトリへの同梱や再配布、縮小・改変についての記載がありません。ZIP にライセンスのファイルもありません。
+- [AWS の商標ガイドライン](https://aws.amazon.com/trademark-guidelines/)（2026年11月5日更新）は、ロゴの比率・色・要素の変更と、承認や提携を示す使い方を禁じています。
+- 本プロジェクトは構成図でサービスを見分ける用途に限り、形と色を変えず、縦横比を保って縮尺だけを変えて表示します。
+  Omnodi 自体のロゴや、AWS の承認・提携の表示には使いません。

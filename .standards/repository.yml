@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "standard": {
     "repository": "tqer39/dev-standards",
-    "version": "0.4.7"
+    "version": "0.4.58"
   },
   "platforms": [
     "macos",
@@ -37,6 +37,9 @@
     "rollout": "standard"
   },
   "ci": {
+    "pushBranches": [
+      "main"
+    ],
     "prBudgetSeconds": 600,
     "minimumSamples": 20,
     "breachWindows": 2

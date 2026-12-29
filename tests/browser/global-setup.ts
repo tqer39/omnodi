@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 /** 全ワーカーから読み込むHTMLは一度だけ生成し、並列での書き込み競合を避ける。 */
 export default function globalSetup(): void {
   mkdirSync('artifacts', { recursive: true });
+  execFileSync(process.execPath, ['--import', 'tsx', 'scripts/build-agreement.mjs']);
   for (const name of [
     'proxies',
     'observability',

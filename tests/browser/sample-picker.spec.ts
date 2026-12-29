@@ -16,9 +16,12 @@ const samples = readdirSync('examples', { recursive: true })
       id,
       title: diagram.title,
       diagnostics: diagram.diagnostics,
+      agreement: diagram.agreement !== undefined,
       nodes: [...graph.resources, ...(graph.notes ?? [])].map((resource) => resource.id),
     };
-  });
+  })
+  // 合意用サンプルの入口は後続段階で追加し、既存メニューの対象は維持する。
+  .filter((sample) => !sample.agreement);
 
 for (const offline of [false, true]) {
   for (const sample of samples) {
@@ -33,7 +36,7 @@ for (const offline of [false, true]) {
       await page.goto(
         offline
           ? 'file://' + resolve('artifacts/aws.html')
-          : (baseURL ?? `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}`),
+          : (baseURL ?? `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`),
       );
       const picker = page.getByRole('combobox', { name: 'サンプル', exact: true });
       await expect(picker.locator('optgroup')).toHaveCount(9);

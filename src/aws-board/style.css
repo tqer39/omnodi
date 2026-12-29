@@ -1,0 +1,716 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --surface: #f4f4f5;
+  --fg: #171717;
+  --muted: #62626a;
+  --border: #d4d4d8;
+  --accent: #2563eb;
+  --danger: #b91c1c;
+  font:
+    14px/1.6 system-ui,
+    sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+#aws-board {
+  max-width: 1600px;
+  margin: auto;
+  padding: 12px;
+}
+header,
+.tools,
+.palette,
+.edit-row,
+.edit-heading,
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+header {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+header > div:first-child {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.brand {
+  font-weight: 700;
+  color: var(--muted);
+}
+h1 {
+  font-size: 18px;
+  margin: 0;
+}
+h2 {
+  font-size: 15px;
+  margin: 0;
+}
+h3 {
+  font-size: 14px;
+  margin: 12px 0 6px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  min-height: 32px;
+  background: var(--bg);
+  cursor: pointer;
+}
+button:hover {
+  background: var(--surface);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+[aria-pressed='true'] {
+  border-color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--fg);
+}
+.modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.modes button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  text-align: left;
+}
+.modes span,
+.muted,
+footer span,
+.palette span,
+.edit-heading span {
+  color: var(--muted);
+  font-size: 12px;
+}
+header .modes {
+  display: flex;
+  margin: 0;
+}
+header .modes span {
+  display: none;
+}
+.board-workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+  height: var(--workbench-height, calc(100dvh - 144px));
+  min-height: 440px;
+}
+.workspace {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.palette {
+  padding: 6px 10px 0;
+}
+.palette span {
+  margin-left: auto;
+}
+.security-palette {
+  position: relative;
+}
+.security-palette summary {
+  cursor: pointer;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.security-palette > div {
+  position: absolute;
+  z-index: 10;
+  top: 100%;
+  left: 0;
+  width: 220px;
+  max-width: calc(100vw - 40px);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+#board-guide {
+  margin: 4px 10px;
+  font-size: 12px;
+  min-height: 20px;
+}
+#board-guide button {
+  padding: 0 6px;
+  min-height: 24px;
+  font-size: 12px;
+}
+.board-scroll {
+  overflow: auto;
+  min-height: 0;
+  min-width: 0;
+}
+#board-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: calc(var(--board-width) * 0.875px);
+  min-height: calc(var(--board-height) * 0.875px);
+  user-select: none;
+}
+.region-frame,
+.vpc-frame {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+.boundary-label {
+  font-size: 12px;
+  fill: var(--muted);
+}
+.board-cell {
+  fill: var(--surface);
+  fill-opacity: 0.55;
+  stroke: var(--border);
+}
+.board-cell.placeable {
+  fill: var(--accent);
+  fill-opacity: 0.1;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  cursor: pointer;
+}
+.board-node,
+.board-edge {
+  cursor: pointer;
+}
+.node-box {
+  fill: var(--bg);
+  stroke: var(--fg);
+  stroke-width: 1.5;
+}
+.board-node.violation .node-box {
+  stroke: var(--danger);
+  stroke-width: 2;
+}
+.board-node.selected .node-box,
+.board-node.inspection-highlight .node-box {
+  stroke: var(--accent);
+  stroke-width: 4;
+}
+.board-node.inspection-highlight .node-box {
+  fill: var(--surface);
+  stroke-dasharray: 6 3;
+}
+.node-name {
+  fill: var(--fg);
+  text-anchor: middle;
+  font-size: 16px;
+  font-weight: 600;
+}
+.sg-tag rect {
+  fill: var(--surface);
+  stroke: var(--border);
+}
+.sg-tag text {
+  fill: var(--fg);
+  font-size: 11px;
+  text-anchor: middle;
+}
+.board-edge path {
+  fill: none;
+}
+.edge-halo {
+  stroke: var(--bg);
+  stroke-width: 6;
+}
+.edge-line {
+  stroke-width: 2;
+}
+.edge-hit {
+  stroke: transparent;
+  stroke-width: 10;
+}
+.board-edge.selected .edge-line {
+  stroke-width: 4;
+}
+.board-side {
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+#board-inspector {
+  padding: 10px;
+}
+#board-checks {
+  padding: 10px;
+  border-top: 1px solid var(--border);
+}
+p {
+  margin: 4px 0 8px;
+}
+form,
+fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: end;
+  margin: 8px 0;
+}
+label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+form label {
+  align-items: start;
+  flex-direction: column;
+  min-width: 0;
+}
+fieldset {
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+}
+legend {
+  font-size: 12px;
+}
+input:not([type='checkbox']),
+select,
+textarea {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 4px 6px;
+  max-width: 100%;
+}
+#board-rename {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 6px;
+}
+#board-rename input {
+  width: 100%;
+}
+#board-rename button {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+}
+#board-name-limit {
+  color: var(--muted);
+  font-size: 11px;
+}
+.edit-row > [role='group'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+textarea {
+  width: 100%;
+  min-height: 64px;
+}
+.issue,
+.exception {
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
+}
+.issue > span {
+  display: block;
+  margin-bottom: 4px;
+}
+.issue > div {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.issue button {
+  font-size: 12px;
+}
+.issue:hover,
+.issue:focus-within,
+.issue:focus-visible {
+  background: var(--surface);
+}
+.issue form {
+  display: block;
+}
+.issue form label {
+  width: 100%;
+}
+.exception p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#board-message:not(:empty) {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  padding: 8px;
+  margin-bottom: 6px;
+}
+footer {
+  margin-top: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #18181b;
+    --surface: #27272a;
+    --fg: #fafafa;
+    --muted: #b7b7bf;
+    --border: #52525b;
+    --accent: #60a5fa;
+    --danger: #fca5a5;
+  }
+}
+@media (max-width: 1099px) {
+  #aws-board {
+    padding-bottom: calc(12px + var(--panel-space, 0px));
+  }
+  .modes span,
+  .palette span {
+    display: none;
+  }
+  .board-workbench {
+    display: block;
+    height: auto;
+    min-height: 0;
+  }
+  .workspace {
+    display: block;
+  }
+  #board-svg {
+    width: 100%;
+    height: auto;
+    min-width: calc(var(--board-width) * 1px);
+    min-height: 0;
+  }
+  .board-side {
+    position: fixed;
+    z-index: 20;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-height: 44dvh;
+    box-shadow: 0 -4px 18px #0002;
+  }
+  #aws-board[data-panel='none'] .board-side {
+    display: none;
+  }
+  #board-inspector {
+    padding: 8px 10px;
+  }
+}
+
+#board-boundaries {
+  margin: 0;
+}
+.node-state {
+  fill: var(--muted);
+  font-size: 12px;
+  text-anchor: middle;
+}
+.board-node.stopped .node-box,
+.board-edge.replication .edge-line {
+  stroke-dasharray: 6 4;
+}
+
+[hidden] {
+  display: none !important;
+}
+.board-entry {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.board-entry button {
+  text-align: left;
+  padding: 10px 12px;
+}
+#board-requirements,
+#board-saved-requirements {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.requirements-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.requirements-grid > *,
+.requirements-grid section {
+  min-width: 0;
+}
+#board-requirements a,
+#board-saved-requirements a {
+  color: var(--accent);
+}
+.requirements-grid fieldset {
+  display: block;
+  border: 0;
+  padding: 0;
+  margin: 0 0 16px;
+  min-width: 0;
+}
+.requirements-grid legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.requirement-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.requirement-options label {
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.requirement-options label:has(input:checked) {
+  border-color: var(--fg);
+  background: var(--surface);
+}
+#requirement-recommendation {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+#requirement-recommendation p {
+  font-size: 12px;
+}
+.recommendation-values {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+}
+.recommendation-values dt {
+  color: var(--muted);
+}
+.recommendation-values dd {
+  margin: 0;
+  font-weight: 600;
+}
+.requirements-hold {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  padding: 8px;
+}
+.security-controls article {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.security-controls h4 {
+  margin: 0 0 4px;
+}
+@media (max-width: 640px) {
+  .board-entry,
+  .requirements-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .recommendation-values {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 止まる部品の印は色だけに頼らず、記号・文字・枠の太さで区別する。 */
+.board-node.single-point .node-box {
+  stroke-width: 3;
+}
+.board-node.single-point.partial .node-box {
+  stroke-dasharray: 10 3 2 3;
+}
+.node-mark {
+  fill: var(--danger);
+  /* 図は最小 0.875 倍まで縮むため、画面上で 14px を割らない大きさにする。 */
+  font-size: 16px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.node-mark.partial {
+  fill: var(--fg);
+}
+/* 筋書きでは部品を動かさず、止まったものを薄く、残る経路を太くする。 */
+.board-node.failed {
+  opacity: 0.35;
+}
+.board-node.failed .node-box {
+  stroke-dasharray: 3 3;
+}
+.board-edge.blocked {
+  opacity: 0.25;
+}
+.board-edge.blocked .edge-line {
+  stroke-dasharray: 3 5;
+}
+.board-edge.remaining .edge-line {
+  stroke-width: 4;
+}
+.board-cell.failed-zone {
+  fill: var(--muted);
+  fill-opacity: 0.18;
+  stroke-dasharray: 3 3;
+}
+.boundary-label.failed-label {
+  fill: var(--danger);
+  font-weight: 700;
+}
+.guide-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 8px;
+  margin-right: 10px;
+}
+.resilience {
+  display: grid;
+  gap: 4px;
+  margin: 0 10px;
+}
+.resilience:not(:empty) {
+  margin-bottom: 8px;
+}
+.resilience-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.resilience-controls button,
+.resilience-controls select {
+  min-height: 24px;
+  padding: 0 6px;
+}
+.resilience-controls label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.resilience-note,
+.resilience-result {
+  margin: 0;
+}
+.resilience-result.stop strong {
+  color: var(--danger);
+}
+.inspection-scope {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-left: 4px solid var(--accent);
+  background: var(--surface);
+}
+.inspection-results {
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+.inspection-results li span {
+  display: block;
+  color: var(--muted);
+}
+.inspection-results li.fail strong {
+  color: var(--danger);
+}
+
+/* 部品が止まったら影響する流れの表。狭い欄でも 3 列のまま折り返して読む。 */
+.stop-table table {
+  width: 100%;
+  max-width: 960px;
+  border-collapse: collapse;
+  font-size: 14px;
+  table-layout: fixed;
+}
+.stop-table th,
+.stop-table td {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.stop-table :is(th, td):first-child,
+.stop-table :is(th, td):nth-child(2) {
+  width: 28%;
+}
+.stop-table ul {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.stop-table td span {
+  display: block;
+  color: var(--muted);
+}
+.stop-table tr.stop td:nth-child(2) {
+  font-weight: 700;
+}
+
+/* 2 つの案を比べる画面。文字はすべて画面上で 14px 以上にする。 */
+.baseline,
+.baseline {
+  border-left: 4px solid var(--accent);
+  background: var(--surface);
+  padding: 4px 8px;
+  margin-bottom: 8px;
+}
+.baseline p {
+  margin: 0;
+}
+/* 図は 14/12 倍で描くので、12px の文字が画面上で 14px になる。 */
+.compare-scroll .sg-tag text {
+  font-size: 12px;
+}
+.compare-scroll :is(.board-node, .board-edge) {
+  cursor: default;
+}
+.compare-selected .node-box {
+  fill: var(--surface);
+}
+.compare-selected .edge-line {
+  stroke-width: 6;
+}
+/* 止まる部品に付けた変更の印も読めるようにする。 */
+.compare-scroll .board-node.failed {
+  opacity: 0.7;
+}
+@media (max-width: 640px) {
+  .board-entry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
