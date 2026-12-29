@@ -80,3 +80,25 @@ for (const offline of [false, true]) {
     });
   }
 }
+
+test('動かす前に mouseup を取り逃しても、その後のマウス移動で図が動かない', async ({ page }) => {
+  await page.goto('file://' + resolve('artifacts/aws.html'));
+  await expect(page.locator('.canvas-footer')).toContainText('19 要素');
+  await page.locator('.react-flow__viewport').evaluate(async () => {
+    for (let frame = 0; frame < 35; frame++) await new Promise(requestAnimationFrame);
+  });
+  const before = await transform(page);
+  await page.locator('.react-flow__pane').evaluate((pane) => {
+    const bounds = pane.getBoundingClientRect();
+    const at = (x: number) => ({
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: bounds.left + x,
+      clientY: bounds.top + 200,
+    });
+    pane.dispatchEvent(new MouseEvent('mousedown', { ...at(40), buttons: 1 }));
+    for (const x of [80, 120]) pane.dispatchEvent(new MouseEvent('mousemove', at(x)));
+  });
+  expect(await transform(page)).toBe(before);
+});

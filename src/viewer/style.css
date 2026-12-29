@@ -885,8 +885,10 @@ textarea:focus-visible {
   display: block;
 }
 .react-flow__controls {
-  bottom: 42px;
-  left: 12px;
+  --xy-controls-button-background-color: #fff;
+  --xy-controls-button-border-color: #e9eff3;
+  --xy-controls-button-color: currentcolor;
+  --xy-controls-button-color-hover: currentcolor;
   box-shadow: 0 2px 8px #304d6418;
   border: 1px solid #dfe7ed;
   border-radius: 7px;
@@ -895,12 +897,8 @@ textarea:focus-visible {
 .react-flow__controls-button {
   width: 29px;
   height: 29px;
-  background: #fff;
-  border-bottom: 1px solid #e9eff3;
 }
 .react-flow__minimap {
-  bottom: 42px;
-  right: 10px;
   border: 1px solid #dce5eb;
   border-radius: 7px;
   overflow: hidden;

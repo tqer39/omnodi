@@ -23,6 +23,14 @@ test('実際に同梱する依存の許諾原文とELKのソース案内を配�
   );
 });
 
+test('配布物に許諾文がない依存は、同じ配布元の許諾文を明示した名前で補う', async () => {
+  const notices = await bundleLicenseNotices({
+    inputs: { 'node_modules/react-compiler-runtime/dist/index.js': {} },
+  });
+  const [, section] = notices.split('react-compiler-runtime@');
+  assert.match(section, /Copyright \(c\) Meta Platforms/);
+});
+
 test('許諾文にHTML終端・スクリプトが含まれても文字情報として埋め込む', () => {
   const html = licenseNoticeHTML('</pre><script>alert(1)</script>&');
   assert.doesNotMatch(html, /<script>/);
