@@ -31,7 +31,8 @@ description = "Omnodi CLI"
 run = "node --import tsx src/cli.ts"
 
 [tasks.typecheck]
-run = "tsc --noEmit"
+# TypeScript 6（API 用の @typescript/old）も tsc を持つので、版をパスで指定する。
+run = "node node_modules/typescript/bin/tsc --noEmit"
 
 [tasks."typecheck:tsrs"]
 description = "Experimental Rust TypeScript check; tsc remains required"

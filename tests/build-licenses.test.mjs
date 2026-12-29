@@ -9,7 +9,7 @@ test('実際に同梱する依存の許諾原文とELKのソース案内を配�
       'node_modules/react/index.js': {},
       'node_modules/react/cjs/react.production.js': {},
       'node_modules/elkjs/lib/elk.bundled.js': {},
-      'node_modules/typescript/lib/typescript.js': {},
+      'node_modules/@typescript/old/lib/typescript.js': {},
       'src/viewer/main.tsx': {},
     },
   });
@@ -19,7 +19,9 @@ test('実際に同梱する依存の許諾原文とELKのソース案内を配�
   assert.match(notices, /https:\/\/github.com\/kieler\/elkjs/);
   assert.equal((notices.match(/react@/g) ?? []).length, 1);
   assert.ok(
-    notices.includes(await readFile('node_modules/typescript/ThirdPartyNoticeText.txt', 'utf8')),
+    notices.includes(
+      await readFile('node_modules/@typescript/old/ThirdPartyNoticeText.txt', 'utf8'),
+    ),
   );
 });
 
