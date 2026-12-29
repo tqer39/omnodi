@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import type { RepositoryFile } from './contract.js';
 import type { SourceCall, SourceReference } from './source-analysis.js';
 import { createModuleResolver } from './module-resolution.js';

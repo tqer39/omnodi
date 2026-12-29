@@ -3,6 +3,9 @@ import { promisify } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { loadRepository } from './repository.js';
 const exec = promisify(execFile);
+// ghの出力上限は1回ごとの値なので、同時に解析する数も絞ってメモリの使用量を抑える。
+const MAX_ACTIVE_REPOSITORIES = 2;
+let activeRepositories = 0;
 /** ghの認証をGitHub読み取りだけに使用し、認証情報はHTTP応答へ含めない。 */
 export const githubCLIFetch: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
@@ -18,7 +21,9 @@ export const githubCLIFetch: typeof fetch = async (input, init) => {
       ['api', url.pathname + url.search, '--method', 'GET', '--hostname', 'github.com'],
       {
         timeout: 30000,
-        maxBuffer: 2000000,
+        // GitHubの再帰ツリーは最大10万件・7MBと案内されているため、余裕を持たせる。
+        // https://docs.github.com/en/rest/git/trees#get-a-tree
+        maxBuffer: 64000000,
         signal: init?.signal ?? undefined,
         env: { ...process.env, GH_PAGER: 'cat', GH_PROMPT_DISABLED: '1' },
       },
@@ -33,10 +38,19 @@ export const githubCLIFetch: typeof fetch = async (input, init) => {
     )
       return fetch(input, init);
     const stderr = String((error as { stderr?: string }).stderr ?? '');
-    const status = stderr.includes('HTTP 404') ? 404 : stderr.includes('HTTP 403') ? 403 : 401;
-    return new Response(JSON.stringify({ message: 'GitHubの認証・権限を確認してください。' }), {
-      status,
-    });
+    // 出力上限超過やタイムアウトを認証エラーと誤認させない。
+    const status = stderr.includes('HTTP 404')
+      ? 404
+      : stderr.includes('HTTP 403')
+        ? 403
+        : stderr.includes('HTTP 401')
+          ? 401
+          : 502;
+    const message =
+      status === 502
+        ? 'GitHubの応答を読み込めませんでした。'
+        : 'GitHubの認証・権限を確認してください。';
+    return new Response(JSON.stringify({ message }), { status });
   }
 };
 export async function handleRepositoryRequest(
@@ -85,14 +99,23 @@ export async function handleRepositoryRequest(
       (value.root !== undefined && typeof value.root !== 'string')
     )
       throw new Error('URL・branch・フォルダーを確認してください。');
-    const repository = await loadRepository(
-      value.url,
-      String(value.ref ?? ''),
-      String(value.root ?? ''),
-      controller.signal,
-      githubCLIFetch,
-    );
-    reply(200, repository);
+    if (activeRepositories >= MAX_ACTIVE_REPOSITORIES) {
+      reply(503, { error: 'ほかのリポジトリを読み込み中です。終わってから再試行してください。' });
+      return true;
+    }
+    activeRepositories++;
+    try {
+      const repository = await loadRepository(
+        value.url,
+        String(value.ref ?? ''),
+        String(value.root ?? ''),
+        controller.signal,
+        githubCLIFetch,
+      );
+      reply(200, repository);
+    } finally {
+      activeRepositories--;
+    }
   } catch (error) {
     reply(400, {
       error: controller.signal.aborted ? '読み込みを中止しました。' : (error as Error).message,

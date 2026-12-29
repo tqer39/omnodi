@@ -24,7 +24,7 @@
   "scripts": {
     "dev": "mise run dev",
     "typecheck": "mise run typecheck",
-    "lint": "tsc --noEmit && oxlint --deny-warnings . && node scripts/lint-markdown.mjs",
+    "lint": "node node_modules/typescript/bin/tsc --noEmit && oxlint --deny-warnings . && node scripts/lint-markdown.mjs",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "test": "node --import tsx --test --test-concurrency=2 tests/*.test.ts tests/*.test.mjs",
@@ -41,12 +41,12 @@
     "@aws-sdk/client-bedrock-runtime": "3.1189.0",
     "@mlc-ai/web-llm": "0.2.89",
     "@napi-rs/keyring": "2.1.2",
-    "@xyflow/react": "12.12.1",
+    "@typescript/typescript6": "6.0.2",
+    "@xyflow/react": "13.1.0",
     "elkjs": "0.12.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "smol-toml": "1.9.1",
-    "typescript": "6.0.3",
     "yaml": "2.9.1"
   },
   "devDependencies": {
@@ -60,6 +60,7 @@
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "tsx": "4.23.15",
+    "typescript": "7.1.2",
     "vite": "8.4.2"
   },
   "overrides": {

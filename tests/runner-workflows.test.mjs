@@ -33,7 +33,7 @@ test('通常CIと保守はpublicでも使い捨てのGitHub-hosted VMを使う',
     assert.deepEqual(workflow.permissions, { contents: 'read' });
     assert.equal(workflow.on.pull_request_target, undefined);
     for (const job of Object.values(workflow.jobs)) {
-      assert.equal(job['runs-on'], 'ubuntu-24.04');
+      assert.equal(job['runs-on'], 'ubuntu-26.04');
       assert.doesNotMatch(job.if ?? '', /repository\.private/);
       for (const step of job.steps) {
         if (step.uses) assert.match(step.uses, /@[a-f0-9]{40}$/);

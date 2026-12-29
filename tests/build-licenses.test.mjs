@@ -9,7 +9,7 @@ test('実際に同梱する依存の許諾原文とELKのソース案内を配�
       'node_modules/react/index.js': {},
       'node_modules/react/cjs/react.production.js': {},
       'node_modules/elkjs/lib/elk.bundled.js': {},
-      'node_modules/typescript/lib/typescript.js': {},
+      'node_modules/@typescript/old/lib/typescript.js': {},
       'src/viewer/main.tsx': {},
     },
   });
@@ -19,8 +19,18 @@ test('実際に同梱する依存の許諾原文とELKのソース案内を配�
   assert.match(notices, /https:\/\/github.com\/kieler\/elkjs/);
   assert.equal((notices.match(/react@/g) ?? []).length, 1);
   assert.ok(
-    notices.includes(await readFile('node_modules/typescript/ThirdPartyNoticeText.txt', 'utf8')),
+    notices.includes(
+      await readFile('node_modules/@typescript/old/ThirdPartyNoticeText.txt', 'utf8'),
+    ),
   );
+});
+
+test('配布物に許諾文がない依存は、同じ配布元の許諾文を明示した名前で補う', async () => {
+  const notices = await bundleLicenseNotices({
+    inputs: { 'node_modules/react-compiler-runtime/dist/index.js': {} },
+  });
+  const [, section] = notices.split('react-compiler-runtime@');
+  assert.match(section, /Copyright \(c\) Meta Platforms/);
 });
 
 test('許諾文にHTML終端・スクリプトが含まれても文字情報として埋め込む', () => {

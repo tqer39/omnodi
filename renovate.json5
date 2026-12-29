@@ -19,6 +19,14 @@
       enabled: false,
     },
     {
+      description: 'release.yml の publish は、26.04 のランナーの Docker が 29.9.0 以降になるまで 24.04 に残す（https://github.com/actions/runner-images/issues/15330）',
+      matchManagers: ['github-actions'],
+      matchFileNames: ['.github/workflows/release.yml'],
+      matchDepTypes: ['github-runner'],
+      matchCurrentValue: '24.04',
+      enabled: false,
+    },
+    {
       description: '正本の更新後に生成物の再生成が必要なので、自動マージしない',
       matchFileNames: ['.standards/mise.project.toml'],
       automerge: false,

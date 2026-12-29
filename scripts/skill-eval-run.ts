@@ -407,7 +407,13 @@ export const redactShared = (
 /** 複製できるファイルシステムでは、容量を使わずに写す。 */
 const copy = (from: string, to: string): void =>
   cpSync(from, to, { recursive: true, dereference: true, mode: constants.COPYFILE_FICLONE });
-const cliPackages = ['elkjs', 'smol-toml', 'typescript', 'yaml'];
+const cliPackages = [
+  '@typescript/old', // @typescript/typescript6 の実体
+  '@typescript/typescript6',
+  'elkjs',
+  'smol-toml',
+  'yaml',
+];
 /** 解くエージェントが書き換えられないよう、作業フォルダーの外に置く。 */
 function placeCLI(folder: string): void {
   for (const name of cliPackages)

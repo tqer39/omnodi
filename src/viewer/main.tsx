@@ -41,9 +41,9 @@ import {
   EdgeLabelRenderer,
   getSmoothStepPath,
   getBezierPath,
-  applyNodeChanges,
+  NodeChangeset,
   useReactFlow,
-  useStoreApi,
+  useReactFlowStoreApi,
   type Node,
   type Edge,
   type NodeProps,
@@ -707,16 +707,17 @@ function App() {
   const pendingFocus = useRef<{ id: string; previousGraph?: DisplayGraph } | undefined>(undefined);
   const measurementFrame = useRef<number | undefined>(undefined);
   const pendingMeasurements = useRef<NodeChange<ResourceNode>[]>([]);
-  const onNodesChange = useCallback((changes: NodeChange<ResourceNode>[]) => {
+  const onNodesChange = useCallback((changes: NodeChangeset<ResourceNode>) => {
     pendingMeasurements.current.push(
-      ...changes.filter((change) => change.type === 'dimensions' || change.type === 'position'),
+      ...changes.getByType('dimensions'),
+      ...changes.getByType('position'),
     );
     if (measurementFrame.current !== undefined || pendingMeasurements.current.length === 0) return;
     measurementFrame.current = requestAnimationFrame(() => {
-      const measurements = pendingMeasurements.current;
+      const measurements = new NodeChangeset(pendingMeasurements.current);
       pendingMeasurements.current = [];
       measurementFrame.current = undefined;
-      setNodes((current) => applyNodeChanges(measurements, current));
+      setNodes((current) => measurements.applyTo(current));
     });
   }, []);
   useEffect(
@@ -726,7 +727,7 @@ function App() {
     [],
   );
   const flow = useReactFlow<ResourceNode>();
-  const flowStore = useStoreApi<ResourceNode>();
+  const { optionsStore } = useReactFlowStoreApi<ResourceNode>();
   const [magnifierZoom, setMagnifierZoom] = useState<number>();
   const magnifierActive = magnifierZoom !== undefined;
   const magnifierZoomRef = useRef(magnifierZoom);
@@ -761,7 +762,7 @@ function App() {
   );
   const fitResource = (id: string) => {
     if (showSpatialRef.current) spatialControls.current?.fit([id]);
-    else fitView({ nodes: [{ id }], padding: 0.7, maxZoom: 1.2, duration: 450 });
+    else fitView({ nodes: [{ id }], padding: '20.59%', maxZoom: 1.2, duration: 450 });
   };
   useEffect(() => {
     if (!magnifierActive) return;
@@ -774,6 +775,21 @@ function App() {
   const canvas = useRef<HTMLDivElement>(null);
   const mousePan = useRef<MouseEvent | undefined>(undefined);
   useEffect(() => {
+    const onMouseDown = (event: MouseEvent) => {
+      // onMoveStart は少し動かすまで呼ばれないので、d3-zoom が押下を受け取る範囲を自分で見分ける。
+      // nopan でも、@xyflow/system の createFilter が中央ボタンのパンを例外で許す 4 種類の上なら記録する。
+      // panOnDrag の条件（Shift で無効になる場合など）は見ない。記録は中断時の後片付けだけに使うので、
+      // 余分に記録しても害はない。
+      if (!(event.target instanceof Element)) return;
+      if (!event.target.closest('.react-flow__renderer')) return;
+      const middlePan =
+        event.button === 1 &&
+        event.target.closest(
+          '.react-flow__node, .react-flow__edge, .react-flow__selection, .react-flow__nodesselection',
+        );
+      if (!middlePan && event.target.closest('.nopan')) return;
+      mousePan.current = event;
+    };
     const onMouseUp = (event: MouseEvent) => {
       if (event.button === mousePan.current?.button) mousePan.current = undefined;
     };
@@ -799,12 +815,14 @@ function App() {
       if (document.visibilityState === 'hidden') finishPan();
     };
     // d3-zoom がドラッグ開始時に登録する window の capture リスナーより先に処理する。
+    window.addEventListener('mousedown', onMouseDown, true);
     window.addEventListener('mouseup', onMouseUp, true);
     window.addEventListener('mousemove', onMouseMove, true);
     window.addEventListener('blur', finishPan);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       finishPan();
+      window.removeEventListener('mousedown', onMouseDown, true);
       window.removeEventListener('mouseup', onMouseUp, true);
       window.removeEventListener('mousemove', onMouseMove, true);
       window.removeEventListener('blur', finishPan);
@@ -834,7 +852,7 @@ function App() {
       if (!runningFit.current) return;
       deferredFit.current = runningFit.current;
       // 頼んだ移動は React Flow の中で次の描画を待つので、待っている分を取り消してから、動いている分を止める。
-      flowStore.setState({ fitViewQueued: false, fitViewOptions: undefined });
+      optionsStore.setState({ fitViewQueued: false, fitViewOptions: undefined });
       void flow.setViewport(viewport);
     };
     const onWheel = () => {
@@ -879,7 +897,7 @@ function App() {
       window.removeEventListener('pointercancel', onPointerEnd, true);
       window.removeEventListener('blur', release);
     };
-  }, [flow, flowStore, fitView]);
+  }, [flow, optionsStore, fitView]);
   const displayOptionsAnchor = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!filtersOpen) return;
@@ -1225,7 +1243,7 @@ function App() {
     }
     const frame = requestAnimationFrame(() => {
       autoFitContext.current = context;
-      fitView({ padding: lastLayout?.compact ? 0.06 : 0.14, duration: 250 });
+      fitView({ padding: lastLayout?.compact ? '2.83%' : '6.14%', duration: 250 });
       // 3D は全体を収めると名札が読めないほど縮むため、読める大きさを優先する。
       // 配管や注記まで含めた全体は「全体」ボタンで表示する。
       spatialControls.current?.showInitial();
@@ -1857,7 +1875,8 @@ function App() {
     if (!tourConnection) return;
     const ids = [tourConnection.source, tourConnection.target];
     if (showSpatialRef.current) spatialControls.current?.fit(ids);
-    else fitView({ nodes: ids.map((id) => ({ id })), padding: 0.5, maxZoom: 1.2, duration: 450 });
+    else
+      fitView({ nodes: ids.map((id) => ({ id })), padding: '16.67%', maxZoom: 1.2, duration: 450 });
   };
   const closeWizard = () => {
     setWizardOpen(false);
@@ -2690,10 +2709,8 @@ function App() {
             </aside>
           )}
           <ReactFlow<ResourceNode>
-            onMoveStart={(event) => {
-              if (event instanceof MouseEvent && event.type === 'mousedown')
-                mousePan.current = event;
-            }}
+            // 画面は明るい配色だけなので、OS の暗い配色に合わせさせない。
+            forceColorMode="light"
             nodes={renderedNodes.map((node) => ({
               ...node,
               draggable: editLayout && !scope && node.data.resource.type !== 'note',

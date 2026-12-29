@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   update:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # 全ブラウザーテストを 1 台で流す。CI の 3 分割の合計は 2 ワーカーで 22〜32 分、ほかの手順に約 5 分かかる。
     timeout-minutes: 60
     env:

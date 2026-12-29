@@ -1,6 +1,11 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { Readable } from 'node:stream';
 import { buildMessages, validateDraft, parseDraftResponse } from '../src/assistant/contract.js';
 import {
   loadRepository,
@@ -8,6 +13,7 @@ import {
   repositoryFilePriority,
   redactSource,
 } from '../src/assistant/repository.js';
+import { githubCLIFetch, handleRepositoryRequest } from '../src/assistant/server.js';
 import {
   parseDSL,
   validateDiagram,
@@ -188,54 +194,260 @@ it('リポジトリはcommitで固定し、関連ファイルだけを読み取�
   await assert.rejects(() => loadRepository(snapshot.url, '', '../secret', undefined, fetcher));
 });
 
+async function requestRepository(
+  method: string,
+  origin: string | undefined,
+  body = '{}',
+  host = '127.0.0.1:5194',
+) {
+  const req = Object.assign(Readable.from([body]), {
+    url: '/api/repository',
+    method,
+    headers: { origin, host },
+  });
+  let status = 0,
+    result = '';
+  const res = {
+    writableEnded: false,
+    on() {
+      return this;
+    },
+    writeHead(code: number) {
+      status = code;
+      return this;
+    },
+    end(value: string) {
+      result = value;
+      this.writableEnded = true;
+    },
+  };
+  await handleRepositoryRequest(
+    req as unknown as import('node:http').IncomingMessage,
+    res as unknown as import('node:http').ServerResponse,
+  );
+  return { status, result };
+}
+
 it('認証付きローカルAPIは外部Origin・GET・過大入力・別ホストを拒否する', async () => {
-  const { Readable } = await import('node:stream');
-  const { handleRepositoryRequest } = await import('../src/assistant/server.js');
-  async function request(
-    method: string,
-    origin: string | undefined,
-    body = '{}',
-    host = '127.0.0.1:5194',
-  ) {
-    const req = Object.assign(Readable.from([body]), {
-      url: '/api/repository',
-      method,
-      headers: { origin, host },
-    });
-    let status = 0,
-      result = '';
-    const res = {
-      writableEnded: false,
-      on() {
-        return this;
-      },
-      writeHead(code: number) {
-        status = code;
-        return this;
-      },
-      end(value: string) {
-        result = value;
-        this.writableEnded = true;
-      },
-    };
-    await handleRepositoryRequest(
-      req as unknown as import('node:http').IncomingMessage,
-      res as unknown as import('node:http').ServerResponse,
-    );
-    return { status, result };
-  }
-  assert.equal((await request('POST', undefined)).status, 403);
-  assert.equal((await request('GET', 'http://127.0.0.1:5194')).status, 403);
-  assert.equal((await request('POST', 'https://evil.test')).status, 403);
+  assert.equal((await requestRepository('POST', undefined)).status, 403);
+  assert.equal((await requestRepository('GET', 'http://127.0.0.1:5194')).status, 403);
+  assert.equal((await requestRepository('POST', 'https://evil.test')).status, 403);
   assert.equal(
-    (await request('POST', 'http://evil.test:5194', '{}', 'evil.test:5194')).status,
+    (await requestRepository('POST', 'http://evil.test:5194', '{}', 'evil.test:5194')).status,
     403,
   );
-  assert.equal((await request('POST', 'http://127.0.0.1:5194', 'x'.repeat(4001))).status, 400);
   assert.equal(
-    (await request('POST', 'http://127.0.0.1:5194', '{"url":"https://evil.test/a/b"}')).status,
+    (await requestRepository('POST', 'http://127.0.0.1:5194', 'x'.repeat(4001))).status,
     400,
   );
+  assert.equal(
+    (await requestRepository('POST', 'http://127.0.0.1:5194', '{"url":"https://evil.test/a/b"}'))
+      .status,
+    400,
+  );
+});
+
+// execFileはshebangのスクリプトも.cmdも直接起動できないため、偽のghはWindowsで使えない。
+const fakeGhTest = { skip: process.platform === 'win32' };
+/** scriptは偽のghの本文。pathにAPIの経路が入る。 */
+async function withFakeGh(script: string, run: (dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'fake-gh-'));
+  const originalPath = process.env.PATH;
+  try {
+    writeFileSync(
+      join(dir, 'gh'),
+      `#!/usr/bin/env node\nconst fs = require('node:fs');\nconst path = process.argv[3];\n${script}`,
+      { mode: 0o755 },
+    );
+    process.env.PATH = `${dir}${delimiter}${originalPath}`;
+    await run(dir);
+  } finally {
+    process.env.PATH = originalPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const ghSecret = 'SECRET-IN-STDERR';
+
+it('gh経由の大規模リポジトリの応答を出力上限で失敗させない', fakeGhTest, async () => {
+  // GitHubの案内上限（7MB）を超える約8MBの再帰ツリー応答を返す。
+  await withFakeGh(
+    `process.stdout.write(JSON.stringify({ tree: Array.from({ length: 30000 }, (_, i) => ({ path: 'p'.repeat(250) + i })) }));`,
+    async () => {
+      const response = await githubCLIFetch('https://api.github.com/repos/a/b/git/trees/x');
+      assert.equal(response.status, 200);
+      assert.equal(((await response.json()) as { tree: unknown[] }).tree.length, 30000);
+    },
+  );
+});
+
+it('ghの出力が64MBを超えたら読み込みの失敗にし、無制限には受け取らない', fakeGhTest, async () => {
+  await withFakeGh(
+    `process.stdout.write(JSON.stringify({ content: 'x'.repeat(64000000) }));`,
+    async () => {
+      const response = await githubCLIFetch('https://api.github.com/repos/a/b');
+      assert.equal(response.status, 502);
+      assert.deepEqual(await response.json(), { message: 'GitHubの応答を読み込めませんでした。' });
+    },
+  );
+});
+
+for (const [stderr, status, message] of [
+  ['gh: Bad credentials (HTTP 401)', 401, 'GitHubの認証・権限を確認してください。'],
+  ['gh: Forbidden (HTTP 403)', 403, 'GitHubの認証・権限を確認してください。'],
+  ['gh: Not Found (HTTP 404)', 404, 'GitHubの認証・権限を確認してください。'],
+  ['unexpected', 502, 'GitHubの応答を読み込めませんでした。'],
+] as const)
+  it(`ghの失敗「${stderr}」を${status}にし、ghの出力を応答へ含めない`, fakeGhTest, async () => {
+    await withFakeGh(
+      `process.stdout.write('${ghSecret}'); process.stderr.write('${stderr} ${ghSecret}'); process.exitCode = 1;`,
+      async () => {
+        const response = await githubCLIFetch('https://api.github.com/repos/a/b');
+        assert.equal(response.status, status);
+        assert.deepEqual(await response.json(), { message });
+        const local = await requestRepository(
+          'POST',
+          'http://127.0.0.1:5194',
+          '{"url":"https://github.com/a/b"}',
+        );
+        assert.equal(local.status, 400);
+        assert.equal(local.result.includes(ghSecret), false);
+      },
+    );
+  });
+
+it('ghが未ログインなら認証なしの読み取りに1回だけ切り替える', fakeGhTest, async (t) => {
+  const direct = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response('{}', { status: 401 }),
+  );
+  await withFakeGh(
+    `process.stderr.write('To get started with GitHub CLI, please run:  gh auth login'); process.exitCode = 4;`,
+    async () => {
+      const response = await githubCLIFetch('https://api.github.com/repos/a/b');
+      assert.equal(response.status, 401);
+      assert.equal(direct.mock.callCount(), 1);
+      assert.deepEqual(direct.mock.calls[0].arguments, [
+        'https://api.github.com/repos/a/b',
+        undefined,
+      ]);
+    },
+  );
+});
+
+// /repos/a/quick は直ちに404を返し、ほかはreleaseファイルができるまで待つ偽のgh。
+const waitingGh = `const finish = () => { process.stderr.write('HTTP 404'); process.exitCode = 1; };
+if (path === '/repos/a/quick') finish();
+else {
+  fs.writeFileSync(__dirname + '/started-' + process.pid, '');
+  const timer = setInterval(() => {
+    if (!fs.existsSync(__dirname + '/release')) return;
+    clearInterval(timer);
+    finish();
+  }, 20);
+}`;
+const loadLocal = (repo: string) =>
+  requestRepository('POST', 'http://127.0.0.1:5194', `{"url":"https://github.com/a/${repo}"}`);
+async function waitUntil(done: () => boolean | Promise<boolean>, message: string): Promise<void> {
+  const deadline = Date.now() + 10000;
+  while (!(await done())) {
+    assert.ok(Date.now() < deadline, message);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+const waitForTwoGh = (dir: string) =>
+  waitUntil(
+    () => readdirSync(dir).filter((name) => name.startsWith('started-')).length === 2,
+    '偽のghが2件起動しない',
+  );
+
+it('同時に読み込むリポジトリは2件までにし、終われば次を受け付ける', fakeGhTest, async () => {
+  await withFakeGh(waitingGh, async (dir) => {
+    const running = [loadLocal('b'), loadLocal('b')];
+    try {
+      await waitForTwoGh(dir);
+      const rejected = await loadLocal('quick');
+      assert.equal(rejected.status, 503);
+      assert.match(rejected.result, /読み込み中/);
+    } finally {
+      writeFileSync(join(dir, 'release'), '');
+      await Promise.all(running);
+    }
+    assert.deepEqual(
+      (await Promise.all(running)).map(({ status }) => status),
+      [400, 400],
+    );
+    assert.equal((await loadLocal('quick')).status, 400);
+  });
+});
+
+it('読み込み中にクライアントが切断したら、同時読み込みの枠を返す', fakeGhTest, async () => {
+  await withFakeGh(waitingGh, async (dir) => {
+    const handled: Promise<boolean>[] = [];
+    const server = createServer((req, res) => {
+      handled.push(handleRepositoryRequest(req, res));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const client = new AbortController();
+    const running = [1, 2].map(() =>
+      fetch(`${origin}/api/repository`, {
+        method: 'POST',
+        headers: { origin },
+        body: '{"url":"https://github.com/a/b"}',
+        signal: client.signal,
+      }).catch((error: Error) => error.name),
+    );
+    try {
+      await waitForTwoGh(dir);
+      assert.equal((await loadLocal('quick')).status, 503);
+      client.abort();
+      assert.deepEqual(await Promise.all(running), ['AbortError', 'AbortError']);
+      // releaseを作らないため、切断でghを止めない限り枠は空かない。
+      await waitUntil(
+        async () => (await loadLocal('quick')).status === 400,
+        '切断した読み込みの枠が空かない',
+      );
+    } finally {
+      client.abort();
+      writeFileSync(join(dir, 'release'), '');
+      await Promise.all(handled);
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
+
+it('読み込みが時間切れになったら中止し、同時読み込みの枠を返す', fakeGhTest, async (t) => {
+  // 全体の期限（2分）だけを手で進め、ghの期限などほかのタイマーは実時間のままにする。
+  const expire: (() => void)[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', ((callback: () => void, delay?: number) => {
+    if (delay !== 120000) return realSetTimeout(callback, delay);
+    expire.push(callback);
+    return realSetTimeout(() => {}, 0);
+  }) as typeof setTimeout);
+  await withFakeGh(waitingGh, async (dir) => {
+    const running = [loadLocal('b'), loadLocal('b')];
+    try {
+      await waitForTwoGh(dir);
+      assert.equal(expire.length, 2);
+      assert.equal((await loadLocal('quick')).status, 503);
+      for (const callback of expire.slice(0, 2)) callback();
+      // releaseを作らないため、期限でghを止めない限り枠は空かない。
+      await waitUntil(
+        async () => (await loadLocal('quick')).status === 400,
+        '時間切れの読み込みの枠が空かない',
+      );
+    } finally {
+      writeFileSync(join(dir, 'release'), '');
+      await Promise.all(running);
+    }
+    for (const { status, result } of await Promise.all(running)) {
+      assert.equal(status, 400);
+      assert.match(result, /読み込みを中止しました/);
+    }
+  });
 });
 
 it('Markdownで囲まれた完全なDSLは外枠だけ除去し、内部の不正な参照は拒否する', () => {
