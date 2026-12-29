@@ -1,5 +1,5 @@
 import { parse as parseTOML } from 'smol-toml';
-import ts from 'typescript';
+import ts from '@typescript/typescript6';
 import { parseDocument } from 'yaml';
 import { parseJSONC } from './jsonc.js';
 import type { RepositoryFile } from './contract.js';
