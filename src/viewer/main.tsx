@@ -777,8 +777,15 @@ function App() {
   useEffect(() => {
     const onMouseDown = (event: MouseEvent) => {
       // onMoveStart は少し動かすまで呼ばれないので、d3-zoom が押下を受け取る範囲を自分で見分ける。
+      // @xyflow/system の createFilter と同じく、中央ボタンは部品や矢印の上なら nopan でもパンになる。
       if (!(event.target instanceof Element)) return;
-      if (!event.target.closest('.react-flow__renderer') || event.target.closest('.nopan')) return;
+      if (!event.target.closest('.react-flow__renderer')) return;
+      const middlePan =
+        event.button === 1 &&
+        event.target.closest(
+          '.react-flow__node, .react-flow__edge, .react-flow__selection, .react-flow__nodesselection',
+        );
+      if (!middlePan && event.target.closest('.nopan')) return;
       mousePan.current = event;
     };
     const onMouseUp = (event: MouseEvent) => {

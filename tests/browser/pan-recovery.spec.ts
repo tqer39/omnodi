@@ -102,3 +102,56 @@ test('動かす前に mouseup を取り逃しても、その後のマウス移�
   });
   expect(await transform(page)).toBe(before);
 });
+
+for (const offline of [false, true]) {
+  for (const interruption of ['missing-mouseup', 'blur'] as const) {
+    test(`配置の移動中に部品から中央ボタンで始めたパンも中断後に止まる (${interruption}, ${offline ? 'HTML' : '開発画面'})`, async ({
+      page,
+      context,
+    }) => {
+      await page.addInitScript(() => {
+        window.addEventListener(
+          'mouseup',
+          (event) => {
+            if (document.documentElement.hasAttribute('data-drop-mouseup'))
+              event.stopImmediatePropagation();
+          },
+          true,
+        );
+      });
+      if (offline) await context.setOffline(true);
+      await page.goto(
+        offline
+          ? 'file://' + resolve('artifacts/aws.html')
+          : `http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`,
+      );
+      await expect(page.locator('.canvas-footer')).toContainText('19 要素');
+      await page.getByRole('button', { name: '配置を移動' }).click();
+      const node = page.locator('.react-flow__node[data-id="repository"]');
+      await expect(node).toHaveClass(/nopan/);
+      await page.locator('.react-flow__viewport').evaluate(async () => {
+        for (let frame = 0; frame < 35; frame++) await new Promise(requestAnimationFrame);
+      });
+      const bounds = (await node.boundingBox())!;
+      const start = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
+      const before = await transform(page);
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down({ button: 'middle' });
+      await page.mouse.move(start.x + 50, start.y + 30, { steps: 5 });
+      await expect.poll(() => transform(page)).not.toBe(before);
+      const panned = await transform(page);
+
+      if (interruption === 'blur') {
+        await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+        // フォーカス喪失は、ボタン解除を待たずにパンを終了させる。
+        await page.mouse.move(start.x + 70, start.y + 50, { steps: 3 });
+        expect(await transform(page)).toBe(panned);
+      }
+      await page.evaluate(() => document.documentElement.setAttribute('data-drop-mouseup', ''));
+      await page.mouse.up({ button: 'middle' });
+      await page.evaluate(() => document.documentElement.removeAttribute('data-drop-mouseup'));
+      await page.mouse.move(start.x + 100, start.y + 60, { steps: 5 });
+      expect(await transform(page)).toBe(panned);
+    });
+  }
+}
