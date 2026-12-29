@@ -1,15 +1,15 @@
 {
   "source": "https://github.com/lipis/flag-icons",
-  "version": "7.6.0",
+  "version": "7.10.0",
   "license": "MIT",
-  "download": "https://registry.npmjs.org/flag-icons/-/flag-icons-7.6.0.tgz",
-  "archiveSHA256": "99d6feb80562dcaa83700ef184094d7c7b6587cc216b3fab1546cb1643e611a9",
+  "download": "https://registry.npmjs.org/flag-icons/-/flag-icons-7.10.0.tgz",
+  "archiveSHA256": "c2d5c433157b9acc4b712559ad4333405f781d77be14925e787a8e5885d1872b",
   "path": "flags/4x3/",
   "files": [
     {
       "country": "JP",
       "file": "jp.svg",
-      "sha256": "bfea80baf9989383dc4bf7ca594ed95be0df0ff125bfc88d0bfa878eb0198022"
+      "sha256": "ffc08a35d9c1f9a07ee58767ee2706851df4ad8f155d06233e59e1cf9d22b85b"
     },
     {
       "country": "US",
@@ -19,42 +19,42 @@
     {
       "country": "CA",
       "file": "ca.svg",
-      "sha256": "345ec9dac057e203f1331b2d3f9f473789864edaee1182a26bc261356bcf72f1"
+      "sha256": "85b8f57e377a029a84fb6f4284d56f5073352a42d645a9ac9ee18e27aff39aff"
     },
     {
       "country": "BR",
       "file": "br.svg",
-      "sha256": "b0a912826c3ffd7287435ebed66e18fe058e992309c00dc10b430dd41a29ba91"
+      "sha256": "96657626b52d7171acd8a2bc5d479bdab3b26a36dffe9c82b2ca131131812904"
     },
     {
       "country": "MX",
       "file": "mx.svg",
-      "sha256": "9dbc8ad8b35e52ce7cb686d5cd93bd95e4c0dd8505c184186a740148ffd34901"
+      "sha256": "a69c2cc882900cde5fdb04b6baa89bcb365580d33152d4d00d572c79ebdb535e"
     },
     {
       "country": "CL",
       "file": "cl.svg",
-      "sha256": "bcf0ccdf0999a1cd82061202988e1f6088c2070e3e76794d67cb375ef325ef76"
+      "sha256": "885fd0cb60c9648b0038364557f8a2b2657249e985ab8896a6cbce263e97a594"
     },
     {
       "country": "GB",
       "file": "gb.svg",
-      "sha256": "c8be1e7208798a4ae692ee1e937065d498bb29e741943f6172b29118b8ed8066"
+      "sha256": "b00396451ed507f48a49d43bea036a3cc7f5ff176864b8d576d8c65ae4cc4e76"
     },
     {
       "country": "DE",
       "file": "de.svg",
-      "sha256": "efd480af5a154a7651f29da23ee0d09dbc892410fb4041898ddf8face336c575"
+      "sha256": "4452517b797ee06a3dadba55e5ee29f093ba794583d2261b3f21f416068d34e6"
     },
     {
       "country": "IE",
       "file": "ie.svg",
-      "sha256": "f82568d70bd1624ff7ce3ced8712a718a224ff2424fd2ade2da4339be3bba463"
+      "sha256": "94c1e5b74a8c86f661e3a89008c4a1e059e8f4ff39dcaae157aed139e48bd4be"
     },
     {
       "country": "FR",
       "file": "fr.svg",
-      "sha256": "a526851c372e3372b1596be71af355ea72b1650bbc4c06e6e2c226900d3de6cc"
+      "sha256": "423fc61d514309760d47c440679affa36d57b480147919b9cd88ebe1537792ef"
     },
     {
       "country": "IT",
@@ -64,12 +64,12 @@
     {
       "country": "ES",
       "file": "es.svg",
-      "sha256": "f9cfaff858e95f830733ade9591037b5322dfb5827a53b70956a3d190bb49b9a"
+      "sha256": "98b69843373abe0990aa308655dbb3b21207dc39110f218a3be9b11c7d8de936"
     },
     {
       "country": "SE",
       "file": "se.svg",
-      "sha256": "b3b5071e6c1d4a0e3db828bab5c7dfd68d0e90fcf3b25b15e9a2c4f96c1f79c9"
+      "sha256": "85c04670b0d7d26258a4f57bbba1bc12464add1d6be012c6aa03b319c5f17617"
     },
     {
       "country": "CH",
@@ -79,12 +79,12 @@
     {
       "country": "BE",
       "file": "be.svg",
-      "sha256": "d6aff6fa4c913404eafd53f91c0a9b240fcecaddc8f0ac2160d362e38469342c"
+      "sha256": "8eeae9e608cbfcdf174b4189bd2a4482c74eb71f3d8adf5147ca361319486a22"
     },
     {
       "country": "NL",
       "file": "nl.svg",
-      "sha256": "8f691f17fe70894537af8e92f2ca47761d353639b0defc15cbe561eb503ab010"
+      "sha256": "7640cc4158156d9c09d4248c8a271fd6857dd98818ca20f4e481ec4bebcb3356"
     },
     {
       "country": "FI",
@@ -94,17 +94,17 @@
     {
       "country": "PL",
       "file": "pl.svg",
-      "sha256": "06687a4b90fc00195d0795aea1c26a9f73f1b6ea6a76e358724b2f1f32b7c8f4"
+      "sha256": "5c3e6bebed4b984e2e50473961fffcd4d35c31b33c5ba732641a5010e103fa0e"
     },
     {
       "country": "NO",
       "file": "no.svg",
-      "sha256": "ceea17af051dceefd5759a824213eb40ac8a8095aa88a6874a7bbc8de637357a"
+      "sha256": "e15687acb9338c969671c498668b5b1e657063f493d4b79b37469f42259002c0"
     },
     {
       "country": "AT",
       "file": "at.svg",
-      "sha256": "c0e5cb3c1d59fd002afd6e2b0dd03787677ca3c9e7b2321f4af6d9e28256ebcd"
+      "sha256": "a1e9a2df086eabe5fd6844838f37a004b6d4cf10b2dd80b2f8b7133e500b74d2"
     },
     {
       "country": "DK",
@@ -114,42 +114,42 @@
     {
       "country": "AU",
       "file": "au.svg",
-      "sha256": "cbb2206c5e59a25d79228306af973666a191e163f0ae337681f447977e6edb18"
+      "sha256": "cc283bca048783fa28ce73bef2ce12144fcbfea5bfb79dd0c3b4044df7d20a4d"
     },
     {
       "country": "NZ",
       "file": "nz.svg",
-      "sha256": "794a2c8c09796090ab748a74bc35aed825e701eaddc46b138f300401ac9a25cd"
+      "sha256": "421e3f53e86b232c78b02e57ed7973f49c29cead61a2b7413105ce2ea4c059b4"
     },
     {
       "country": "IN",
       "file": "in.svg",
-      "sha256": "91185efa1a9b52cdc0e470712518efeefc4e4d6a6555bae9de997ba71885bb98"
+      "sha256": "a9d8de98258947650012da951adbf5d53ec583a7bea90734cc8324f06fc6f096"
     },
     {
       "country": "KR",
       "file": "kr.svg",
-      "sha256": "7a6cd5b51d0e2841ed8b79b1147ad8a66cf3c09f6344d4a63b5e4413ffa5d15b"
+      "sha256": "39c217eb3f69199af64bdd02f911ab09c09441efc254dec522a3730f01d2b76d"
     },
     {
       "country": "SG",
       "file": "sg.svg",
-      "sha256": "25de9044c2e2775f7ccf9c1df02dd02342f915715b22c43248452b7ae24079a5"
+      "sha256": "5e4819d5a6614d62f24a8aa5e058d47b70517a345a2b97b332846e9ddb3bc7fa"
     },
     {
       "country": "ID",
       "file": "id.svg",
-      "sha256": "5cd3acc4939dd7eae6318c8d75df8c0d1733f650e2504a2635b0dbf3dfabb040"
+      "sha256": "797ef5bcb15230b53ab97f79d29414c50560ceb9831f79e87dbf299ac2e50550"
     },
     {
       "country": "MY",
       "file": "my.svg",
-      "sha256": "bb30e84a099d2d9dc286ab091bdd40ae7a8e332eb49827f2df4f11803e613667"
+      "sha256": "eff6c5c51f5ae7079ffec3e0f22ab8275ea8b2685220c576d7cbb722ffe3af7a"
     },
     {
       "country": "TH",
       "file": "th.svg",
-      "sha256": "329cc0d520536d6eb4b9304105f23650c2d02bbdba8f8696e996dbf166de6f2e"
+      "sha256": "e3152829b43df1abc6cb8fceff842584013e3bb6b2d432c4cc0397f282e050b1"
     },
     {
       "country": "TW",
@@ -159,27 +159,27 @@
     {
       "country": "HK",
       "file": "hk.svg",
-      "sha256": "d9d142b2b97ec3b8190bff3802072c1b4f15573a679eead89a0ce59986dcad0c"
+      "sha256": "1d395203edf1912f0c786e4cb690c986a0403fc0b371ec3cced34e0730f1717b"
     },
     {
       "country": "ZA",
       "file": "za.svg",
-      "sha256": "1755a5e16f1c9f5120e4871e8454bdee663beb4fb4827012bcd02cb9044249c2"
+      "sha256": "1241edfec2cdf9085209ef67098f4dba6006cd7bd5aabf830a0702ac5da01832"
     },
     {
       "country": "BH",
       "file": "bh.svg",
-      "sha256": "7a519f58c9007731d70a975a48cc81fcf516ab52ab972f9739eace370431e0c2"
+      "sha256": "f44c5c2a9ccb8f7c094003953c9c203624f612b54ddc3c65544099e34dc7f043"
     },
     {
       "country": "AE",
       "file": "ae.svg",
-      "sha256": "3bc52a4aac7c6c68cd7c0a04013fa14f715abfe6958e7a6e3194f0793c9eb816"
+      "sha256": "cb1f0543c49ef1b0a1aead7ed1c4defe6214b6cad7f09831b429e9a685e0cd1c"
     },
     {
       "country": "IL",
       "file": "il.svg",
-      "sha256": "04a099ac4370b5e856f5f8d44ce0822ec47a6d3bc395a7d048d3a46d69274d68"
+      "sha256": "4cb4e0d15b4eca79881c53fe148008e2eb821ce996f362e45bba2a8ef11d9fa5"
     },
     {
       "country": "QA",
