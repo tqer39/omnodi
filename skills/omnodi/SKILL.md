@@ -172,7 +172,7 @@ node dist/cli.js html /path/to/design.infra --style agreement --out /path/to/sha
    grep -oFf /path/to/work/terms.txt /path/to/shared.html
    ```
 
-4. HTML を開き、部品と手順が出ていること、仮と未定が分かることを見る。開けなければ「画面は未確認」と伝える。
+4. 合意用の図は HTML を開き、部品と手順が出ていること、仮と未定が分かることを見る。構成図を SVG・PNG・PDF で渡すときは、渡すファイルそのものを開き、部品・線・文字・囲み・配置を見る。開けなければ「画面は未確認」と伝える。
 
 書き出しの選び方と画面の確かめ方は [渡し方](references/handoff.md) にある。
 
