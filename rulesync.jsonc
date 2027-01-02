@@ -1,5 +1,5 @@
 {
-  "$schema": "https://github.com/dyoshikawa/rulesync/releases/download/v36.0.2/config-schema.json",
+  "$schema": "https://github.com/dyoshikawa/rulesync/releases/download/v43.20.1/config-schema.json",
   "targets": {
     "devin": ["rules"],
     "codexcli": ["rules"],
