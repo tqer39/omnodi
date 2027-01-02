@@ -49,6 +49,7 @@ import {
   type NodeProps,
   type EdgeProps,
   type NodeChange,
+  getViewportForBounds,
   type FitViewOptions,
   type Viewport,
 } from '@xyflow/react';
@@ -760,6 +761,68 @@ function App() {
     },
     [flow],
   );
+  // 縮小地図は右下に重ねて出るので、全体表示で部品がその下に隠れるときは、図を左上に寄せ、
+  // どの部品も縮小地図にかからない範囲で一番大きく映す。余白を一辺ごと広げるより縮みが小さい。
+  const overviewPadding = (padding: `${number}%`): FitViewOptions<ResourceNode>['padding'] => {
+    const { domNode: pane, minZoom, maxZoom } = optionsStore.getState();
+    const map = pane?.querySelector('.react-flow__minimap')?.getBoundingClientRect();
+    const rect = pane?.getBoundingClientRect();
+    if (!rect?.width || !map?.width) return padding;
+    const shown = flow.getNodes().filter((node) => !node.hidden);
+    const parents = new Set(shown.map((node) => node.parentId));
+    // 中に部品を持つ境界の枠は、右下の角が空いていることが多いので、部品と畳んだ境界だけを見る。
+    const boxes = shown
+      .filter((node) => !parents.has(node.id))
+      .map((node) => flow.getNodesBounds([node.id]));
+    const bounds = flow.getNodesBounds(shown);
+    const gap = 8;
+    const mapLeft = map.left - rect.left - gap;
+    const mapTop = map.top - rect.top - gap;
+    const ratio = parseFloat(padding) / 100;
+    const base = {
+      top: Math.floor(rect.height * ratio),
+      right: Math.floor(rect.width * ratio),
+      bottom: Math.floor(rect.height * ratio),
+      left: Math.floor(rect.width * ratio),
+    };
+    const { x, y, zoom } = getViewportForBounds(
+      bounds,
+      rect.width,
+      rect.height,
+      minZoom,
+      maxZoom,
+      base,
+    );
+    const covers = (left: number, top: number, scale: number) =>
+      boxes.some(
+        (box) =>
+          left + (box.x + box.width - bounds.x) * scale > mapLeft &&
+          top + (box.y + box.height - bounds.y) * scale > mapTop,
+      );
+    if (!covers(x + bounds.x * zoom, y + bounds.y * zoom, zoom)) return padding;
+    // 左上に寄せると、倍率を下げるほど部品は右下の角から離れる。図の右端か下端が縮小地図の手前に収まる倍率から、
+    // 元の倍率までを二分探索し、どの部品もかからない一番大きい倍率を求める。
+    let low = Math.max(
+      minZoom,
+      Math.min(
+        zoom,
+        Math.max((mapLeft - base.left) / bounds.width, (mapTop - base.top) / bounds.height),
+      ),
+    );
+    let high = zoom;
+    if (!covers(base.left, base.top, high)) low = high;
+    for (let step = 0; low < high && step < 20; step++) {
+      const middle = (low + high) / 2;
+      if (covers(base.left, base.top, middle)) high = middle;
+      else low = middle;
+    }
+    return {
+      top: base.top,
+      left: base.left,
+      right: rect.width - base.left - bounds.width * low,
+      bottom: rect.height - base.top - bounds.height * low,
+    };
+  };
   const fitResource = (id: string) => {
     if (showSpatialRef.current) spatialControls.current?.fit([id]);
     else fitView({ nodes: [{ id }], padding: '20.59%', maxZoom: 1.2, duration: 450 });
@@ -1243,7 +1306,7 @@ function App() {
     }
     const frame = requestAnimationFrame(() => {
       autoFitContext.current = context;
-      fitView({ padding: lastLayout?.compact ? '2.83%' : '6.14%', duration: 250 });
+      fitView({ padding: overviewPadding(lastLayout?.compact ? '2.83%' : '6.14%'), duration: 250 });
       // 3D は全体を収めると名札が読めないほど縮むため、読める大きさを優先する。
       // 配管や注記まで含めた全体は「全体」ボタンで表示する。
       spatialControls.current?.showInitial();
@@ -1917,141 +1980,144 @@ function App() {
   }, [restoreHistory, wizardOpen]);
   return (
     <main className="app-shell" data-action-labels={showActionLabels}>
-      <header className="topbar">
-        <div className="brand-mark" aria-hidden="true">
-          ▧
+      <header className="app-header">
+        <div className="topbar">
+          <div className="brand-mark" aria-hidden="true">
+            ▧
+          </div>
+          <div className="brand">
+            <strong>Omnodi</strong>
+            <span>構造と流れを、見渡す。</span>
+          </div>
+          <div className="history-actions" role="group" aria-label="操作履歴">
+            <button
+              className="toolbar-button"
+              disabled={!history.past.length}
+              onClick={() => restoreHistory('undo')}
+              title="元に戻す（Ctrl / ⌘ + Z）"
+            >
+              <ActionLabel icon="undo">元に戻す</ActionLabel>
+            </button>
+            <button
+              className="toolbar-button"
+              disabled={!history.future.length}
+              onClick={() => restoreHistory('redo')}
+              title="やり直す（Ctrl / ⌘ + Shift + Z、Ctrl + Y）"
+            >
+              <ActionLabel icon="redo">やり直す</ActionLabel>
+            </button>
+          </div>
+          <div className="header-actions" role="group" aria-label="ファイル">
+            <button
+              ref={wizardOpener}
+              title="質問に答えて構成図の雛形を作る"
+              className="toolbar-button create-button"
+              aria-haspopup="dialog"
+              aria-expanded={wizardOpen}
+              onClick={() => {
+                setTour((current) => current && { ...current, playing: false });
+                setWizardOpen(true);
+              }}
+            >
+              <ActionLabel icon="create">新しく作る</ActionLabel>
+            </button>
+            <button
+              title="ファイルを開く"
+              className="toolbar-button"
+              onClick={() => upload.current?.click()}
+            >
+              <ActionLabel icon="open">ファイルを開く</ActionLabel>
+            </button>
+            <select
+              className="sample-picker"
+              aria-label="サンプル"
+              value=""
+              onChange={(event) => {
+                const sample = sampleGroups
+                  .flatMap((group) => group.samples)
+                  .find((item) => item.id === event.target.value);
+                if (!sample) return;
+                const parsed = parseDSL(sample.source);
+                if (parsed.diagram) acceptDiagram(parsed.diagram);
+              }}
+            >
+              <option value="">サンプルを表示</option>
+              {sampleGroups.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.samples.map((sample) => (
+                    <option key={sample.id} value={sample.id}>
+                      {sample.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <button
+              title="ダウンロード・印刷"
+              className="toolbar-button"
+              aria-expanded={exportOpen}
+              onClick={() => setExportOpen(!exportOpen)}
+            >
+              <ActionLabel icon="download">ダウンロード・印刷</ActionLabel>
+            </button>
+            <button
+              title="DSL を保存"
+              className="toolbar-button"
+              onClick={() => {
+                if (!diagram) return;
+                const data = serializeDSL(diagram);
+                const url = URL.createObjectURL(
+                  new Blob([data], { type: 'text/plain;charset=utf-8' }),
+                );
+                const anchor = document.createElement('a');
+                anchor.href = url;
+                anchor.download = 'diagram.infra';
+                anchor.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              }}
+            >
+              <ActionLabel icon="save">DSL を保存</ActionLabel>
+            </button>
+          </div>
+          <div className="header-actions" role="group" aria-label="編集・相談">
+            <button
+              title="脆弱性情報"
+              className={`toolbar-button ${cveOpen ? 'active' : ''}`}
+              aria-expanded={cveOpen}
+              onClick={() => setCveOpen(!cveOpen)}
+            >
+              <ActionLabel icon="shield">脆弱性情報</ActionLabel>
+            </button>
+            <button
+              title="DSL を編集"
+              className={`toolbar-button ${editorOpen ? 'active' : ''}`}
+              onClick={() => setEditorOpen(!editorOpen)}
+            >
+              <ActionLabel icon="code">DSL を編集</ActionLabel>
+            </button>
+            <button
+              title="チャット"
+              className={`toolbar-button ${chatOpen ? 'active' : ''}`}
+              aria-expanded={chatOpen}
+              onClick={() => setChatOpen(!chatOpen)}
+            >
+              <ActionLabel icon="chat">チャット</ActionLabel>
+            </button>
+          </div>
+          <input
+            ref={upload}
+            type="file"
+            accept=".infra,.dsl,.txt,.json"
+            hidden
+            onChange={(event) => {
+              void importFile(event.target.files?.[0]);
+            }}
+          />
         </div>
-        <div className="brand">
-          <strong>Omnodi</strong>
-          <span>構造と流れを、見渡す。</span>
-        </div>
+        {/* 操作の並びに挟むと数文字しか残らないため、題名は帯の下に1段取って全文を出す。 */}
         <div className="document-title" title={diagram?.title ?? '構成図'}>
           {diagram?.title ?? '構成図'}
         </div>
-        <div className="history-actions" role="group" aria-label="操作履歴">
-          <button
-            className="toolbar-button"
-            disabled={!history.past.length}
-            onClick={() => restoreHistory('undo')}
-            title="元に戻す（Ctrl / ⌘ + Z）"
-          >
-            <ActionLabel icon="undo">元に戻す</ActionLabel>
-          </button>
-          <button
-            className="toolbar-button"
-            disabled={!history.future.length}
-            onClick={() => restoreHistory('redo')}
-            title="やり直す（Ctrl / ⌘ + Shift + Z、Ctrl + Y）"
-          >
-            <ActionLabel icon="redo">やり直す</ActionLabel>
-          </button>
-        </div>
-        <div className="header-actions" role="group" aria-label="ファイル">
-          <button
-            ref={wizardOpener}
-            title="質問に答えて構成図の雛形を作る"
-            className="toolbar-button create-button"
-            aria-haspopup="dialog"
-            aria-expanded={wizardOpen}
-            onClick={() => {
-              setTour((current) => current && { ...current, playing: false });
-              setWizardOpen(true);
-            }}
-          >
-            <ActionLabel icon="create">新しく作る</ActionLabel>
-          </button>
-          <button
-            title="ファイルを開く"
-            className="toolbar-button"
-            onClick={() => upload.current?.click()}
-          >
-            <ActionLabel icon="open">ファイルを開く</ActionLabel>
-          </button>
-          <select
-            className="sample-picker"
-            aria-label="サンプル"
-            value=""
-            onChange={(event) => {
-              const sample = sampleGroups
-                .flatMap((group) => group.samples)
-                .find((item) => item.id === event.target.value);
-              if (!sample) return;
-              const parsed = parseDSL(sample.source);
-              if (parsed.diagram) acceptDiagram(parsed.diagram);
-            }}
-          >
-            <option value="">サンプルを表示</option>
-            {sampleGroups.map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {group.samples.map((sample) => (
-                  <option key={sample.id} value={sample.id}>
-                    {sample.label}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-          <button
-            title="ダウンロード・印刷"
-            className="toolbar-button"
-            aria-expanded={exportOpen}
-            onClick={() => setExportOpen(!exportOpen)}
-          >
-            <ActionLabel icon="download">ダウンロード・印刷</ActionLabel>
-          </button>
-          <button
-            title="DSL を保存"
-            className="toolbar-button"
-            onClick={() => {
-              if (!diagram) return;
-              const data = serializeDSL(diagram);
-              const url = URL.createObjectURL(
-                new Blob([data], { type: 'text/plain;charset=utf-8' }),
-              );
-              const anchor = document.createElement('a');
-              anchor.href = url;
-              anchor.download = 'diagram.infra';
-              anchor.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-            }}
-          >
-            <ActionLabel icon="save">DSL を保存</ActionLabel>
-          </button>
-        </div>
-        <div className="header-actions" role="group" aria-label="編集・相談">
-          <button
-            title="脆弱性情報"
-            className={`toolbar-button ${cveOpen ? 'active' : ''}`}
-            aria-expanded={cveOpen}
-            onClick={() => setCveOpen(!cveOpen)}
-          >
-            <ActionLabel icon="shield">脆弱性情報</ActionLabel>
-          </button>
-          <button
-            title="DSL を編集"
-            className={`toolbar-button ${editorOpen ? 'active' : ''}`}
-            onClick={() => setEditorOpen(!editorOpen)}
-          >
-            <ActionLabel icon="code">DSL を編集</ActionLabel>
-          </button>
-          <button
-            title="チャット"
-            className={`toolbar-button ${chatOpen ? 'active' : ''}`}
-            aria-expanded={chatOpen}
-            onClick={() => setChatOpen(!chatOpen)}
-          >
-            <ActionLabel icon="chat">チャット</ActionLabel>
-          </button>
-        </div>
-        <input
-          ref={upload}
-          type="file"
-          accept=".infra,.dsl,.txt,.json"
-          hidden
-          onChange={(event) => {
-            void importFile(event.target.files?.[0]);
-          }}
-        />
       </header>
       {exportOpen && (
         <section className="export-panel" aria-label="ダウンロード・印刷">

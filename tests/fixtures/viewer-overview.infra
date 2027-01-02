@@ -1,0 +1,45 @@
+diagram "架空の通販サイトの注文処理と在庫連携および配送手配までを一枚で見渡すための構成図（説明用の見本）" version=1 {
+  external.user user "利用者"
+  aws.alb alb "入口"
+  aws.ec2 svc0 "注文 API"
+  aws.rds db0 "注文 DB"
+  aws.ec2 svc1 "在庫 API"
+  aws.rds db1 "在庫 DB"
+  aws.ec2 svc2 "決済 API"
+  aws.rds db2 "決済 DB"
+  aws.ec2 svc3 "通知 API"
+  aws.rds db3 "通知 DB"
+  aws.ec2 svc4 "会員 API"
+  aws.rds db4 "会員 DB"
+  aws.ec2 svc5 "配送 API"
+  aws.rds db5 "配送 DB"
+  aws.ec2 svc6 "集計 API"
+  aws.rds db6 "集計 DB"
+  aws.ec2 svc7 "検索 API"
+  aws.rds db7 "検索 DB"
+  aws.ec2 svc8 "問合せ API"
+  aws.rds db8 "問合せ DB"
+  aws.ec2 svc9 "ポイント API"
+  aws.rds db9 "ポイント DB"
+  user -> alb
+  alb -> svc0
+  svc0 -> db0
+  alb -> svc1
+  svc1 -> db1
+  alb -> svc2
+  svc2 -> db2
+  alb -> svc3
+  svc3 -> db3
+  alb -> svc4
+  svc4 -> db4
+  alb -> svc5
+  svc5 -> db5
+  alb -> svc6
+  svc6 -> db6
+  alb -> svc7
+  svc7 -> db7
+  alb -> svc8
+  svc8 -> db8
+  alb -> svc9
+  svc9 -> db9
+}

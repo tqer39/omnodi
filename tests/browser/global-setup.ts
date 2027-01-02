@@ -30,6 +30,14 @@ export default function globalSetup(): void {
       `artifacts/${name}.html`,
     ]);
   }
+  // 長い題名と右下に部品が来る縦長の配置で、上の帯と全体表示を確かめる架空の図。
+  execFileSync(process.execPath, [
+    'dist/cli.js',
+    'html',
+    'tests/fixtures/viewer-overview.infra',
+    '--out',
+    'artifacts/viewer-overview.html',
+  ]);
   // fullyParallel の beforeAll は複数ワーカーで再実行されるため、共有出力もここで一度だけ作る。
   for (const [format, options] of [
     ['png', ['--scale', '0.5']],
