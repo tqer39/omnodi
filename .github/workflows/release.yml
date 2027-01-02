@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: '2026.12.11'
+          version: '2026.12.12'
           install_args: node
           cache: false
       - name: main CI・版・日本語ノートを確認しタグを作成
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: '2026.12.11'
+          version: '2026.12.12'
           install_args: node
           cache: false
       - name: 認証付きで既存の版を照合し再利用を判断
@@ -117,7 +117,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: '2026.12.11'
+          version: '2026.12.12'
           install_args: node
           cache: false
       - run: mise run install
@@ -149,7 +149,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: '2026.12.11'
+          version: '2026.12.12'
           install_args: node
           cache: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

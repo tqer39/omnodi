@@ -111,7 +111,7 @@ GHCR パッケージは Public で公開済みです。`0.4.0` と `latest` を�
 
 ## 開発環境での起動
 
-mise を導入し、リポジトリを clone したディレクトリで実行します。Node.js 26.15.1、Python 3.15.3、Lefthook 2.3.2 は mise が管理します。
+mise を導入し、リポジトリを clone したディレクトリで実行します。Node.js 26.15.1、Python 3.15.3、Lefthook 2.3.3 は mise が管理します。
 
 ```bash
 mise run setup
