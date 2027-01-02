@@ -8,12 +8,13 @@ SKILL.md の手順 7 で、書き出しを選ぶときと、画面を確かめ�
 | --------------------------- | ------------ | ----------------------------------------------------------------------------------------- |
 | `agreement`                 | 見て合意する | `html design.infra --style agreement --out shared.html`                                   |
 | `agreement`                 | 資料に貼る   | `svg design.infra --style agreement --chapter ID --perspective network --out network.svg` |
-| `architecture`・`aws-board` | 見て確かめる | `html design.infra --out actual.html`                                                     |
-| `architecture`・`aws-board` | 資料に貼る   | `svg design.infra --out actual.svg` か `png design.infra --out actual.png`                |
+| `architecture`・`aws-board` | 読む・貼る   | `svg design.infra --out actual.svg` か `png design.infra --out actual.png`                |
+| `architecture`・`aws-board` | 図を触る     | `html design.infra --out actual.html`                                                     |
 | `architecture`・`aws-board` | 印刷する     | `pdf design.infra --out actual.pdf --paper A3 --orientation landscape`                    |
 
 - 合意用の図に `--style agreement` を付けないと、書き出さずに終了コード 1 で終わる。`png` と `pdf` は `--style agreement` を受け付けない。PDF が要るなら、HTML を開いてブラウザーで印刷する。
 - HTML は 1 つのファイルで、通信なしで開ける。すべての章と観点を含むので、`--perspective` や `--chapter` で最初の表示を変えても、ほかの内容は除かれない。
+- 構成図の HTML は編集画面で、ボタン・サンプルの一覧・右の欄も出る。読むだけの人には SVG か PNG を渡す。
 - SVG は、選んだ章と観点の 1 枚だけである。合意用の SVG には Playwright と Chromium が要る。`code` が `cli.unavailable` なら、HTML の画面のメニューから書き出す。
 - `--perspective` には、その章に手順がある観点だけを指定できる。
 

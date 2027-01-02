@@ -69,7 +69,7 @@ node dist/cli.js import /path/to/repo --root . --json /path/to/plan.json --out /
 4. 合意用の図では、すべての手順に 2 つの文を書く。`simpleDescription` は用語を知らない人向けに、誰が何をして何が起きるか。専門用語、製品名、英字の略語（API、DB、HTTPS など）は、部品名に入っているものも言い換え、括弧で添えることもしない。`description` はエンジニア向けに、相手・方式・確かめる内容・失敗時の応答（決まっていなければ「未定」）。
 5. 通す手順は `intent=allow`、止める手順は `intent=block`。止めると決まっている通信は必ず描く。
 
-書き方の例は [合意用の図](references/agreement.md)、設定値と AWS のアイコンは [詳細](references/parameters.md)、途中で結果が分かれる流れは [分岐](references/branch.md) にある。手順がコードのどこに当たるかは、頼まれたときだけ [コードとの対応](references/source-trace.md) を読んで書く。
+書き方の例は [合意用の図](references/agreement.md)、設定値と AWS のアイコンは [詳細](references/parameters.md)、途中で結果が分かれる流れは [分岐](references/branch.md)、構成図の箱の中の文・線の名前・囲み・配置は [構成図の書き方](references/architecture.md) にある。手順がコードのどこに当たるかは、頼まれたときだけ [コードとの対応](references/source-trace.md) を読んで書く。
 
 ## 3. 検証が通るまで直す
 
@@ -154,10 +154,10 @@ node dist/cli.js compare /path/to/before.infra /path/to/design.infra --format js
 node dist/cli.js html /path/to/design.infra --style agreement --out /path/to/shared.html --format json
 ```
 
-| 図                          | 渡すもの                                                                                            |
-| --------------------------- | --------------------------------------------------------------------------------------------------- |
-| `agreement`                 | HTML。資料に貼るなら、章と観点ごとの SVG（`svg --style agreement`）。PNG と PDF は CLI では作れない |
-| `architecture`・`aws-board` | HTML。資料に貼るなら `svg`・`png`、印刷なら `pdf`                                                   |
+| 図                          | 渡すもの                                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `agreement`                 | HTML。資料に貼るなら、章と観点ごとの SVG（`svg --style agreement`）。PNG と PDF は CLI では作れない                    |
+| `architecture`・`aws-board` | 読むだけの人には `svg`・`png`、印刷なら `pdf`。`html` は編集画面で、ボタンやサンプルの一覧も出るので、図を触る人に渡す |
 
 渡す前に、次を確かめる。
 
