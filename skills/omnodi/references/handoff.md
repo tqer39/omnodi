@@ -8,12 +8,14 @@ SKILL.md の手順 7 で、書き出しを選ぶときと、画面を確かめ�
 | --------------------------- | ------------ | ----------------------------------------------------------------------------------------- |
 | `agreement`                 | 見て合意する | `html design.infra --style agreement --out shared.html`                                   |
 | `agreement`                 | 資料に貼る   | `svg design.infra --style agreement --chapter ID --perspective network --out network.svg` |
-| `architecture`・`aws-board` | 見て確かめる | `html design.infra --out actual.html`                                                     |
-| `architecture`・`aws-board` | 資料に貼る   | `svg design.infra --out actual.svg` か `png design.infra --out actual.png`                |
+| `architecture`・`aws-board` | 読む・貼る   | `svg design.infra --out actual.svg` か `png design.infra --out actual.png`                |
+| `architecture`・`aws-board` | 図を触る     | `html design.infra --out actual.html`                                                     |
 | `architecture`・`aws-board` | 印刷する     | `pdf design.infra --out actual.pdf --paper A3 --orientation landscape`                    |
 
 - 合意用の図に `--style agreement` を付けないと、書き出さずに終了コード 1 で終わる。`png` と `pdf` は `--style agreement` を受け付けない。PDF が要るなら、HTML を開いてブラウザーで印刷する。
 - HTML は 1 つのファイルで、通信なしで開ける。すべての章と観点を含むので、`--perspective` や `--chapter` で最初の表示を変えても、ほかの内容は除かれない。
+- 構成図の HTML は編集画面で、ボタン・サンプルの一覧・右の欄も出る。読むだけの人には SVG か PNG を渡す。
+- `subnets=[...]` で置いた部品からサブネットへの配置の線は、既定の SVG・PNG・PDF には出ない。静止画では表示を切り替えられないので、サブネットや AZ への配置を見せたいときは `--view network` を付ける。
 - SVG は、選んだ章と観点の 1 枚だけである。合意用の SVG には Playwright と Chromium が要る。`code` が `cli.unavailable` なら、HTML の画面のメニューから書き出す。
 - `--perspective` には、その章に手順がある観点だけを指定できる。
 
@@ -62,7 +64,7 @@ SKILL.md の手順 7 で、書き出しを選ぶときと、画面を確かめ�
 
 ## 画面を確かめる
 
-HTML を開いて、次を見る。見ていないものは「画面は未確認」と伝える。
+合意用の図の HTML を開いて、次を見る。見ていないものは「画面は未確認」と伝える。
 
 1. 章と観点を切り替え、部品と手順が出ていること。手順のない観点は薄く、選べない。要望にない認証や接続を、4 観点を埋めるために作らない。
 2. 「やさしく」と「くわしく」で文が替わり、それぞれの読み手に合うこと。
@@ -71,6 +73,12 @@ HTML を開いて、次を見る。見ていないものは「画面は未確認
 5. 印や表を付けたなら、点検の結果と同じ部品に付いていること。
 
 ループ、説明の幅、描き足しは画面の操作で、`.infra` には書かない。
+
+構成図（`architecture`・`aws-board`）を SVG・PNG・PDF で渡すときは、編集画面の HTML ではなく、渡すファイルそのものを開いて次を見る。HTML とは向きや囲みの出方が違うことがある。
+
+1. 部品と線がすべて出ていて、部品名・線の名前・箱の中の文が切れずに読めること。
+2. `overlay` の囲みと `note` が、意図した部品に付いていること。
+3. `--view` で選んだ向きと、`fixed` で決めた位置になっていること。PDF はすべてのページを見る。
 
 開き方は環境に合わせる。
 

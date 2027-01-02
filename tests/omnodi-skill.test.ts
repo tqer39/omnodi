@@ -122,6 +122,18 @@ test('SKILL.md は短く、手順は 0 から 7 まで順に並び、書いた�
   );
 });
 
+test('構成図の書き方の例は、誤りも注意もなく読め、表の書き方を使っている', () => {
+  const [source] = extractExamples(readFileSync(`${root}/references/architecture.md`, 'utf8'));
+  const parsed = parseDSL(source);
+  assert.deepEqual(parsed.diagnostics, []);
+  const diagram = parsed.diagram!;
+  assert.equal(
+    diagram.resources.find((resource) => resource.id === 'stock')?.attributes.stereotype,
+    '処理',
+  );
+  assert.equal(diagram.views.find((view) => view.id === 'tall')?.direction, 'DOWN');
+});
+
 test('渡す前の検索は、取り込んだすべてのアドレスを部品の名前まで拾う', () => {
   const skill = readFileSync(`${root}/SKILL.md`, 'utf8');
   const pattern = /grep -ohE '([^']+)' \/path\/to\/work\/model\.json/.exec(skill);
@@ -135,6 +147,81 @@ test('渡す前の検索は、取り込んだすべてのアドレスを部品�
     assert.deepEqual(found(JSON.stringify(address)), terms);
   // 図の種別と読み取りの状態を、アドレスとして拾わない。
   assert.deepEqual(found('"type": "aws.ec2", "instance_type": "t3.micro"'), []);
+});
+
+test('渡す前の検索は、読めないファイルや 2 つ以上のファイルを不検出にしない', () => {
+  // CLI の実出力での検索は、組み立て済みの雛形と Chromium が要るので tests/browser/omnodi-skill.spec.ts で確かめる。
+  const skill = readFileSync(`${root}/SKILL.md`, 'utf8');
+  const line = /^ *node -e '(.+)' \/path\/to\/work\/terms\.txt \/path\/to\/shared\.svg$/m.exec(
+    skill,
+  );
+  assert.ok(line);
+  const dir = mkdtempSync(join(tmpdir(), 'omnodi-terms-'));
+  try {
+    const terms = join(dir, 'terms.txt');
+    const empty = join(dir, 'empty.txt');
+    const clean = join(dir, 'clean.svg');
+    const found = join(dir, 'found.svg');
+    writeFileSync(terms, 'fictional&.tf\n');
+    writeFileSync(empty, '');
+    const blank = join(dir, 'blank.txt');
+    writeFileSync(blank, ' \r\n\t\n');
+    writeFileSync(clean, '<svg><text>web &lt;a&gt;</text></svg>');
+    writeFileSync(found, '<svg><text>fictional&amp;.tf</text></svg>');
+    const search = (...args: string[]) => {
+      const run = spawnSync(process.execPath, ['-e', line[1], ...args], { encoding: 'utf8' });
+      return { status: run.status, out: run.stdout.trim() };
+    };
+    assert.deepEqual(search(terms, clean), { status: 0, out: 'none found' });
+    assert.deepEqual(search(terms, found), { status: 1, out: 'fictional&.tf' });
+    // CRLF で保存した一覧でも、行末の CR を語に含めずに見つける。空白だけの行は語にしない。
+    const crlf = join(dir, 'crlf.txt');
+    writeFileSync(crlf, 'fictional&.tf\r\n \t\r\n\r\n');
+    assert.deepEqual(search(crlf, found), { status: 1, out: 'fictional&.tf' });
+    assert.deepEqual(search(crlf, clean), { status: 0, out: 'none found' });
+    // 先頭の BOM、CR だけの改行、末尾の改行なしでも、最初と最後の語を見つける。
+    const bom = join(dir, 'bom.txt');
+    writeFileSync(bom, '\uFEFFfictional&.tf\rother.tf\rlast.tf');
+    const both = join(dir, 'both.svg');
+    writeFileSync(both, '<svg><text>fictional&amp;.tf last.tf</text></svg>');
+    assert.deepEqual(search(bom, both), { status: 1, out: 'fictional&.tf\nlast.tf' });
+    assert.deepEqual(search(bom, clean), { status: 0, out: 'none found' });
+    // NFC と NFD の違いでは見落とさない。
+    const kana = 'fictionalガ.tf';
+    const nfdTerms = join(dir, 'nfd.txt');
+    const nfcTerms = join(dir, 'nfc.txt');
+    const nfcFile = join(dir, 'nfc.svg');
+    const nfdFile = join(dir, 'nfd.svg');
+    writeFileSync(nfdTerms, `${kana.normalize('NFD')}\n`);
+    writeFileSync(nfcTerms, `${kana.normalize('NFC')}\n`);
+    writeFileSync(nfcFile, `<svg><text>${kana.normalize('NFC')}</text></svg>`);
+    writeFileSync(nfdFile, `<svg><text>${kana.normalize('NFD')}</text></svg>`);
+    assert.equal(search(nfdTerms, nfcFile).status, 1);
+    assert.equal(search(nfcTerms, nfdFile).status, 1);
+    // 名前の中の CR は、描画で LF に変わっても、前後を別々に探して見つける。
+    const crName = join(dir, 'cr-name.txt');
+    const lfFile = join(dir, 'lf.svg');
+    writeFileSync(crName, 'fictional\rprivate.tf\n');
+    writeFileSync(lfFile, '<svg><text>fictional\nprivate.tf</text></svg>');
+    assert.equal(search(crName, lfFile).status, 1);
+    // UTF-8 でない一覧（UTF-16）は、読めた語がなくても通さない。
+    const utf16 = join(dir, 'utf16.txt');
+    writeFileSync(utf16, Buffer.from('\uFEFFfictional&.tf\r\n', 'utf16le'));
+    for (const args of [
+      [terms, join(dir, 'missing.svg')],
+      [empty, clean],
+      [blank, clean],
+      [utf16, clean],
+      [terms, clean, found],
+      [terms],
+    ]) {
+      const result = search(...args);
+      assert.notEqual(result.status, 0, args.join(' '));
+      assert.notEqual(result.out, 'none found', args.join(' '));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('CRLF の checkout でもスキルのメタデータと実行可能な DSL 例を読める', () => {
