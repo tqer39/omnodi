@@ -164,6 +164,8 @@ test('渡す前の検索は、読めないファイルや 2 つ以上のファ�
     const found = join(dir, 'found.svg');
     writeFileSync(terms, 'fictional&.tf\n');
     writeFileSync(empty, '');
+    const blank = join(dir, 'blank.txt');
+    writeFileSync(blank, ' \r\n\t\n');
     writeFileSync(clean, '<svg><text>web &lt;a&gt;</text></svg>');
     writeFileSync(found, '<svg><text>fictional&amp;.tf</text></svg>');
     const search = (...args: string[]) => {
@@ -172,9 +174,15 @@ test('渡す前の検索は、読めないファイルや 2 つ以上のファ�
     };
     assert.deepEqual(search(terms, clean), { status: 0, out: 'none found' });
     assert.deepEqual(search(terms, found), { status: 1, out: 'fictional&.tf' });
+    // CRLF で保存した一覧でも、行末の CR を語に含めずに見つける。空白だけの行は語にしない。
+    const crlf = join(dir, 'crlf.txt');
+    writeFileSync(crlf, 'fictional&.tf\r\n \t\r\n\r\n');
+    assert.deepEqual(search(crlf, found), { status: 1, out: 'fictional&.tf' });
+    assert.deepEqual(search(crlf, clean), { status: 0, out: 'none found' });
     for (const args of [
       [terms, join(dir, 'missing.svg')],
       [empty, clean],
+      [blank, clean],
       [terms, clean, found],
       [terms],
     ]) {

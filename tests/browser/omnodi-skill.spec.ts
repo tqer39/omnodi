@@ -146,8 +146,11 @@ test('渡す前の検索は、CLI が書き出した HTML と SVG で、文字�
   try {
     const terms = join(folder, 'terms.txt');
     writeFileSync(terms, `${names.join('\n')}\n`);
-    const search = (file: string) => {
-      const run = spawnSync(process.execPath, ['-e', line![1], terms, file], { encoding: 'utf8' });
+    // CRLF で保存した一覧も、同じ実出力で同じ結果になる。
+    const crlfTerms = join(folder, 'crlf-terms.txt');
+    writeFileSync(crlfTerms, `${names.join('\r\n')}\r\n`);
+    const search = (file: string, list = terms) => {
+      const run = spawnSync(process.execPath, ['-e', line![1], list, file], { encoding: 'utf8' });
       return { status: run.status, out: run.stdout.trim() };
     };
     const write = (source: string, kind: string, format: string) => {
@@ -161,11 +164,17 @@ test('渡す前の検索は、CLI が書き出した HTML と SVG で、文字�
     for (const [kind, text] of Object.entries(diagrams)) {
       const source = join(folder, `${kind}.infra`);
       writeFileSync(source, text);
-      for (const format of ['svg', 'html'])
-        expect(search(write(source, kind, format)), `${kind} ${format}`).toEqual({
-          status: 1,
-          out: names.join('\n'),
-        });
+      for (const format of ['svg', 'html']) {
+        const out = write(source, kind, format);
+        for (const [list, eol] of [
+          [terms, 'LF'],
+          [crlfTerms, 'CRLF'],
+        ])
+          expect(search(out, list), `${kind} ${format} ${eol}`).toEqual({
+            status: 1,
+            out: names.join('\n'),
+          });
+      }
     }
     // 語のない図は通す。
     for (const [kind, source] of [
