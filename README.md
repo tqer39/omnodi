@@ -528,7 +528,7 @@ LLMへは秘密値を含まない引数受け渡し位置と解決数を、既�
 ## AI 開発ルール
 
 共通ルールは `.rulesync/rules/overview.md` にまとめています。
-`mise run rules:generate` で Codex、Claude Code、Devin、Copilot 向けに rulesync 36.0.2 から生成します。
+`mise run rules:generate` で Codex、Claude Code、Devin、Copilot 向けに rulesync 43.20.1 から生成します。
 Codex・Devin は共通の `AGENTS.md`、Copilot は `.github/copilot-instructions.md` を使います。
 Claude Code は `AGENTS.md` を読み込む構成とし、`includeRoot: false` で `CLAUDE.md` の出力を無効にしています。
 Claude Code の `AGENTS.md` 対応には v2.1.277 以降が必要です。
