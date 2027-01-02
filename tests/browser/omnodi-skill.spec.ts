@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,6 +99,84 @@ test('評価課題の手本から実際の CLI で書き出した HTML が検査
     await page.goto(pathToFileURL(output).href);
     await expect(page.locator('svg .world').first()).toBeVisible();
     await expect(page.locator('.node').filter({ hasText: '知らせの送信' }).first()).toBeVisible();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('渡す前の検索は、CLI が書き出した HTML と SVG で、文字参照風の名前や折り返しの語も見つける', () => {
+  const line = /^ *node -e '(.+)' \/path\/to\/work\/terms\.txt \/path\/to\/shared\.svg$/m.exec(
+    readFileSync('skills/omnodi/SKILL.md', 'utf8'),
+  );
+  expect(line).not.toBeNull();
+  // 架空の .tf の名前。&amp; と &#38; とタブは、戻し方を重ねると元の綴りと一致しなくなる。
+  const names = [
+    'fictional&.tf',
+    'fictional<private>.tf',
+    'fictional"private.tf',
+    "fictional'private.tf",
+    'fictional&amp;.tf',
+    'fictional&#38;.tf',
+    'fictional\tprivate.tf',
+    `example_service.${'fictional_long_resource_name_'.repeat(9)}end`,
+  ];
+  const quote = (text: string) => JSON.stringify(text);
+  const ids = names.map((_, index) => `c${index}`);
+  const diagrams = {
+    architecture: `diagram "架空の検索" {\n external.node item "架空の箱" display=list items=[${names.map(quote).join(',')}]\n}\n`,
+    agreement: [
+      'diagram "架空の合意検索" {',
+      ' agreement {',
+      '  component user "架空の利用者" role="利用者"',
+      ...names.map((name, index) => `  component ${ids[index]} ${quote(name)} role="受付"`),
+      '  flow flow1 "架空の流れ" {',
+      `   chapter first "架空の章" components=[user,${ids.join(',')}] {`,
+      ...ids.map(
+        (id) =>
+          `    step to_${id} user -> ${id} perspective=process action="依頼する" description="架空の依頼" simpleDescription="架空の依頼" intent=allow`,
+      ),
+      '   }',
+      '  }',
+      ' }',
+      '}',
+      '',
+    ].join('\n'),
+  };
+  const folder = mkdtempSync(join(tmpdir(), 'omnodi-skill-terms-'));
+  try {
+    const terms = join(folder, 'terms.txt');
+    writeFileSync(terms, `${names.join('\n')}\n`);
+    const search = (file: string) => {
+      const run = spawnSync(process.execPath, ['-e', line![1], terms, file], { encoding: 'utf8' });
+      return { status: run.status, out: run.stdout.trim() };
+    };
+    const write = (source: string, kind: string, format: string) => {
+      const out = join(folder, `${kind}.${format}`);
+      const style = kind === 'agreement' ? ['--style', 'agreement'] : [];
+      execFileSync(process.execPath, ['dist/cli.js', format, source, ...style, '--out', out], {
+        stdio: 'pipe',
+      });
+      return out;
+    };
+    for (const [kind, text] of Object.entries(diagrams)) {
+      const source = join(folder, `${kind}.infra`);
+      writeFileSync(source, text);
+      for (const format of ['svg', 'html'])
+        expect(search(write(source, kind, format)), `${kind} ${format}`).toEqual({
+          status: 1,
+          out: names.join('\n'),
+        });
+    }
+    // 語のない図は通す。
+    for (const [kind, source] of [
+      ['architecture', 'examples/architecture.infra'],
+      ['agreement', 'examples/agreement-audience.infra'],
+    ])
+      for (const format of ['svg', 'html'])
+        expect(search(write(source, kind, format)), `${kind} ${format} の語のない図`).toEqual({
+          status: 0,
+          out: 'none found',
+        });
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

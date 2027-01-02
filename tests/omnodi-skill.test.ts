@@ -122,6 +122,18 @@ test('SKILL.md は短く、手順は 0 から 7 まで順に並び、書いた�
   );
 });
 
+test('構成図の書き方の例は、誤りも注意もなく読め、表の書き方を使っている', () => {
+  const [source] = extractExamples(readFileSync(`${root}/references/architecture.md`, 'utf8'));
+  const parsed = parseDSL(source);
+  assert.deepEqual(parsed.diagnostics, []);
+  const diagram = parsed.diagram!;
+  assert.equal(
+    diagram.resources.find((resource) => resource.id === 'stock')?.attributes.stereotype,
+    '処理',
+  );
+  assert.equal(diagram.views.find((view) => view.id === 'tall')?.direction, 'DOWN');
+});
+
 test('渡す前の検索は、取り込んだすべてのアドレスを部品の名前まで拾う', () => {
   const skill = readFileSync(`${root}/SKILL.md`, 'utf8');
   const pattern = /grep -ohE '([^']+)' \/path\/to\/work\/model\.json/.exec(skill);
@@ -137,110 +149,33 @@ test('渡す前の検索は、取り込んだすべてのアドレスを部品�
   assert.deepEqual(found('"type": "aws.ec2", "instance_type": "t3.micro"'), []);
 });
 
-test('渡す前の検索は、CLI が書き出した HTML と SVG で、文字参照風の名前や折り返しの語も見つける', () => {
+test('渡す前の検索は、読めないファイルや 2 つ以上のファイルを不検出にしない', () => {
+  // CLI の実出力での検索は、組み立て済みの雛形と Chromium が要るので tests/browser/omnodi-skill.spec.ts で確かめる。
   const skill = readFileSync(`${root}/SKILL.md`, 'utf8');
   const line = /^ *node -e '(.+)' \/path\/to\/work\/terms\.txt \/path\/to\/shared\.svg$/m.exec(
     skill,
   );
   assert.ok(line);
-  // 架空の .tf の名前。&amp; と &#38; とタブは、戻し方を重ねると元の綴りと一致しなくなる。
-  const names = [
-    'fictional&.tf',
-    'fictional<private>.tf',
-    'fictional"private.tf',
-    "fictional'private.tf",
-    'fictional&amp;.tf',
-    'fictional&#38;.tf',
-    'fictional\tprivate.tf',
-    `example_service.${'fictional_long_resource_name_'.repeat(9)}end`,
-  ];
-  const quote = (text: string) => JSON.stringify(text);
-  const ids = names.map((_, index) => `c${index}`);
-  const diagrams = {
-    architecture: `diagram "架空の検索" {\n external.node item "架空の箱" display=list items=[${names.map(quote).join(',')}]\n}\n`,
-    agreement: [
-      'diagram "架空の合意検索" {',
-      ' agreement {',
-      '  component user "架空の利用者" role="利用者"',
-      ...names.map((name, index) => `  component ${ids[index]} ${quote(name)} role="受付"`),
-      '  flow flow1 "架空の流れ" {',
-      `   chapter first "架空の章" components=[user,${ids.join(',')}] {`,
-      ...ids.map(
-        (id) =>
-          `    step to_${id} user -> ${id} perspective=process action="依頼する" description="架空の依頼" simpleDescription="架空の依頼" intent=allow`,
-      ),
-      '   }',
-      '  }',
-      ' }',
-      '}',
-      '',
-    ].join('\n'),
-  };
   const dir = mkdtempSync(join(tmpdir(), 'omnodi-terms-'));
   try {
     const terms = join(dir, 'terms.txt');
-    writeFileSync(terms, `${names.join('\n')}\n`);
+    const empty = join(dir, 'empty.txt');
+    const clean = join(dir, 'clean.svg');
+    const found = join(dir, 'found.svg');
+    writeFileSync(terms, 'fictional&.tf\n');
+    writeFileSync(empty, '');
+    writeFileSync(clean, '<svg><text>web &lt;a&gt;</text></svg>');
+    writeFileSync(found, '<svg><text>fictional&amp;.tf</text></svg>');
     const search = (...args: string[]) => {
       const run = spawnSync(process.execPath, ['-e', line[1], ...args], { encoding: 'utf8' });
       return { status: run.status, out: run.stdout.trim() };
     };
-    const write = (source: string, kind: string, format: string) => {
-      const out = join(dir, `${kind}.${format}`);
-      const style = kind === 'agreement' ? ['--style', 'agreement'] : [];
-      const run = spawnSync(
-        process.execPath,
-        [
-          '--import',
-          'tsx',
-          'src/cli.ts',
-          format,
-          source,
-          ...style,
-          '--out',
-          out,
-          '--format',
-          'json',
-        ],
-        { encoding: 'utf8' },
-      );
-      assert.equal(run.status, 0, run.stderr);
-      return out;
-    };
-    for (const [kind, text] of Object.entries(diagrams)) {
-      const source = join(dir, `${kind}.infra`);
-      writeFileSync(source, text);
-      for (const format of ['svg', 'html'])
-        assert.deepEqual(
-          search(terms, write(source, kind, format)),
-          {
-            status: 1,
-            out: names.join('\n'),
-          },
-          `${kind} ${format}`,
-        );
-    }
-    // 語のない図は通す。
-    for (const [kind, source] of [
-      ['architecture', 'examples/architecture.infra'],
-      ['agreement', 'examples/agreement-audience.infra'],
-    ])
-      for (const format of ['svg', 'html'])
-        assert.deepEqual(
-          search(terms, write(source, kind, format)),
-          {
-            status: 0,
-            out: 'none found',
-          },
-          `${kind} ${format} の語のない図`,
-        );
-    // 読めない、語の一覧が空、渡すファイルが 2 つ以上のときは、none found を出さない。
-    const empty = join(dir, 'empty.txt');
-    writeFileSync(empty, '');
-    const clean = join(dir, 'architecture.svg');
+    assert.deepEqual(search(terms, clean), { status: 0, out: 'none found' });
+    assert.deepEqual(search(terms, found), { status: 1, out: 'fictional&.tf' });
     for (const args of [
       [terms, join(dir, 'missing.svg')],
       [empty, clean],
-      [terms, clean, join(dir, 'agreement.html')],
+      [terms, clean, found],
       [terms],
     ]) {
       const result = search(...args);
