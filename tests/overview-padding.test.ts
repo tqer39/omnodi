@@ -136,6 +136,38 @@ test('部品がちょうど縮小地図の手前に接する倍率を、計算�
   assert.ok(after.zoom > 0.169, String(after.zoom));
 });
 
+test('ある部品は倍率を上げるとかからなくなり、別の部品が上の倍率を妨げるときも、左の辺に接する倍率を選ぶ', () => {
+  // 縮小地図の位置は、関数の境界を調べるための合成。右下の部品は倍率 0.2 ではかかり、0.528 ではかからない。
+  const value = input([box(0, 0), box(900, 900), box(200, 400)], {
+    map: { left: 200, top: 200, right: 355, bottom: 300 },
+  });
+  assert.ok(minClearance(value, viewportOf(value, value.padding)) < 0);
+  const after = viewportOf(value, overviewPadding(value));
+  assert.ok(minClearance(value, after) >= 7, String(minClearance(value, after)));
+  // 接する倍率は約 0.4767。余白の丸めで 1px 分だけ小さくなってよい。
+  assert.ok(after.zoom > 0.475 && after.zoom <= 0.4767, String(after.zoom));
+});
+
+test('縮小地図の上の辺に接する倍率も選ぶ', () => {
+  // 上の例の縦と横を入れ替えた配置。
+  const value = input([box(0, 0), box(900, 900), box(400, 200)], {
+    width: 600,
+    height: 800,
+    map: { left: 200, top: 200, right: 300, bottom: 355 },
+  });
+  assert.ok(minClearance(value, viewportOf(value, value.padding)) < 0);
+  const after = viewportOf(value, overviewPadding(value));
+  assert.ok(minClearance(value, after) >= 7, String(minClearance(value, after)));
+  assert.ok(after.zoom > 0.475 && after.zoom <= 0.4767, String(after.zoom));
+});
+
+test('最小倍率で収まっても、探す範囲のどの倍率でもかかるときは、今の全体表示のままにする', () => {
+  // 探す範囲は 0.05〜約 0.05014 で、左上に寄せても右下の部品がずっと縮小地図にかかる。
+  const value = input([box(0, 0), box(13900, 9900)]);
+  assert.ok(minClearance(value, viewportOf(value, value.padding)) < 0);
+  assert.equal(overviewPadding(value), '6.14%');
+});
+
 test('縮小地図が画面を覆うほど小さい画面では、今の全体表示のままにする', () => {
   const value = input([box(0, 0)], {
     width: 100,

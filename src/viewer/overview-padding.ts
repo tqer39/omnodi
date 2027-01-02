@@ -41,8 +41,8 @@ const overlaps = (box: Rect, viewport: Viewport, area: Area, tolerance = 0) => {
 /**
  * 縮小地図は右下に重ねて出るので、全体表示で部品がその下に隠れるときは、図を左上に寄せ、
  * どの部品も縮小地図にかからない範囲で一番大きく映す余白を返す。余白を一辺ごと広げるより縮みが小さい。
- * かからないとき、また寄せても避けられないとき（図が最小倍率でも収まらない、縮小地図が画面を覆う）は、
- * 今までの余白をそのまま返す。
+ * かからないとき、図が最小倍率でも余白の内側に収まらないとき、候補がすべて駄目なとき（安全な倍率がない、
+ * 縮小地図が画面を覆う、丸めた後の位置で安全を確かめられない）は、今までの余白をそのまま返す。
  */
 export function overviewPadding(input: OverviewInput): OverviewInput['padding'] | Sides {
   const { padding, width, height, bounds, boxes, map, minZoom, maxZoom } = input;
