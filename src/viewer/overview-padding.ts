@@ -24,15 +24,17 @@ type Sides = { top: number; right: number; bottom: number; left: number };
 
 /** 縮小地図と部品の間に空ける幅。 */
 const gap = 8;
+/** 割り算と掛け算の誤差で、ちょうど接するだけの位置を重なりと見なさないための許容（px）。 */
+const slack = 1e-6;
 
-const overlaps = (box: Rect, viewport: Viewport, area: Area) => {
+const overlaps = (box: Rect, viewport: Viewport, area: Area, tolerance = 0) => {
   const left = viewport.x + box.x * viewport.zoom;
   const top = viewport.y + box.y * viewport.zoom;
   return (
-    left < area.right &&
-    left + box.width * viewport.zoom > area.left &&
-    top < area.bottom &&
-    top + box.height * viewport.zoom > area.top
+    left < area.right - tolerance &&
+    left + box.width * viewport.zoom > area.left + tolerance &&
+    top < area.bottom - tolerance &&
+    top + box.height * viewport.zoom > area.top + tolerance
   );
 };
 
@@ -68,37 +70,33 @@ export function overviewPadding(input: OverviewInput): OverviewInput['padding'] 
     right: map.right + gap,
     bottom: map.bottom + gap,
   };
-  // 図の右端か下端が縮小地図の手前で止まる倍率なら、どの部品もかからない。
-  const safe = Math.min(
-    fit,
-    Math.max((area.left - base.left) / bounds.width, (area.top - base.top) / bounds.height),
-  );
-  if (safe < minZoom) return padding;
-  // 部品ごとに、縮小地図にかかる倍率は開いた区間になる。その下端と、探す範囲の両端を候補にし、
-  // 大きい方から、どの部品もかからない最初の倍率を選ぶ。
   const at = (zoom: number): Viewport => ({
     x: base.left - bounds.x * zoom,
     y: base.top - bounds.y * zoom,
     zoom,
   });
+  // 左上に寄せると部品は倍率に比例して右下へ動くので、部品ごとに縮小地図にかかる倍率は開いた区間になる。
+  // かからない一番大きい倍率は、探す範囲の上限か、どれかの区間の下端（部品が左か上で接する倍率）になる。
   const starts = boxes.map((box) =>
     Math.max(
       (area.left - base.left) / (box.x + box.width - bounds.x),
       (area.top - base.top) / (box.y + box.height - bounds.y),
     ),
   );
-  const zoom = [fit, safe, ...starts]
-    .filter((value) => value >= safe && value <= fit)
-    .sort((a, b) => b - a)
-    .find((value) => !boxes.some((box) => overlaps(box, at(value), area)));
-  if (zoom === undefined) return padding;
-  // ライブラリは余白を整数に切り捨てるので、切り上げて渡し、倍率が求めた値を超えないようにする。
-  const sides = {
-    top: base.top,
-    left: base.left,
-    right: Math.ceil(width - base.left - bounds.width * zoom),
-    bottom: Math.ceil(height - base.top - bounds.height * zoom),
-  };
-  // 丸めた後の実際の位置でも、どの部品もかからないことを確かめる。
-  return hidden(view(sides)) ? padding : sides;
+  const candidates = [fit, ...starts]
+    .filter((zoom) => zoom >= minZoom && zoom <= fit)
+    .sort((a, b) => b - a);
+  for (const zoom of candidates) {
+    if (boxes.some((box) => overlaps(box, at(zoom), area, slack))) continue;
+    // ライブラリは余白を整数に切り捨てるので、切り上げて渡し、倍率が求めた値を超えないようにする。
+    const sides = {
+      top: base.top,
+      left: base.left,
+      right: Math.ceil(width - base.left - bounds.width * zoom - slack),
+      bottom: Math.ceil(height - base.top - bounds.height * zoom - slack),
+    };
+    // 丸めた後の実際の位置でも、どの部品もかからないことを確かめる。
+    if (!hidden(view(sides))) return sides;
+  }
+  return padding;
 }
