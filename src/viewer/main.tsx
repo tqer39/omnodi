@@ -49,7 +49,6 @@ import {
   type NodeProps,
   type EdgeProps,
   type NodeChange,
-  getViewportForBounds,
   type FitViewOptions,
   type Viewport,
 } from '@xyflow/react';
@@ -59,6 +58,7 @@ import './guided.css';
 import { parseDSL } from '../core/parser';
 import { validateDiagram } from '../core/validate.js';
 import { serializeDSL } from '../core/serialize';
+import { overviewPadding } from './overview-padding';
 import { buildDisplayGraph, resolveDisplaySettings } from '../core/display';
 import { layoutGraph, connectionLabel } from '../core/layout';
 import { telemetrySignalLabels as signalLabels } from '../core/model';
@@ -761,67 +761,31 @@ function App() {
     },
     [flow],
   );
-  // 縮小地図は右下に重ねて出るので、全体表示で部品がその下に隠れるときは、図を左上に寄せ、
-  // どの部品も縮小地図にかからない範囲で一番大きく映す。余白を一辺ごと広げるより縮みが小さい。
-  const overviewPadding = (padding: `${number}%`): FitViewOptions<ResourceNode>['padding'] => {
+  const overviewPaddingFor = (padding: `${number}%`): FitViewOptions<ResourceNode>['padding'] => {
     const { domNode: pane, minZoom, maxZoom } = optionsStore.getState();
     const map = pane?.querySelector('.react-flow__minimap')?.getBoundingClientRect();
     const rect = pane?.getBoundingClientRect();
     if (!rect?.width || !map?.width) return padding;
     const shown = flow.getNodes().filter((node) => !node.hidden);
     const parents = new Set(shown.map((node) => node.parentId));
-    // 中に部品を持つ境界の枠は、右下の角が空いていることが多いので、部品と畳んだ境界だけを見る。
-    const boxes = shown
-      .filter((node) => !parents.has(node.id))
-      .map((node) => flow.getNodesBounds([node.id]));
-    const bounds = flow.getNodesBounds(shown);
-    const gap = 8;
-    const mapLeft = map.left - rect.left - gap;
-    const mapTop = map.top - rect.top - gap;
-    const ratio = parseFloat(padding) / 100;
-    const base = {
-      top: Math.floor(rect.height * ratio),
-      right: Math.floor(rect.width * ratio),
-      bottom: Math.floor(rect.height * ratio),
-      left: Math.floor(rect.width * ratio),
-    };
-    const { x, y, zoom } = getViewportForBounds(
-      bounds,
-      rect.width,
-      rect.height,
+    return overviewPadding({
+      padding,
+      width: rect.width,
+      height: rect.height,
+      bounds: flow.getNodesBounds(shown),
+      // 中に部品を持つ境界の枠は、右下の角が空いていることが多いので、部品と畳んだ境界だけを見る。
+      boxes: shown
+        .filter((node) => !parents.has(node.id))
+        .map((node) => flow.getNodesBounds([node.id])),
+      map: {
+        left: map.left - rect.left,
+        top: map.top - rect.top,
+        right: map.right - rect.left,
+        bottom: map.bottom - rect.top,
+      },
       minZoom,
       maxZoom,
-      base,
-    );
-    const covers = (left: number, top: number, scale: number) =>
-      boxes.some(
-        (box) =>
-          left + (box.x + box.width - bounds.x) * scale > mapLeft &&
-          top + (box.y + box.height - bounds.y) * scale > mapTop,
-      );
-    if (!covers(x + bounds.x * zoom, y + bounds.y * zoom, zoom)) return padding;
-    // 左上に寄せると、倍率を下げるほど部品は右下の角から離れる。図の右端か下端が縮小地図の手前に収まる倍率から、
-    // 元の倍率までを二分探索し、どの部品もかからない一番大きい倍率を求める。
-    let low = Math.max(
-      minZoom,
-      Math.min(
-        zoom,
-        Math.max((mapLeft - base.left) / bounds.width, (mapTop - base.top) / bounds.height),
-      ),
-    );
-    let high = zoom;
-    if (!covers(base.left, base.top, high)) low = high;
-    for (let step = 0; low < high && step < 20; step++) {
-      const middle = (low + high) / 2;
-      if (covers(base.left, base.top, middle)) high = middle;
-      else low = middle;
-    }
-    return {
-      top: base.top,
-      left: base.left,
-      right: rect.width - base.left - bounds.width * low,
-      bottom: rect.height - base.top - bounds.height * low,
-    };
+    });
   };
   const fitResource = (id: string) => {
     if (showSpatialRef.current) spatialControls.current?.fit([id]);
@@ -1306,7 +1270,10 @@ function App() {
     }
     const frame = requestAnimationFrame(() => {
       autoFitContext.current = context;
-      fitView({ padding: overviewPadding(lastLayout?.compact ? '2.83%' : '6.14%'), duration: 250 });
+      fitView({
+        padding: overviewPaddingFor(lastLayout?.compact ? '2.83%' : '6.14%'),
+        duration: 250,
+      });
       // 3D は全体を収めると名札が読めないほど縮むため、読める大きさを優先する。
       // 配管や注記まで含めた全体は「全体」ボタンで表示する。
       spatialControls.current?.showInitial();

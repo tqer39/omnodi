@@ -104,3 +104,42 @@ test('上の帯と全体表示を変えても、画面から書き出す SVG は
   const saved = readFileSync(await (await download).path(), 'utf8');
   expect(saved).toBe(readFileSync(out, 'utf8'));
 });
+
+/** 元の上の帯の高さ。題名の段を足しても、図の領域を狭くしない。 */
+const headerHeights = [
+  [1440, 900, 74],
+  [600, 800, 64],
+] as const;
+const titles = [
+  ['1 行', '架空の構成'],
+  ['2 行を超える長さ', title.repeat(4)],
+  ['空', ''],
+] as const;
+
+for (const [width, height, expected] of headerHeights)
+  test(`題名が 1 行・長い・空のどれでも、上の部分の高さは元と同じ ${width}×${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(`http://127.0.0.1:${process.env.INFRA_TEST_PORT ?? '5188'}/viewer.html`);
+    const heading = page.locator('.document-title');
+    const panes = new Set<string>();
+    for (const [name, text] of titles) {
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'title.infra',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(`diagram "${text}" version=1 { external.user user "利用者" }`),
+      });
+      await expect(page.locator('.react-flow__node')).toHaveCount(1);
+      await expect(heading, name).toHaveText(text);
+      await expect(heading, name).toHaveAttribute('title', text);
+      const box = await page.evaluate(() => ({
+        header: document.querySelector('.app-header')!.getBoundingClientRect().height,
+        pane: JSON.stringify(document.querySelector('.react-flow')!.getBoundingClientRect()),
+      }));
+      expect(box.header, name).toBe(expected);
+      panes.add(box.pane);
+    }
+    // 図の領域の位置と大きさも、題名で変わらない。
+    expect(panes.size).toBe(1);
+  });

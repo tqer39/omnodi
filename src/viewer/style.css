@@ -31,14 +31,18 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
 }
+/* 題名の段を足しても図の領域が狭くならないよう、帯の高さを詰め、題名の行数によらず元の 74px に収める。 */
 .app-header {
+  height: 74px;
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   border-bottom: 1px solid #dce5eb;
   background: #fff;
 }
-/* 題名の段を足しても、図の領域が狭くならないよう帯の高さを詰め、合わせて元の高さに収める。 */
 .topbar {
   height: 54px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -70,18 +74,17 @@ textarea:focus-visible {
   letter-spacing: 1px;
   white-space: nowrap;
 }
+/* 題名は帯の下の残りに1行で出す。入りきらない分は末尾を省き、全文は title で読めるようにする。 */
 .document-title {
-  /* 省いた行が下の余白に覗かないよう、余白は内側でなく外側に取る。 */
-  margin: -3px 18px 4px 66px;
+  flex: 1;
+  min-height: 0;
+  margin: -3px 18px 0 66px;
   color: #667789;
   font-weight: 500;
-  /* 長い題名は折り返し、2行を超えた分だけ省く。省いた分は title で読めるようにする。 */
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  line-height: 18px;
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 .history-actions {
   display: flex;
@@ -1041,6 +1044,9 @@ textarea:focus-visible {
   }
 }
 @media (max-width: 760px) {
+  .app-header {
+    height: 64px;
+  }
   .topbar {
     height: 43px;
     padding: 0 12px;
@@ -1050,10 +1056,9 @@ textarea:focus-visible {
   .brand span {
     display: none;
   }
-  /* 帯から離したので狭い画面でも題名を出せる。縦の幅を取りすぎないよう1行に留める。 */
+  /* 帯から離したので、狭い画面でも題名を出せる。 */
   .document-title {
-    margin: 0 12px 3px;
-    -webkit-line-clamp: 1;
+    margin: 0 12px;
   }
   .brand {
     flex: 1;
