@@ -25,7 +25,7 @@ diagram "架空の注文処理" {
 | 線の名前を出さない         | `label=""`。`label` を省くと、種類の名前（`kind=flow` なら「業務フロー」）が出る                                                                                                             |
 | 一部の範囲を目立たせる     | `overlay ID "名札" members=[ID, ...]` で部品や群を破線で囲み、名札を付ける。HTML では「表示オプション」の「追加の囲み」で出す。引き出し線の注記は `note ID "題" anchor=ID description="..."` |
 | 箱の上の小さい文字を変える | `stereotype="..."` で `«...»` に置き換わる。消すことはできない（空の値は検証の誤りになる）                                                                                                   |
-| 並べる向きを変える         | `view ID level=resource direction=RIGHT` か `DOWN`。書き出しに `--view ID` を付けたときだけ効く                                                                                              |
+| 並べる向きを変える         | `view ID level=resource direction=RIGHT` か `DOWN`。CLI の書き出しでは `--view ID` を付けたときだけ効く。HTML ではその view を選ぶと効く                                                     |
 | 位置を決める               | 部品に `x=数 y=数 fixed=true`。自動配置は宣言の順を守らないので、順番を見せたいときはこれで決める                                                                                            |
 
 - 範囲を目立たせるために `trustZone` や `change=modify` を使わない。`trustZone` は「信頼ゾーン」、`change=modify` は「変更予定」という意味で図に出る。
