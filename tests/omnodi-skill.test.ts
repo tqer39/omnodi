@@ -137,6 +137,51 @@ test('渡す前の検索は、取り込んだすべてのアドレスを部品�
   assert.deepEqual(found('"type": "aws.ec2", "instance_type": "t3.micro"'), []);
 });
 
+test('渡す前の検索は、文字参照と折り返しの語を見つけ、読めないファイルを不検出にしない', () => {
+  const skill = readFileSync(`${root}/SKILL.md`, 'utf8');
+  const line = /^ *node -e '(.+)' \/path\/to\/work\/terms\.txt \/path\/to\/shared\.svg$/m.exec(
+    skill,
+  );
+  assert.ok(line);
+  const dir = mkdtempSync(join(tmpdir(), 'omnodi-terms-'));
+  try {
+    const terms = join(dir, 'terms.txt');
+    writeFileSync(terms, 'fictional&.tf\nexample_service.long_name\n');
+    const search = (name: string, body?: string, list = terms) => {
+      const file = join(dir, name);
+      if (body !== undefined) writeFileSync(file, body);
+      const run = spawnSync(process.execPath, ['-e', line[1], list, file], { encoding: 'utf8' });
+      return { status: run.status, out: run.stdout.trim() };
+    };
+    assert.deepEqual(search('a.svg', '<svg><text>fictional&amp;.tf</text></svg>'), {
+      status: 1,
+      out: 'fictional&.tf',
+    });
+    assert.deepEqual(
+      search('b.svg', '<svg><tspan>example_service.</tspan>\n<tspan>long_name</tspan></svg>'),
+      {
+        status: 1,
+        out: 'example_service.long_name',
+      },
+    );
+    assert.deepEqual(search('c.html', '<script>{"label":"fictional\\u0026.tf"}</script>'), {
+      status: 1,
+      out: 'fictional&.tf',
+    });
+    assert.deepEqual(search('d.svg', '<svg><text>web &lt;a&gt;</text></svg>'), {
+      status: 0,
+      out: 'none found',
+    });
+    // 読めないときは none found を出さない。
+    assert.notEqual(search('missing.svg').out, 'none found');
+    const empty = join(dir, 'empty.txt');
+    writeFileSync(empty, '');
+    assert.notEqual(search('d.svg', undefined, empty).out, 'none found');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('CRLF の checkout でもスキルのメタデータと実行可能な DSL 例を読める', () => {
   const crlf = (source: string) => source.replace(/\r?\n/g, '\r\n');
   const skill = readFileSync(`${root}/SKILL.md`, 'utf8');

@@ -163,14 +163,13 @@ node dist/cli.js html /path/to/design.infra --style agreement --out /path/to/sha
 
 1. `items` を `code` で見分けて、すべて読む。`share.removed` は除いたもの、`share.kept` は残したもの、`share.text-code` と `share.text-removed` は図の文に残る語で、場所は `details.places`、語は `details.terms` にある。語を伏せたときは `details.terms` が空なので、場所を見る。`share.text-credential` が出たら渡さず、`details.places` の資格情報を図から消して書き出し直す。`share.kept` は、見せてよいと確かめたものだけかを見る。図の文に残る語は、同じ綴りが残っているだけのこともある。見せてよい普通の言葉なら残す。非公開の名前、アドレス、ファイル名なら、図の文を言い換えて書き出し直す。迷えば利用者に聞く。
 2. **コードが非公開か、公開か分からないとき**：何も足さずに書き出す。公開と書いていない `trace` と、部品の `code` は除かれる。`--include-private-source true` と `--include-code true` は付けない。元の `.infra` と `model.json` は、コードを見てよい人にだけ渡す。取り込んだ構成図を見せるなら、`--exclude-code-info true` を付けて書き出す。
-3. **Terraform を読んだとき**：取り込んだすべてのアドレスと `.tf` のファイル名で、渡すファイルを検索する。`terms.txt` が空なら検索できていない。渡すファイルの検索（HTML は 4 行め、SVG は 5 行め）が何も出さなければ（終了コード 1）渡してよい。1 つでも出たら渡さず、図の文を直すか、余分な指定を外す。PNG と PDF は中の文字を検索できないので、同じ指定で書き出した SVG を検索する。SVG は長い文を折り返して別々の要素に分けるので、タグと改行を除いてつないでから探す。`& < > " '` を含む語は SVG の中で書き換わるので見つからない。コードを公開してよいと確かめた図では、残してよいものだけかを見る。
+3. **Terraform を読んだとき**：取り込んだすべてのアドレスと `.tf` のファイル名で、渡すファイルを 1 つずつ検索する（下の 4 行め。HTML も SVG も同じ行）。この行は、SVG のタグと改行を除いてつなぎ、`&amp;` などの文字参照と、HTML に埋め込まれた JSON の `\u0026` などを元の文字に戻してから探す。長い文が折り返しで別々の要素に分かれた語と、`& < > " '` を含むファイル名も、これで見つかる。渡してよいのは、`none found` だけが出て終了コードが 0 のときだけ。語が出たら（終了コード 1）渡さず、図の文を直すか、余分な指定を外す。`Error:` が出たとき（ファイル名の誤り、`terms.txt` が空など）は検索できていないので、直して打ち直すまで渡さない。この行で検索できない形のファイルは、確かめられていないので渡さない。PNG と PDF は中の文字を検索できないので、同じ指定で書き出した SVG を検索する。コードを公開してよいと確かめた図では、残してよいものだけかを見る。
 
    ```sh
    grep -ohE '(module|[a-z][a-z0-9]*_[a-z0-9_]+)\.[A-Za-z_][A-Za-z0-9_-]*' /path/to/work/model.json | sort -u > /path/to/work/terms.txt
    find /path/to/repo -name '*.tf' -exec basename {} \; | sort -u >> /path/to/work/terms.txt
    wc -l /path/to/work/terms.txt
-   grep -oFf /path/to/work/terms.txt /path/to/shared.html
-   tr -d '\n' < /path/to/shared.svg | sed 's/<[^>]*>//g' | grep -oFf /path/to/work/terms.txt
+   node -e 'const fs=require("fs"),[t,f]=process.argv.slice(1),terms=fs.readFileSync(t,"utf8").split("\n").filter(Boolean),raw=fs.readFileSync(f,"utf8");if(!terms.length)throw Error("terms.txt is empty");const ref=s=>s.replace(/&(#x?[0-9a-f]+|amp|lt|gt|quot|apos);/gi,(m,e)=>e[0]=="#"?String.fromCodePoint(+("0"+e.slice(1))):{amp:"&",lt:"<",gt:">",quot:"\"",apos:"\x27"}[e.toLowerCase()]),js=s=>s.replace(/\\(?:u([0-9a-f]{4})|(["\\/]))/gi,(m,h,c)=>c||String.fromCharCode(parseInt(h,16))),views=[ref(js(raw)),ref(raw.replace(/<[^>]*>|\n/g,""))],hit=terms.filter(w=>views.some(v=>v.includes(w)));console.log(hit.length?hit.join("\n"):"none found");process.exitCode=hit.length?1:0' /path/to/work/terms.txt /path/to/shared.svg
    ```
 
 4. 合意用の図は HTML を開き、部品と手順が出ていること、仮と未定が分かることを見る。構成図を SVG・PNG・PDF で渡すときは、渡すファイルそのものを開き、部品・線・文字・囲み・配置を見る。開けなければ「画面は未確認」と伝える。
