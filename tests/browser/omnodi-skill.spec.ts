@@ -118,6 +118,9 @@ test('渡す前の検索は、CLI が書き出した HTML と SVG で、文字�
     'fictional&amp;.tf',
     'fictional&#38;.tf',
     'fictional\tprivate.tf',
+    // 名前の中の CR は、合意用の SVG で LF に変わる。
+    'fictional\rprivate.tf',
+    'fictionalガ.tf',
     `example_service.${'fictional_long_resource_name_'.repeat(9)}end`,
   ];
   const quote = (text: string) => JSON.stringify(text);
@@ -149,6 +152,12 @@ test('渡す前の検索は、CLI が書き出した HTML と SVG で、文字�
     // CRLF で保存した一覧も、同じ実出力で同じ結果になる。
     const crlfTerms = join(folder, 'crlf-terms.txt');
     writeFileSync(crlfTerms, `${names.join('\r\n')}\r\n`);
+    // BOM 付き・CR だけの改行・末尾の改行なし・NFD の語の一覧も、同じ語を見つける。
+    const looseTerms = join(folder, 'loose-terms.txt');
+    const nfd = (text: string) => text.normalize('NFD');
+    writeFileSync(looseTerms, `\uFEFF${names.map(nfd).join('\r')}`);
+    // 名前の中の CR は区切りになり、その前後を別々の語として出す。
+    const words = names.flatMap((name) => name.split('\r'));
     const search = (file: string, list = terms) => {
       const run = spawnSync(process.execPath, ['-e', line![1], list, file], { encoding: 'utf8' });
       return { status: run.status, out: run.stdout.trim() };
@@ -166,13 +175,14 @@ test('渡す前の検索は、CLI が書き出した HTML と SVG で、文字�
       writeFileSync(source, text);
       for (const format of ['svg', 'html']) {
         const out = write(source, kind, format);
-        for (const [list, eol] of [
-          [terms, 'LF'],
-          [crlfTerms, 'CRLF'],
-        ])
+        for (const [list, eol, expected] of [
+          [terms, 'LF', words],
+          [crlfTerms, 'CRLF', words],
+          [looseTerms, 'BOM・CR・NFD', words.map(nfd)],
+        ] as const)
           expect(search(out, list), `${kind} ${format} ${eol}`).toEqual({
             status: 1,
-            out: names.join('\n'),
+            out: expected.join('\n'),
           });
       }
     }

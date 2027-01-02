@@ -179,10 +179,39 @@ test('渡す前の検索は、読めないファイルや 2 つ以上のファ�
     writeFileSync(crlf, 'fictional&.tf\r\n \t\r\n\r\n');
     assert.deepEqual(search(crlf, found), { status: 1, out: 'fictional&.tf' });
     assert.deepEqual(search(crlf, clean), { status: 0, out: 'none found' });
+    // 先頭の BOM、CR だけの改行、末尾の改行なしでも、最初と最後の語を見つける。
+    const bom = join(dir, 'bom.txt');
+    writeFileSync(bom, '\uFEFFfictional&.tf\rother.tf\rlast.tf');
+    const both = join(dir, 'both.svg');
+    writeFileSync(both, '<svg><text>fictional&amp;.tf last.tf</text></svg>');
+    assert.deepEqual(search(bom, both), { status: 1, out: 'fictional&.tf\nlast.tf' });
+    assert.deepEqual(search(bom, clean), { status: 0, out: 'none found' });
+    // NFC と NFD の違いでは見落とさない。
+    const kana = 'fictionalガ.tf';
+    const nfdTerms = join(dir, 'nfd.txt');
+    const nfcTerms = join(dir, 'nfc.txt');
+    const nfcFile = join(dir, 'nfc.svg');
+    const nfdFile = join(dir, 'nfd.svg');
+    writeFileSync(nfdTerms, `${kana.normalize('NFD')}\n`);
+    writeFileSync(nfcTerms, `${kana.normalize('NFC')}\n`);
+    writeFileSync(nfcFile, `<svg><text>${kana.normalize('NFC')}</text></svg>`);
+    writeFileSync(nfdFile, `<svg><text>${kana.normalize('NFD')}</text></svg>`);
+    assert.equal(search(nfdTerms, nfcFile).status, 1);
+    assert.equal(search(nfcTerms, nfdFile).status, 1);
+    // 名前の中の CR は、描画で LF に変わっても、前後を別々に探して見つける。
+    const crName = join(dir, 'cr-name.txt');
+    const lfFile = join(dir, 'lf.svg');
+    writeFileSync(crName, 'fictional\rprivate.tf\n');
+    writeFileSync(lfFile, '<svg><text>fictional\nprivate.tf</text></svg>');
+    assert.equal(search(crName, lfFile).status, 1);
+    // UTF-8 でない一覧（UTF-16）は、読めた語がなくても通さない。
+    const utf16 = join(dir, 'utf16.txt');
+    writeFileSync(utf16, Buffer.from('\uFEFFfictional&.tf\r\n', 'utf16le'));
     for (const args of [
       [terms, join(dir, 'missing.svg')],
       [empty, clean],
       [blank, clean],
+      [utf16, clean],
       [terms, clean, found],
       [terms],
     ]) {
